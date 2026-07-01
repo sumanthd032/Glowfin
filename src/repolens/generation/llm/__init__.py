@@ -25,9 +25,10 @@ __all__ = [
 
 
 def _require(secret: SecretStr | None, env_var: str) -> str:
-    if secret is None:
+    value = secret.get_secret_value() if secret is not None else ""
+    if not value.strip():
         raise ValueError(f"{env_var} is not set; required for the selected LLM backend")
-    return secret.get_secret_value()
+    return value
 
 
 def create_llm_client(config: Config | None = None) -> BaseLLMClient:
