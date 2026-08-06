@@ -105,7 +105,7 @@ async def get_repo_details(repo: RepoRecord = Depends(get_repo)) -> dict[str, An
     return asdict(repo)
 
 
-@router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)
 async def delete_repo(
     repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
 ) -> None:
