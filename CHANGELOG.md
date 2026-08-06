@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2]
+
+### Fixed
+- `DELETE /api/repos/{id}` crashed `repolens serve` on startup: FastAPI resolved its `-> None`
+  return annotation to a truthy `response_model`, which fails an internal assertion for a
+  204 status code. The route now passes `response_model=None` explicitly.
+- Unexpected CLI errors (e.g. the crash above, or any other unhandled exception) were dumped
+  as a full Rich traceback exposing internal file paths. The CLI now catches them at the
+  entry point and prints a one-line `<ErrorType>: <message>` summary; the full traceback is
+  still available via `--verbose` or `REPOLENS_LOG_LEVEL=DEBUG`.
+- `repolens drift` and `GET /drift/stream` did not translate LLM backend failures (missing
+  API key, rate limits) into a friendly message the way `ask` already did, so they could
+  crash with a raw provider exception instead of a clear one-liner.
+- An empty `ANTHROPIC_API_KEY` (or other backend key) environment variable is now treated as
+  missing rather than passed to the provider SDK as an empty credential.
+- `uv sync` (editable install, no built frontend) failed with `FileNotFoundError` because the
+  wheel config required `src/repolens/static/`. Switched to hatch `artifacts`, which still bakes
+  the built SPA into published sdists/wheels but doesn't error when it's absent locally.
+
 ## [0.1.1]
 
 ### Fixed
@@ -32,5 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/sumanthd032/repolens/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/sumanthd032/repolens/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/sumanthd032/repolens/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/sumanthd032/repolens/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sumanthd032/repolens/releases/tag/v0.1.0
