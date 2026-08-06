@@ -141,6 +141,10 @@ def _cited_premises(citations: list[Any], chunks: list[IndexChunk]) -> list[str]
     return premises or [c.body for c in chunks]
 
 
+class LLMUnavailableError(RuntimeError):
+    """Raised when the LLM backend can't be used. The message is already user-facing."""
+
+
 def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     """Map an LLM/backend exception to a user-facing ``(message, type)``.
 
@@ -238,9 +242,19 @@ async def answer_events(
 
 
 async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
-    """Run the full drift detection for ``repo`` and cache the report on ``state``."""
-    llm = state.llm_factory()
-    claims = await ClaimExtractor(llm).extract_repo(repo.source)
+    """Run the full drift detection for ``repo`` and cache the report on ``state``.
+
+    Raises:
+        LLMUnavailableError: with an already user-facing message if the LLM backend can't
+            be reached (missing key, rate limit, outage) — never the raw provider exception.
+    """
+    try:
+        llm = state.llm_factory()
+        claims = await ClaimExtractor(llm).extract_repo(repo.source)
+    except Exception as exc:
+        message, _etype = friendly_llm_error(exc)
+        logger.warning("Drift check failed for %s: %s", repo.id, exc)
+        raise LLMUnavailableError(message) from exc
     checker = DriftChecker(
         state.build_retriever(repo.id), state.scorer, top_k=state.config.retrieval.top_k_rerank
     )
@@ -252,9 +266,15 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
 
 async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[str, str]]:
     """Yield SSE progress events while detecting drift, ending with the full report."""
-    llm = state.llm_factory()
-    yield sse("progress", {"stage": "extract", "message": "Extracting documentation claims"})
-    claims = await ClaimExtractor(llm).extract_repo(repo.source)
+    try:
+        llm = state.llm_factory()
+        yield sse("progress", {"stage": "extract", "message": "Extracting documentation claims"})
+        claims = await ClaimExtractor(llm).extract_repo(repo.source)
+    except Exception as exc:
+        message, etype = friendly_llm_error(exc)
+        logger.warning("Drift stream failed for %s: %s", repo.id, exc)
+        yield sse("error", {"message": message, "type": etype})
+        return
 
     checker = DriftChecker(
         state.build_retriever(repo.id), state.scorer, top_k=state.config.retrieval.top_k_rerank

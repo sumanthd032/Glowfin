@@ -17,12 +17,9 @@ from repolens.api.deps import get_repo, get_state
 from repolens.api.engine import AppState, sse
 from repolens.storage.paths import repo_dir
 from repolens.storage.pipeline import IndexProgress
-from repolens.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from repolens.storage.metadata import RepoRecord
-
-logger = get_logger("api.repos")
 
 router = APIRouter(prefix="/api/repos", tags=["repos"])
 
@@ -78,9 +75,7 @@ async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> N
     try:
         await asyncio.to_thread(state.pipeline.index, source, repo_id, name, on_progress)
         await queue.put({"stage": "done", "message": "Indexing complete"})
-    except Exception as exc:  # noqa: BLE001 - surface any failure to the client stream
-        logger.exception("Indexing failed for %s", repo_id)
-        state.metadata.update_status(repo_id, "error", error=str(exc))
+    except Exception as exc:  # noqa: BLE001 - already logged + marked errored by pipeline.index()
         await queue.put({"stage": "error", "message": str(exc)})
 
 

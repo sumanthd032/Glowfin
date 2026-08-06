@@ -9,19 +9,36 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 
+import click
 import typer
 from rich.console import Console
 from rich.panel import Panel
 
-from repolens.api.engine import answer_events, build_state, run_drift
-from repolens.utils.logger import get_logger
+from repolens.api.engine import LLMUnavailableError, answer_events, build_state, run_drift
+from repolens.utils.logger import configure_logging, get_logger
 
 logger = get_logger("cli")
+# Rich's own "pretty exception" boxes still dump every internal frame (file paths,
+# library source) straight at the user. We render our own clean summary in main()
+# instead, so that machinery is turned off here.
 app = typer.Typer(
-    help="RepoLens — grounded code Q&A and doc-drift detection.", no_args_is_help=True
+    help="RepoLens — grounded code Q&A and doc-drift detection.",
+    no_args_is_help=True,
+    pretty_exceptions_enable=False,
 )
 console = Console()
+
+
+@app.callback()
+def _main(
+    verbose: bool = typer.Option(
+        False, "--verbose", "-v", help="Show full tracebacks and debug logging."
+    ),
+) -> None:
+    if verbose:
+        configure_logging("DEBUG", force=True)
 
 
 @app.command()
@@ -91,7 +108,11 @@ def drift(
         console.print(f"[red]Repo {repo!r} not found.[/red]")
         raise typer.Exit(1)
 
-    reporter = asyncio.run(run_drift(state, record))
+    try:
+        reporter = asyncio.run(run_drift(state, record))
+    except LLMUnavailableError as exc:
+        console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
     console.print(reporter.to_markdown())
     if ci and reporter.has_contradictions():
         console.print("[red]Drift detected: documentation contradicts code.[/red]")
@@ -109,5 +130,34 @@ def serve(
     uvicorn.run("repolens.server:create_app", host=host, port=port, factory=True)
 
 
+def main() -> None:
+    """Entry point: run the Typer app, turning unexpected crashes into a clean message.
+
+    Typer/Click already exit cleanly for expected control flow (``typer.Exit``,
+    ``--help``, argument errors, Ctrl-C). Anything else reaching here is a bug or an
+    environment problem the user can't do anything about by reading a stack trace —
+    so it's logged (visible with ``--verbose`` or ``REPOLENS_LOG_LEVEL=DEBUG``) and
+    summarized instead of dumped raw.
+    """
+    try:
+        app()
+    except (typer.Exit, click.exceptions.ClickException, click.exceptions.Abort):
+        raise
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Interrupted.[/yellow]")
+        sys.exit(130)
+    except Exception as exc:  # noqa: BLE001 - last-resort boundary between us and the user
+        logger.debug("Unhandled error in %s", sys.argv, exc_info=True)
+        console.print(
+            Panel.fit(
+                f"{exc}",
+                title=f"[bold red]✗ {type(exc).__name__}[/bold red]",
+                border_style="red",
+                subtitle="run with --verbose for the full traceback",
+            )
+        )
+        sys.exit(1)
+
+
 if __name__ == "__main__":
-    app()
+    main()

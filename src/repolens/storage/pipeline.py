@@ -109,7 +109,8 @@ class IndexingPipeline:
         try:
             return self._run(root, repo_id, name, progress)
         except Exception as exc:
-            logger.exception("Indexing failed for %s", root)
+            logger.error("Indexing failed for %s: %s", root, exc)
+            logger.debug("Indexing failure detail for %s", root, exc_info=True)
             self.metadata.update_status(repo_id, "error", error=str(exc))
             raise
 

@@ -8,13 +8,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sse_starlette.sse import EventSourceResponse
 
 from repolens.api.deps import get_repo, get_state
-from repolens.api.engine import AppState, drift_events, friendly_llm_error, run_drift
-from repolens.utils.logger import get_logger
+from repolens.api.engine import AppState, LLMUnavailableError, drift_events, run_drift
 
 if TYPE_CHECKING:
     from repolens.storage.metadata import RepoRecord
-
-logger = get_logger("api.drift")
 
 router = APIRouter(prefix="/api/repos", tags=["drift"])
 
@@ -35,10 +32,8 @@ async def run_drift_check(
     _require_ready(repo)
     try:
         reporter = await run_drift(state, repo)
-    except Exception as exc:
-        message, _etype = friendly_llm_error(exc)
-        logger.warning("Drift check failed for %s: %s", repo.id, exc)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, message) from exc
+    except LLMUnavailableError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return reporter.to_json()
 
 

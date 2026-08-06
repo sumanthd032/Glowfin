@@ -72,7 +72,7 @@ Repository = "https://github.com/sumanthd032/RepoLens"
 Changelog = "https://github.com/sumanthd032/RepoLens/blob/main/CHANGELOG.md"
 
 [project.scripts]
-repolens = "repolens.cli:app"
+repolens = "repolens.cli:main"
 
 [build-system]
 requires = ["hatchling"]
