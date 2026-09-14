@@ -4,26 +4,29 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Supersede stale runs on PR branches, but let every push to main finish.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   python-lint:
     name: Python lint (ruff + mypy)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
-      - run: uv sync --extra dev
+      - run: uv sync --locked --extra dev
       # --no-sync: reuse the dev environment installed above. Without it, `uv run` re-syncs to
-      # the default (no-extras) state and removes ruff/mypy, since `dev` is an optional-extra.
+      # the default (no-extras) state and removes ruff/mypy, since `dev` is an optional extra.
       - run: uv run --no-sync ruff check src/
       - run: uv run --no-sync ruff format --check src/
       - run: uv run --no-sync mypy src/
@@ -31,30 +34,32 @@ jobs:
   python-test:
     name: Python tests (py${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12"]
     steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v3
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
-      - run: uv sync --extra dev --python ${{ matrix.python-version }}
+      - run: uv sync --locked --extra dev --python ${{ matrix.python-version }}
       # --no-sync: reuse the dev environment installed above (pytest lives in the dev extra).
       - run: uv run --no-sync pytest tests/unit tests/integration tests/e2e -q
 
   frontend:
     name: Frontend (lint + typecheck + build)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: "20"
+          node-version: "22"
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci

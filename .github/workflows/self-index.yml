@@ -12,13 +12,15 @@ jobs:
   self-index:
     name: Index RepoLens and verify grounding
     runs-on: ubuntu-latest
-    if: ${{ github.repository_owner != '' }}
+    # Only on the upstream repo: forks have no GROQ_API_KEY secret and don't need a nightly run.
+    if: github.repository == 'sumanthd032/RepoLens'
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10
         with:
           enable-cache: true
-      - run: uv sync --extra dev
+      - run: uv sync --locked --extra dev
 
       - name: Index self and ask a smoke-test question
         env:
