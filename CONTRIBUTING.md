@@ -10,8 +10,8 @@ RepoLens is a monorepo with a Python backend (`src/repolens/`) and a React front
 
 ```bash
 # 1. Clone and enter the repo
-git clone https://github.com/sumanthd032/repolens.git
-cd repolens
+git clone https://github.com/sumanthd032/RepoLens.git
+cd RepoLens
 
 # 2. Install Python dependencies (creates a .venv automatically)
 uv sync --extra dev

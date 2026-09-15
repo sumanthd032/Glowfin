@@ -1,7 +1,7 @@
 # Contributing
 
 Development setup, quality gates, and the commit convention live in the repository's
-[CONTRIBUTING.md](https://github.com/sumanthd032/repolens/blob/main/CONTRIBUTING.md).
+[CONTRIBUTING.md](https://github.com/sumanthd032/RepoLens/blob/main/CONTRIBUTING.md).
 
 In short:
 

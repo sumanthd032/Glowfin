@@ -21,5 +21,6 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 ## Where to next
 
 - [Quickstart](quickstart.md) — install, index a repo, ask a question, run a drift check.
-- [Architecture](https://github.com/repolens/repolens/blob/main/docs/ARCHITECTURE.md)
-- [Implementation steps](https://github.com/repolens/repolens/blob/main/docs/STEPS.md)
+- [Configuration](configuration.md) — every `.repolens.toml` option and environment variable.
+- [API reference](api-reference.md) — REST endpoints and the SSE event stream.
+- [Architecture](ARCHITECTURE.md) — how ingestion, retrieval, generation and drift fit together.

@@ -1,8 +1,8 @@
 site_name: RepoLens
 site_description: A local-first RAG engine that answers questions about any repository, grounded in the real code.
-site_url: https://repolens.github.io/repolens/
-repo_url: https://github.com/repolens/repolens
-repo_name: repolens/repolens
+repo_url: https://github.com/sumanthd032/RepoLens
+repo_name: sumanthd032/RepoLens
+edit_uri: edit/main/docs/
 copyright: Copyright &copy; 2026 RepoLens contributors
 
 theme:
@@ -34,13 +34,16 @@ nav:
   - Configuration: configuration.md
   - API reference: api-reference.md
   - Architecture: ARCHITECTURE.md
-  - Tech stack: TECHSTACK.md
   - Contributing: contributing.md
 
 markdown_extensions:
   - admonition
   - pymdownx.highlight
-  - pymdownx.superfences
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
   - pymdownx.inlinehilite
   - tables
   - toc:
