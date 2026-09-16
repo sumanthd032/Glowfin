@@ -1,6 +1,6 @@
 import type { Config } from 'tailwindcss';
 
-// Observatory design palette — see docs/UI_SPEC.md.
+// "Observatory" palette: deep-space surfaces, glass panels and a purple-to-blue accent gradient.
 export default {
   content: ['./index.html', './src/**/*.{ts,tsx}'],
   theme: {

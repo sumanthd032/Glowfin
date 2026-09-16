@@ -2,8 +2,8 @@
 
 For each documentation claim, :class:`DriftChecker` retrieves the code most relevant to it and
 runs NLI to decide whether the code **supports**, **contradicts**, or simply does **not_found**
-(does not address) the claim. Retrieval reuses the exact Step-6 hybrid engine, so a claim is
-checked against the same code a user question would surface; NLI reuses the Step-7 scorer's
+(does not address) the claim. Retrieval reuses the same hybrid engine as ``ask``, so a claim is
+checked against the same code a user question would surface; NLI reuses the grounding scorer's
 three-way classifier. The result is one :class:`DriftFinding` per claim, pairing the doc location
 with the code location and the verdict.
 """

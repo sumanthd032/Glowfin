@@ -1,6 +1,6 @@
 """Application engine: shared state and the ask/drift orchestration.
 
-This module wires the Step 6–7 retrieval and generation pieces into the two end-to-end flows the
+This module wires the retrieval and generation pieces into the two end-to-end flows the
 product exposes — answering a question and detecting documentation drift — as async generators of
 SSE-shaped events. Keeping the orchestration here (rather than inside route handlers) lets the
 FastAPI endpoints and the typer CLI share exactly the same logic, and lets tests drive it with
@@ -168,7 +168,7 @@ async def answer_events(
     """Yield SSE events answering ``query`` against ``repo``: token/citation/grounding/done/error.
 
     Generation is buffered and validated *before* any token is emitted, so an answer with a bad
-    citation is regenerated (up to ``max_retries``) rather than shown — enforcing Invariant 2.
+    citation is regenerated (up to ``max_retries``) rather than shown.
     """
     try:
         llm = state.llm_factory()

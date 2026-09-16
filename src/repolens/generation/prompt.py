@@ -4,8 +4,8 @@ The system prompt is RepoLens's grounding contract turned into instructions: ans
 supplied code, cite every sentence with a ``[path:start-end]`` span copied from the context, and
 emit a fixed not-found marker when the context is insufficient rather than answering from memory.
 :func:`build_user_message` lays out the retrieved chunks so each one's exact citable span is
-visible for the model to copy verbatim — which is what makes the Step-7 citation validator able
-to re-open and verify every span.
+visible for the model to copy verbatim — which is what lets the citation validator re-open and
+verify every span.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from repolens.ingestion.chunker import IndexChunk
 
 # Emitted verbatim by the model when retrieval context cannot answer the question. The API layer
-# detects this marker and returns a structured "not found" response (Invariant 3).
+# detects this marker and returns a structured "not found" response instead of an answer.
 NOT_FOUND_MARKER = "NOT_FOUND_IN_CODEBASE"
 
 _SYSTEM_PROMPT = f"""\

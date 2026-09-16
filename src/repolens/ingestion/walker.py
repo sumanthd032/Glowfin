@@ -2,7 +2,7 @@
 
 :class:`GitWalker` traverses a checked-out repository and yields the source files that are
 eligible for indexing — applying the :class:`~repolens.utils.ignore.IgnoreFilter` *before*
-any file is read (Invariant #6) and detecting language by file extension. Files in
+any file is read and detecting language by file extension. Files in
 unsupported languages are skipped silently (their extension maps to ``None``).
 
 ``get_changed_files`` supports incremental re-indexing by diffing the working tree against a

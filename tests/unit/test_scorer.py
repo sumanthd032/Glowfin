@@ -1,4 +1,4 @@
-"""Unit tests for the NLI grounding scorer (Invariant 4) with an injected model."""
+"""Unit tests for the NLI grounding scorer with an injected model."""
 
 from __future__ import annotations
 

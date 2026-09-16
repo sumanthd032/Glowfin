@@ -8,7 +8,7 @@ parallel; their ranked lists are merged with **RRF** so a chunk ranked highly by
 surfaces, without needing the two scores to be on a comparable scale.
 
 The LLM client is optional and only typed structurally (:class:`HyDEClient`) so this module does
-not depend on the Step-7 generation package; when no client is supplied the raw query is embedded.
+not depend on the generation package; when no client is supplied the raw query is embedded.
 """
 
 from __future__ import annotations
@@ -44,7 +44,7 @@ _HYDE_USER = "Question: {query}\n\nWrite the code snippet that would answer this
 
 @runtime_checkable
 class HyDEClient(Protocol):
-    """Minimal async LLM interface needed for HyDE (satisfied by Step-7 ``BaseLLMClient``)."""
+    """Minimal async LLM interface needed for HyDE (satisfied by ``BaseLLMClient``)."""
 
     def stream(
         self, messages: list[dict[str, str]], system: str | None = None

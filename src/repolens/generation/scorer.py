@@ -5,7 +5,7 @@ Citations can be valid (the span exists) yet the sentence may still not *follow 
 hypothesis and run through a natural-language-inference cross-encoder
 (``nli-deberta-v3-small``) against its cited code as the premise. The per-sentence entailment
 probabilities are averaged into a single grounding score (0–1) and a verdict, which the answer
-contract requires for every response (Invariant 4).
+contract requires for every response.
 
 The model is loaded lazily and injectable so unit tests run without the download.
 """

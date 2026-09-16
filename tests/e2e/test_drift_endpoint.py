@@ -1,4 +1,4 @@
-"""End-to-end tests for the drift endpoints (Step 8)."""
+"""End-to-end tests for the drift endpoints."""
 
 from __future__ import annotations
 

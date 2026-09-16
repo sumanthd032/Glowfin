@@ -1,4 +1,4 @@
-"""Unit tests for citation parsing and validation (Invariant 2)."""
+"""Unit tests for citation parsing and validation."""
 
 from __future__ import annotations
 

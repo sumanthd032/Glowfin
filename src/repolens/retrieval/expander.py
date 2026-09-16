@@ -2,7 +2,7 @@
 
 Retrieval and reranking find the chunks that *match* a query, but understanding code often
 requires its neighbourhood: the functions a matched function calls, and the ones that call it.
-:class:`GraphExpander` pulls those 1-hop neighbours from the Step-5 symbol graph and fetches
+:class:`GraphExpander` pulls those 1-hop neighbours from the persisted symbol graph and fetches
 their chunks from the vector store, so the generator sees callers and callees alongside the
 primary hits. The result is deduplicated and capped so expansion never floods the prompt.
 """

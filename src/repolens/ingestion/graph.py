@@ -8,7 +8,7 @@ and whose edges capture relationships between symbols:
   (derived from line-range containment, so it works across all languages).
 * ``imports`` — the chunk imports a name that resolves to another indexed symbol.
 
-Graph expansion at query time (Step 6) uses this to pull a matched symbol's callers, callees,
+Graph expansion at query time (:mod:`repolens.retrieval.expander`) uses this to pull a matched symbol's callers, callees,
 and enclosing type alongside the primary hit.
 """
 

@@ -1,7 +1,7 @@
 """Content-addressed disk cache.
 
 :class:`DiskCache` persists arbitrary Python values keyed by the SHA-256 of their source
-content. The ingestion embedder (Step 4) uses this to avoid re-embedding chunks whose body
+content. The ingestion embedder uses this to avoid re-embedding chunks whose body
 has not changed: it hashes a chunk's content, checks the cache, and only runs the model on a
 miss. ``hits`` / ``misses`` counters expose cache effectiveness for tests and metrics.
 

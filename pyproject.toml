@@ -79,7 +79,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 # The built SPA in src/repolens/static/ is gitignored, so hatchling would otherwise omit it
-# from the sdist (and thus the wheel), leaving `repolens serve` with no frontend (invariant #7).
+# from the sdist (and thus the wheel), leaving `repolens serve` with no frontend.
 # `artifacts` force-includes it when present but — unlike force-include — does NOT error when
 # it is absent, so editable/dev installs (CI runs `uv sync` without building the frontend) still
 # succeed. The release workflow runs scripts/build.sh first, so static/ exists when publishing.

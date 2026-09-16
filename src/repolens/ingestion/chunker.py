@@ -8,8 +8,8 @@ bracket depth is balanced) so a chunk never starts or ends inside a nested block
 a minimum token count are dropped as noise.
 
 Token counting is approximate by design: an injected ``token_counter`` keeps the chunker free
-of the heavy embedding tokenizer, while still making consistent size decisions. Step 4 can pass
-the model's real tokenizer if exact counts are ever needed.
+of the heavy embedding tokenizer, while still making consistent size decisions. The embedder's
+real tokenizer can be passed in if exact counts are ever needed.
 """
 
 from __future__ import annotations

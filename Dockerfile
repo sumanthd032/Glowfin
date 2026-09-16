@@ -16,7 +16,7 @@ FROM python:3.12-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 WORKDIR /app
 COPY . .
-# Drop the built SPA into the package so it ships inside the wheel (Invariant 7).
+# Drop the built SPA into the package so it ships inside the wheel for `repolens serve`.
 COPY --from=frontend /app/frontend/dist ./src/repolens/static
 RUN uv build --wheel --out-dir /dist
 

@@ -1,6 +1,6 @@
-"""Integration test for the retrieval engine (Step 6).
+"""Integration test for the retrieval engine.
 
-Indexes a tiny fake repo with the real Step-5 pipeline (using a deterministic fake embedder so
+Indexes a tiny fake repo with the real indexing pipeline (using a deterministic fake embedder so
 no model is downloaded), then runs hybrid retrieval → cross-encoder rerank (fake) → graph
 expansion against the persisted stores and asserts each stage behaves.
 """

@@ -1,4 +1,4 @@
-"""End-to-end tests for the repos + ask endpoints (Step 8)."""
+"""End-to-end tests for the repos + ask endpoints."""
 
 from __future__ import annotations
 
@@ -71,7 +71,7 @@ async def test_ask_streams_grounded_answer(tmp_path: Path) -> None:
 
 async def test_ask_bad_citation_is_rejected(tmp_path: Path) -> None:
     # The model only ever returns a citation to a non-existent line; after retries the answer
-    # must be rejected, not streamed (Invariant 2).
+    # must be rejected, not streamed.
     state = make_state(tmp_path, _BAD_CITATION)
     repo_id = index_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:

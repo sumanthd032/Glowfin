@@ -1,7 +1,7 @@
 """Citation validation.
 
 The model is instructed to cite ``[path:start-end]`` spans, but instructions are not a guarantee.
-:class:`CitationValidator` enforces Invariant 2: every cited span is re-opened on disk and checked
+:class:`CitationValidator` closes that gap: every cited span is re-opened on disk and checked
 to (a) point at a file that exists and (b) cover a line range that exists in that file. A citation
 that fails either check invalidates the answer, which the generation loop then regenerates. For
 surviving citations a cheap lexical similarity to the sentence that cited them is computed, so weak

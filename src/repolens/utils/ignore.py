@@ -1,7 +1,7 @@
 """.repolensignore parsing.
 
 :class:`IgnoreFilter` applies gitignore-style rules to decide which files the ingestion
-walker is allowed to touch. Per invariant #6 in CLAUDE.md, these patterns are evaluated
+walker is allowed to touch. These patterns are evaluated
 *before any file is parsed*, so ``vendor/``, ``node_modules/``, generated protobufs, etc.
 never reach tree-sitter.
 
@@ -20,7 +20,7 @@ import pathspec
 # .repolensignore defaults and protect against indexing junk in bare repos. Keep in sync with
 # the repo-root .repolensignore. The virtualenv/site-packages entries are essential: indexing
 # a Python project with a local venv would otherwise sweep in tens of thousands of dependency
-# files (per invariant #6, this must be pruned at the walker, before any file is parsed).
+# files, so they are pruned here at the walker, before any file is parsed.
 DEFAULT_PATTERNS: tuple[str, ...] = (
     # Version control & IDE
     ".git/",

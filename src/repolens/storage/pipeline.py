@@ -9,7 +9,7 @@
 
 It is the single entry point the CLI (``repolens index``) and the API (``POST /api/repos``)
 call to index a repository. An optional progress callback makes it drivable by the SSE
-progress endpoint added in Step 8.
+progress endpoint (``GET /api/repos/{id}/index``).
 """
 
 from __future__ import annotations

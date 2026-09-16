@@ -1,4 +1,4 @@
-"""Integration test for the full indexing pipeline (Step 5).
+"""Integration test for the full indexing pipeline.
 
 Builds a tiny fake repo, runs ``IndexingPipeline`` with a fake embedder (so no model is
 downloaded), and asserts every storage artefact was created and is queryable.

@@ -1,7 +1,7 @@
 """Integration test for the real jina embedding model.
 
 Skipped unless ``REPOLENS_RUN_MODEL_TESTS=1`` (the model is a large one-time download and
-needs sentence-transformers + torch). Verifies the Step-4 definition of done: a single chunk
+needs sentence-transformers + torch). Verifies that a single chunk
 embeds to a ``(1, 768)`` matrix and the cache is used on the second call.
 """
 

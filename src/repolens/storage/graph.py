@@ -1,7 +1,7 @@
 """SQLite symbol-graph store.
 
 :class:`GraphStore` persists a :class:`networkx.DiGraph` as a node/edge adjacency list in a
-per-repo SQLite database. The retrieval graph expander (Step 6) calls
+per-repo SQLite database. The retrieval graph expander calls
 :meth:`get_neighbours` to pull a matched chunk's callers, callees, and enclosing type so they
 can be retrieved alongside the primary hit.
 """
