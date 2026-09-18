@@ -3,6 +3,18 @@
 Thanks for your interest in improving RepoLens! This guide covers local setup, the commit
 convention, and how to get a pull request merged.
 
+By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Before you start
+
+- **Bugs and feature ideas:** open an [issue](https://github.com/sumanthd032/RepoLens/issues/new/choose)
+  using one of the templates. For anything larger than a small fix, please agree on the approach
+  in an issue before writing the code — it saves everyone a rewrite.
+- **Looking for something to work on?** Issues labelled
+  [`good first issue`](https://github.com/sumanthd032/RepoLens/labels/good%20first%20issue) and
+  [`help wanted`](https://github.com/sumanthd032/RepoLens/labels/help%20wanted) are good entry points.
+- **Security problems** must not be reported in public issues; see [SECURITY.md](SECURITY.md).
+
 ## Development setup
 
 RepoLens is a monorepo with a Python backend (`src/repolens/`) and a React frontend
@@ -78,7 +90,27 @@ chore(scaffold): initialise monorepo structure and dependencies
 - [ ] Commit messages follow the convention.
 - [ ] `CHANGELOG.md` updated under `## [Unreleased]` if user-facing.
 
-## Code of conduct
+## Where things live
 
-Be respectful and constructive. We want RepoLens to be a welcoming project for contributors
-of all experience levels.
+| Path | What it holds |
+|---|---|
+| `src/repolens/ingestion/` | git walker, tree-sitter parser, chunker, symbol graph, embedder, BM25 |
+| `src/repolens/storage/` | LanceDB vectors, SQLite metadata, graph store, indexing pipeline |
+| `src/repolens/retrieval/` | hybrid search, RRF fusion, reranker, graph expander |
+| `src/repolens/generation/` | prompt, LLM backends, citation validator, grounding scorer |
+| `src/repolens/drift/` | doc-claim extraction, NLI checking, drift reports |
+| `src/repolens/api/` | FastAPI routes and the ask/drift orchestration |
+| `frontend/` | React + Vite web UI |
+| `tests/unit`, `tests/integration`, `tests/e2e` | fast tests, pipeline tests, full-server tests |
+
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the pieces fit together.
+
+## Releasing (maintainers)
+
+1. Move the `## [Unreleased]` notes in `CHANGELOG.md` under a new version heading.
+2. Bump `version` in `pyproject.toml` and commit: `chore(release): bump version to X.Y.Z`.
+3. Tag and push: `git tag vX.Y.Z && git push origin main vX.Y.Z`.
+
+The `Release` workflow builds the frontend into the wheel, publishes to PyPI via Trusted
+Publishing and creates the GitHub release. It refuses to run if the tag and `pyproject.toml`
+version disagree.

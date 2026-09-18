@@ -1,0 +1,81 @@
+name: Bug report
+description: Something in RepoLens doesn't work the way the docs say it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report this. Please search
+        [existing issues](https://github.com/sumanthd032/RepoLens/issues?q=is%3Aissue) first.
+        Security problems go through [private reporting](https://github.com/sumanthd032/RepoLens/security/advisories/new), not here.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, what did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The smallest set of commands that shows the problem. A public repository we can index is ideal.
+      placeholder: |
+        1. repolens index https://github.com/...
+        2. repolens ask "..." --repo <id>
+        3. ...
+    validations:
+      required: true
+
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      multiple: true
+      options:
+        - CLI (index / ask / drift)
+        - Web UI (repolens serve)
+        - Docker / docker compose
+        - REST / SSE API
+        - Installation
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: LLM backend
+      options:
+        - groq (default)
+        - anthropic
+        - openai
+        - ollama
+        - not relevant
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: RepoLens version
+      description: Output of `pip show repolens-rag`, or the commit SHA if running from source.
+      placeholder: "0.1.2"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS and Python version
+      placeholder: "Ubuntu 24.04, Python 3.12"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Re-run with `--verbose` or `REPOLENS_LOG_LEVEL=DEBUG` and paste the relevant output. Remove any API keys.
+      render: shell
