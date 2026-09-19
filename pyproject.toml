@@ -15,7 +15,13 @@ classifiers = [
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Environment :: Console",
+    "Environment :: Web Environment",
+    "Framework :: FastAPI",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Documentation",
+    "Typing :: Typed",
 ]
 dependencies = [
     "fastapi>=0.111.0",
@@ -66,9 +72,10 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/sumanthd032/RepoLens"
-Documentation = "https://github.com/sumanthd032/RepoLens"
+Homepage = "https://sumanthd032.github.io/RepoLens/"
+Documentation = "https://github.com/sumanthd032/RepoLens/tree/main/docs"
 Repository = "https://github.com/sumanthd032/RepoLens"
+Issues = "https://github.com/sumanthd032/RepoLens/issues"
 Changelog = "https://github.com/sumanthd032/RepoLens/blob/main/CHANGELOG.md"
 
 [project.scripts]
