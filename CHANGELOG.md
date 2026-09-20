@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- The package ships a `py.typed` marker, so type checkers pick up RepoLens' inline annotations.
+- Code of conduct, security policy, and issue / pull-request templates.
+
+### Changed
+- The nightly self-index check reports a skip instead of failing when the LLM provider is
+  unreachable or rejects the API key; indexing and retrieval are still verified.
+- The release workflow refuses to publish when the git tag and `pyproject.toml` version differ.
+
 ## [0.1.2]
 
 ### Fixed

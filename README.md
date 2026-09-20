@@ -9,6 +9,12 @@
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
+[Website](https://sumanthd032.github.io/RepoLens/) ·
+[Quickstart](docs/quickstart.md) ·
+[Docs](docs/index.md) ·
+[Changelog](CHANGELOG.md) ·
+[Contributing](CONTRIBUTING.md)
+
 </div>
 
 ---
@@ -53,6 +59,22 @@ repolens serve                     # launch the web UI at http://localhost:8000
 
 See the [Quickstart guide](docs/quickstart.md) for the full walkthrough.
 
+Use `--ci` with `repolens drift` to exit non-zero when docs contradict the code — handy as a
+pull-request check.
+
+## What it supports
+
+| | |
+|---|---|
+| **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java |
+| **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · Ollama (fully local) |
+| **Runs locally** | embeddings, BM25, reranking, NLI grounding, all indexes (`~/.repolens/`) |
+| **Interfaces** | CLI · web UI (`repolens serve`) · REST + SSE API · Docker |
+
+Only the LLM call leaves your machine, and with Ollama nothing does. The local models are
+downloaded from Hugging Face on first use. Backend and retrieval settings are documented in
+[Configuration](docs/configuration.md).
+
 ## Architecture
 
 ```
@@ -73,7 +95,14 @@ Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [Configuration](docs/configuration.md)
 - [API reference](docs/api-reference.md)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Contributing](CONTRIBUTING.md)
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the
+dev setup (`uv` + Node), the quality gates CI runs, and the commit convention. Please follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+Found a security issue? Please report it privately — see [SECURITY.md](SECURITY.md).
 
 ## License
 
