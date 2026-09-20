@@ -4,7 +4,7 @@
 #   3. runtime  : slim image with only the installed wheel + its deps
 
 # --- Stage 1: build the React frontend -------------------------------------
-FROM node:20-slim AS frontend
+FROM node:22-slim AS frontend
 WORKDIR /app/frontend
 COPY frontend/package*.json ./
 RUN npm ci
