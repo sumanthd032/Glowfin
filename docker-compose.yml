@@ -1,4 +1,4 @@
-# RepoLens — single service, single port. Mounts a named volume for index persistence
+# RepoLens: single service, single port. Mounts a named volume for index persistence
 # (vectors, BM25, symbol graph, metadata, and the local model cache) across restarts.
 
 services:

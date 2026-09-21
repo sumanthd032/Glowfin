@@ -3,10 +3,10 @@
 :class:`SymbolGraphBuilder` constructs a directed graph whose nodes are ``chunk_id`` values
 and whose edges capture relationships between symbols:
 
-* ``calls`` — the chunk's body invokes another indexed function/method.
-* ``implements`` — a method/function is contained within a class/struct/interface/etc.
+* ``calls``: the chunk's body invokes another indexed function/method.
+* ``implements``: a method/function is contained within a class/struct/interface/etc.
   (derived from line-range containment, so it works across all languages).
-* ``imports`` — the chunk imports a name that resolves to another indexed symbol.
+* ``imports``: the chunk imports a name that resolves to another indexed symbol.
 
 Graph expansion at query time (:mod:`repolens.retrieval.expander`) uses this to pull a matched symbol's callers, callees,
 and enclosing type alongside the primary hit.

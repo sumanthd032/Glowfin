@@ -1,5 +1,5 @@
 """Errors that reach a real boundary (LLM unavailable, unexpected crash) must be presented
-to the user as a short, friendly message — never a raw exception or a stack trace.
+to the user as a short, friendly message, never a raw exception or a stack trace.
 """
 
 from __future__ import annotations

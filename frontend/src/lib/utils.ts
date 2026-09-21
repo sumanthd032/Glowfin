@@ -49,7 +49,7 @@ export function languageForFile(path: string): string {
   return EXTENSION_LANGUAGES[ext] ?? "text";
 }
 
-/** Deterministic hue (0–359) from a string — used for each repo's signature orb. */
+/** Deterministic hue (0-359) from a string, used for each repo's signature orb. */
 export function hashHue(value: string): number {
   let hash = 0;
   for (let i = 0; i < value.length; i += 1) {
@@ -60,9 +60,9 @@ export function hashHue(value: string): number {
 
 /** Compact relative time ("just now", "5m", "3h", "2d") from an ISO timestamp. */
 export function relativeTime(iso?: string | null): string {
-  if (!iso) return "—";
+  if (!iso) return "-";
   const then = new Date(iso).getTime();
-  if (Number.isNaN(then)) return "—";
+  if (Number.isNaN(then)) return "-";
   const seconds = Math.max(0, Math.floor((Date.now() - then) / 1000));
   if (seconds < 60) return "just now";
   const minutes = Math.floor(seconds / 60);

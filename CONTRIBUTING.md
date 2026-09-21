@@ -9,7 +9,7 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 - **Bugs and feature ideas:** open an [issue](https://github.com/sumanthd032/RepoLens/issues/new/choose)
   using one of the templates. For anything larger than a small fix, please agree on the approach
-  in an issue before writing the code — it saves everyone a rewrite.
+  in an issue before writing the code. It saves everyone a rewrite.
 - **Looking for something to work on?** Issues labelled
   [`good first issue`](https://github.com/sumanthd032/RepoLens/labels/good%20first%20issue) and
   [`help wanted`](https://github.com/sumanthd032/RepoLens/labels/help%20wanted) are good entry points.
@@ -49,7 +49,7 @@ The Vite dev server proxies `/api/*` to the FastAPI server on port 8000.
 
 ## Quality gates
 
-Before pushing, make sure these pass — CI runs the same checks:
+Before pushing, make sure these pass (CI runs the same checks):
 
 ```bash
 uv run ruff check src/         # lint

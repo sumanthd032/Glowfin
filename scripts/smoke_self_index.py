@@ -1,13 +1,13 @@
 """Self-index smoke test (used by .github/workflows/self-index.yml).
 
 Indexes the RepoLens repository itself, asks a known question, and asserts the answer's grounding
-score clears a threshold — a nightly end-to-end check that ingestion, retrieval, generation, and
+score clears a threshold: a nightly end-to-end check that ingestion, retrieval, generation, and
 grounding still work together. Exits non-zero if grounding is too low or no answer is produced.
 
 The LLM leg depends on a third-party provider, so an unusable backend (missing/expired key, rate
 limit, outage) is reported as a *skip* rather than a failure: it says nothing about whether our
 code regressed, and failing nightly on it trains everyone to ignore the whole job. Everything up
-to the LLM call — walking, parsing, chunking, embedding, hybrid retrieval, reranking — still runs
+to the LLM call (walking, parsing, chunking, embedding, hybrid retrieval, reranking) still runs
 and is still asserted, so the check keeps its regression value without the false alarms.
 """
 
@@ -62,7 +62,7 @@ async def main() -> int:
 
     print(f"Grounding score: {grounding:.2f} (threshold {MIN_GROUNDING})")
     if grounding < MIN_GROUNDING:
-        print("Grounding below threshold — failing.", file=sys.stderr)
+        print("Grounding below threshold, failing.", file=sys.stderr)
         return 1
     print("Smoke test passed.")
     return 0

@@ -26,7 +26,7 @@ graph_expansion_hops = 1
 
 [generation]
 # LLM backend: groq | anthropic | openai | ollama
-# Default is Groq — a free, OpenAI-compatible hosted tier (set GROQ_API_KEY).
+# Default is Groq, a free, OpenAI-compatible hosted tier (set GROQ_API_KEY).
 llm_backend = "groq"
 # Model identifier passed to the selected backend.
 llm_model = "llama-3.3-70b-versatile"
@@ -34,7 +34,7 @@ llm_model = "llama-3.3-70b-versatile"
 max_answer_tokens = 2048
 # Times to regenerate when citation validation fails.
 max_retries = 2
-# Minimum grounding score (0.0–1.0) required to accept an answer.
+# Minimum grounding score (0.0 to 1.0) required to accept an answer.
 grounding_threshold = 0.5
 
 [drift]

@@ -5,8 +5,8 @@ one per semantic unit (function, method, class, struct, interface, …). Each ch
 metadata downstream stages need: file path, symbol name, symbol kind, signature, docstring,
 body, 1-based line range, and language.
 
-Grammars are loaded lazily and cached. A file in an unsupported language — or one where no
-semantic node is found — falls back to a single whole-file chunk so nothing is silently
+Grammars are loaded lazily and cached. A file in an unsupported language (or one where no
+semantic node is found) falls back to a single whole-file chunk so nothing is silently
 dropped from the index.
 """
 

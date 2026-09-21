@@ -1,7 +1,7 @@
 """LLM client interface.
 
 Every backend (Groq, OpenAI, Anthropic, Ollama) implements :class:`BaseLLMClient` so the rest
-of the system — HyDE in retrieval, answer generation, and drift claim extraction — depends only
+of the system (HyDE in retrieval, answer generation, and drift claim extraction) depends only
 on this one async streaming contract and never on a specific SDK. Streaming is the primitive
 because the ``/ask`` endpoint forwards tokens to the browser over SSE as they arrive.
 """

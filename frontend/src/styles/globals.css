@@ -4,7 +4,7 @@
 
 :root {
   /* Backgrounds */
-  --bg-void: #070b0f; /* True space — page background */
+  --bg-void: #070b0f; /* True space: page background */
   --bg-base: #0d1117; /* Primary surface */
   --bg-elevated: #161b22; /* Cards, panels */
   --bg-muted: #1c2128; /* Input backgrounds, subtle surfaces */
@@ -21,7 +21,7 @@
   --text-muted: #484f58;
   --text-inverse: #0d1117; /* Text on light/gradient backgrounds */
 
-  /* Accent — the Observatory signature */
+  /* Accent: the Observatory signature */
   --accent-purple: #8b5cf6;
   --accent-blue: #3b82f6;
   --accent-grad: linear-gradient(135deg, #8b5cf6 0%, #3b82f6 100%);
@@ -32,7 +32,7 @@
   --color-danger: #f85149;
   --color-info: #58a6ff;
 
-  /* Language colours — used in CitationCard and file tree */
+  /* Language colours, used in CitationCard and file tree */
   --lang-py: #60a5fa; /* Python blue */
   --lang-ts: #34d399; /* TypeScript teal */
   --lang-go: #67e8f9; /* Go cyan */
@@ -53,7 +53,7 @@
     min-height: 100vh;
     font-family: "Inter", system-ui, sans-serif;
     color: var(--text-primary);
-    /* The "observatory dome" — a faint purple glow at the top of the screen. */
+    /* The "observatory dome": a faint purple glow at the top of the screen. */
     background: radial-gradient(
       ellipse 80% 60% at 50% -10%,
       #12082a 0%,
@@ -71,7 +71,7 @@
 }
 
 @layer components {
-  /* Glass morphism — only for elements that float above the content layer. */
+  /* Glass morphism: only for elements that float above the content layer. */
   .glass {
     background: rgba(22, 27, 34, 0.7);
     backdrop-filter: blur(12px);
@@ -96,7 +96,7 @@
   }
 }
 
-/* Respect reduced-motion preferences — disable animations when requested. */
+/* Respect reduced-motion preferences: disable animations when requested. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

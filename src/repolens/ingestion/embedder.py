@@ -1,7 +1,7 @@
 """Code embedder.
 
 :class:`CodeEmbedder` turns index chunks into dense vectors using the local
-``jinaai/jina-embeddings-v2-base-code`` model (loaded via sentence-transformers — no network
+``jinaai/jina-embeddings-v2-base-code`` model (loaded via sentence-transformers, with no network
 call beyond the one-time model download). Embeddings are content-addressed in a
 :class:`~repolens.utils.cache.DiskCache`: a chunk is only run through the model when the hash
 of its embed-text is not already cached, so re-indexing an unchanged repo is nearly free.

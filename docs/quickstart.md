@@ -19,7 +19,7 @@ GROQ_API_KEY=gsk_... docker compose up
 
 ## 2. Configure an LLM backend
 
-RepoLens uses **Groq** by default — a free, OpenAI-compatible hosted tier. Get a key at
+RepoLens uses **Groq** by default, a free, OpenAI-compatible hosted tier. Get a key at
 [console.groq.com/keys](https://console.groq.com/keys) and export it:
 
 ```bash
@@ -67,7 +67,7 @@ repolens serve
 ```
 
 The Observatory UI gives you repository management, streaming chat with expandable citation cards
-and a grounding ring, and the drift report — all from one process on one port.
+and a grounding ring, and the drift report, all from one process on one port.
 
 ## Next steps
 

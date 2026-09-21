@@ -23,7 +23,7 @@ export default {
         warning: '#D29922',
         danger: '#F85149',
         info: '#58A6FF',
-        // Language colours — used in CitationCard and file tree.
+        // Language colours, used in CitationCard and file tree.
         'lang-py': '#60A5FA',
         'lang-ts': '#34D399',
         'lang-go': '#67E8F9',

@@ -1,4 +1,4 @@
-# RepoLens ignore file — gitignore-style patterns applied before any file is parsed.
+# RepoLens ignore file: gitignore-style patterns applied before any file is parsed.
 # Vendored, generated, and build-output files add noise without contributing real source.
 
 # Dependencies / vendored code

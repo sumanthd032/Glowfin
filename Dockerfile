@@ -1,4 +1,4 @@
-# RepoLens — multi-stage build.
+# RepoLens multi-stage build.
 #   1. frontend : build the React SPA
 #   2. builder  : bake the SPA into the package and build the wheel
 #   3. runtime  : slim image with only the installed wheel + its deps

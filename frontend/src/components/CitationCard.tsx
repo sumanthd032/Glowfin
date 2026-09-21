@@ -53,7 +53,7 @@ export function CitationCard({ citation, code, language }: CitationCardProps) {
         </span>
         <span className="text-text-muted">•</span>
         <span className="text-text-muted">
-          lines {citation.start}–{citation.end}
+          lines {citation.start}-{citation.end}
         </span>
       </div>
 
@@ -73,7 +73,7 @@ export function CitationCard({ citation, code, language }: CitationCardProps) {
         </div>
       ) : (
         <div className="px-3 py-2 font-mono text-xs text-text-muted">
-          Cited span — open {citation.file} at lines {citation.start}–{citation.end}.
+          Cited span: open {citation.file} at lines {citation.start}-{citation.end}.
         </div>
       )}
     </div>

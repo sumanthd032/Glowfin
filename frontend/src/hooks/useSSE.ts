@@ -1,5 +1,5 @@
 // Server-Sent-Events over fetch. EventSource only supports GET without a body, but /ask is a
-// POST with a JSON payload — so we stream the response body ourselves and parse SSE frames. The
+// POST with a JSON payload, so we stream the response body ourselves and parse SSE frames. The
 // same helper drives both the ask stream (POST) and the index/drift progress streams (GET).
 
 import { useEffect, useRef } from "react";
@@ -52,7 +52,7 @@ export async function streamSSE(url: string, options: StreamOptions): Promise<vo
     const { done, value } = await reader.read();
     if (done) break;
     // Normalise CRLF: sse-starlette ends frames with \r\n\r\n, but the frame/line splitting
-    // below keys off \n, and "\r\n\r\n" contains no "\n\n" substring — so without this the
+    // below keys off \n, and "\r\n\r\n" contains no "\n\n" substring, so without this the
     // boundary is never found and no frame is ever dispatched. Stripping \r is safe: raw CR
     // bytes only appear as SSE line endings, never inside the JSON data payload.
     buffer += decoder.decode(value, { stream: true }).replace(/\r/g, "");

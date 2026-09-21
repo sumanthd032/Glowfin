@@ -2,7 +2,7 @@
 
 # RepoLens
 
-**Ask any repository how it actually works — and get answers grounded in the real code.**
+**Ask any repository how it actually works, and get answers grounded in the real code.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sumanthd032/RepoLens/ci.yml?branch=main&label=CI)](https://github.com/sumanthd032/RepoLens/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/repolens-rag)](https://pypi.org/project/repolens-rag/)
@@ -20,7 +20,7 @@
 ---
 
 RepoLens is a **local-first RAG engine** for OSS contributors. It answers questions about any
-repository using only the checked-out code — every answer sentence cites a `file:line-range`
+repository using only the checked-out code: every answer sentence cites a `file:line-range`
 span, every citation is re-verified against the file on disk, and a per-answer **grounding score**
 tells you how well the answer is supported. It also detects where **documentation has drifted**
 from the code.
@@ -33,7 +33,7 @@ from the code.
   with a code-aware model, and retrieved with hybrid dense + BM25 search, reranking, and
   caller/callee graph expansion.
 - **Doc-drift detection.** A dedicated mode flags doc claims that the code contradicts or no
-  longer supports — CI-compatible with a non-zero exit on new findings.
+  longer supports, and it works in CI with a non-zero exit on new findings.
 
 ## Quick install
 
@@ -59,8 +59,8 @@ repolens serve                     # launch the web UI at http://localhost:8000
 
 See the [Quickstart guide](docs/quickstart.md) for the full walkthrough.
 
-Use `--ci` with `repolens drift` to exit non-zero when docs contradict the code — handy as a
-pull-request check.
+Use `--ci` with `repolens drift` to exit non-zero when docs contradict the code, so it
+works as a pull-request check.
 
 ## What it supports
 
@@ -102,7 +102,7 @@ Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING
 dev setup (`uv` + Node), the quality gates CI runs, and the commit convention. Please follow the
 [Code of Conduct](CODE_OF_CONDUCT.md).
 
-Found a security issue? Please report it privately — see [SECURITY.md](SECURITY.md).
+Found a security issue? Please report it privately as described in [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -1,4 +1,4 @@
-// RepoLens landing — tiny vanilla interactions, no dependencies.
+// RepoLens landing page: tiny vanilla interactions, no dependencies.
 
 (() => {
   "use strict";

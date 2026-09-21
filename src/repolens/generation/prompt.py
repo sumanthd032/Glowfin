@@ -4,7 +4,7 @@ The system prompt is RepoLens's grounding contract turned into instructions: ans
 supplied code, cite every sentence with a ``[path:start-end]`` span copied from the context, and
 emit a fixed not-found marker when the context is insufficient rather than answering from memory.
 :func:`build_user_message` lays out the retrieved chunks so each one's exact citable span is
-visible for the model to copy verbatim — which is what lets the citation validator re-open and
+visible for the model to copy verbatim, which is what lets the citation validator re-open and
 verify every span.
 """
 
@@ -24,7 +24,7 @@ You are RepoLens, a code comprehension assistant. You answer questions about ONE
 repository using ONLY the code excerpts provided in the user message. You have no other \
 knowledge of this repository.
 
-Rules — follow every one:
+Rules (follow every one):
 1. Use ONLY the provided code excerpts. Never use prior knowledge of this or any library, and \
 never invent files, symbols, or behaviour that is not present in the excerpts.
 2. Every sentence you write MUST end with one or more citations of the form [path:start-end], \

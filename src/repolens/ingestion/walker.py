@@ -1,7 +1,7 @@
 """Repository file walker.
 
 :class:`GitWalker` traverses a checked-out repository and yields the source files that are
-eligible for indexing — applying the :class:`~repolens.utils.ignore.IgnoreFilter` *before*
+eligible for indexing, applying the :class:`~repolens.utils.ignore.IgnoreFilter` *before*
 any file is read and detecting language by file extension. Files in
 unsupported languages are skipped silently (their extension maps to ``None``).
 

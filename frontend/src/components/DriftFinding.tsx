@@ -60,7 +60,7 @@ export function DriftFinding({ finding }: { finding: DriftFindingModel }) {
           {hasCode ? (
             <>
               <div className="mb-1.5 font-mono text-xs text-text-secondary">
-                {finding.code_file}:{finding.code_start}–{finding.code_end}
+                {finding.code_file}:{finding.code_start}-{finding.code_end}
                 {finding.code_symbol ? ` · ${finding.code_symbol}` : ""}
               </div>
               <div className="overflow-x-auto font-mono text-[13px]">

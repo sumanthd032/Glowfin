@@ -43,7 +43,7 @@ def _resolve_toml_path() -> Path | None:
 
 
 class IndexConfig(BaseModel):
-    """``[index]`` — ingestion and embedding settings."""
+    """``[index]``: ingestion and embedding settings."""
 
     languages: list[str] = Field(
         default_factory=lambda: [
@@ -64,7 +64,7 @@ class IndexConfig(BaseModel):
 
 
 class RetrievalConfig(BaseModel):
-    """``[retrieval]`` — hybrid search and reranking settings."""
+    """``[retrieval]``: hybrid search and reranking settings."""
 
     top_k_dense: int = Field(default=20, gt=0)
     top_k_bm25: int = Field(default=20, gt=0)
@@ -73,7 +73,7 @@ class RetrievalConfig(BaseModel):
 
 
 class GenerationConfig(BaseModel):
-    """``[generation]`` — LLM backend and answer-verification settings."""
+    """``[generation]``: LLM backend and answer-verification settings."""
 
     llm_backend: LLMBackend = "groq"
     llm_model: str = "llama-3.3-70b-versatile"
@@ -83,7 +83,7 @@ class GenerationConfig(BaseModel):
 
 
 class DriftConfig(BaseModel):
-    """``[drift]`` — documentation-drift detection settings."""
+    """``[drift]``: documentation-drift detection settings."""
 
     ci_mode: bool = False
     severity_threshold: Severity = "low"

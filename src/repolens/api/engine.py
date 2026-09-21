@@ -1,7 +1,7 @@
 """Application engine: shared state and the ask/drift orchestration.
 
 This module wires the retrieval and generation pieces into the two end-to-end flows the
-product exposes — answering a question and detecting documentation drift — as async generators of
+product exposes (answering a question and detecting documentation drift) as async generators of
 SSE-shaped events. Keeping the orchestration here (rather than inside route handlers) lets the
 FastAPI endpoints and the typer CLI share exactly the same logic, and lets tests drive it with
 injected fake models instead of downloading the real ones.
@@ -246,7 +246,7 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
 
     Raises:
         LLMUnavailableError: with an already user-facing message if the LLM backend can't
-            be reached (missing key, rate limit, outage) — never the raw provider exception.
+            be reached (missing key, rate limit, outage), never the raw provider exception.
     """
     try:
         llm = state.llm_factory()

@@ -2,7 +2,7 @@
 
 :class:`OpenAIClient` talks to any OpenAI-compatible Chat Completions endpoint. Because Groq's
 hosted API is OpenAI-compatible, :class:`GroqClient` is just this client pointed at Groq's base
-URL — which is why Groq can be the free default backend without a second SDK.
+URL, which is why Groq can be the free default backend without a second SDK.
 """
 
 from __future__ import annotations

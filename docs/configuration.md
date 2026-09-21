@@ -3,7 +3,7 @@
 RepoLens is configured from three sources, highest precedence first:
 
 1. Environment variables (and a `.env` file).
-2. A `.repolens.toml` file — project-local, or `~/.repolens/config.toml` globally.
+2. A `.repolens.toml` file: project-local, or `~/.repolens/config.toml` globally.
 3. Built-in defaults.
 
 Copy the example files to get started:
@@ -17,9 +17,9 @@ cp .repolens.toml.example .repolens.toml
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `GROQ_API_KEY` | — | Required for the default Groq backend. |
-| `ANTHROPIC_API_KEY` | — | Required when `llm_backend = "anthropic"`. |
-| `OPENAI_API_KEY` | — | Required when `llm_backend = "openai"`. |
+| `GROQ_API_KEY` | none | Required for the default Groq backend. |
+| `ANTHROPIC_API_KEY` | none | Required when `llm_backend = "anthropic"`. |
+| `OPENAI_API_KEY` | none | Required when `llm_backend = "openai"`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Used when `llm_backend = "ollama"`. |
 | `REPOLENS_DATA_DIR` | `~/.repolens` | Where all indexes are stored on disk. |
 | `REPOLENS_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |

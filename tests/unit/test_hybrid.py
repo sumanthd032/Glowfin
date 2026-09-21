@@ -32,7 +32,7 @@ def test_rrf_rewards_agreement_across_lists() -> None:
     bm25 = ["b", "d", "a"]
     fused = dict(reciprocal_rank_fusion([dense, bm25], k=60))
 
-    # "a" is rank 1 dense + rank 3 bm25; "b" is rank 2 dense + rank 1 bm25 — both beat singletons.
+    # "a" is rank 1 dense + rank 3 bm25; "b" is rank 2 dense + rank 1 bm25; both beat singletons.
     assert fused["a"] > fused["c"]
     assert fused["b"] > fused["d"]
     # Every id from either list appears exactly once.
@@ -102,7 +102,7 @@ async def test_retrieve_fuses_dense_and_bm25_and_materialises_bm25_only_ids() ->
     results = await retriever.retrieve("query", top_k=4)
     ids = [c.chunk_id for c in results]
 
-    # "d" only appears in BM25 yet is returned — it was fetched via get_by_ids.
+    # "d" only appears in BM25 yet is returned: it was fetched via get_by_ids.
     assert "d" in ids
     assert set(ids) <= {"a", "b", "c", "d"}
     assert ids == list(dict.fromkeys(ids)), "results must be deduplicated"

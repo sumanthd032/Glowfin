@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>RepoLens — Ask any repository how it actually works</title>
+    <title>RepoLens: ask any repository how it actually works</title>
     <meta
       name="description"
-      content="RepoLens is a local-first RAG engine that answers questions about any repository, grounded only in the checked-out code — with file:line citations, an NLI grounding score, and automatic doc-drift detection."
+      content="RepoLens is a local-first RAG engine that answers questions about any repository, grounded only in the checked-out code, with file:line citations, an NLI grounding score, and automatic doc-drift detection."
     />
     <meta name="theme-color" content="#221833" />
 
     <!-- Open Graph -->
-    <meta property="og:title" content="RepoLens — grounded answers about any codebase" />
+    <meta property="og:title" content="RepoLens: grounded answers about any codebase" />
     <meta
       property="og:description"
       content="Answers grounded only in the real code, with verifiable file:line citations and doc-drift detection. Local-first. Open source."
@@ -105,12 +105,12 @@
             <p class="eyebrow">Local-first · Open source · MIT</p>
             <h1>
               Ask any repository how it
-              <span class="ul">actually works</span> — and trust the answer.
+              <span class="ul">actually works</span>, and trust the answer.
             </h1>
             <p class="lede">
               RepoLens reads a codebase the way a careful contributor does: it parses the real
               source, retrieves the relevant functions, and answers <strong>only</strong> from
-              what's on disk — every sentence carrying a <code>file:line</code> citation you can
+              what's on disk, with every sentence carrying a <code>file:line</code> citation you can
               open and check. No training-data guesses. No confident hallucinations.
             </p>
 
@@ -140,16 +140,16 @@
                 <p class="a">
                   The <b>router</b> resolves an incoming path through
                   <code>handle_route</code>, which delegates to <code>resolve()</code> to strip
-                  and normalise it <span class="cite">router.py:1–6</span>. Unmatched paths fall
-                  through to the default handler <span class="cite">router.py:42–67</span>.
+                  and normalise it <span class="cite">router.py:1-6</span>. Unmatched paths fall
+                  through to the default handler <span class="cite">router.py:42-67</span>.
                 </p>
                 <div class="ground">
                   <span class="ring" style="--p: 0.91"></span>
                   <span>Grounding <b>0.91</b> · high</span>
                 </div>
                 <p class="cites">
-                  <span>▸ router.py:1–6 · handle_route</span>
-                  <span>▸ router.py:42–67 · resolve</span>
+                  <span>▸ router.py:1-6 · handle_route</span>
+                  <span>▸ router.py:42-67 · resolve</span>
                 </p>
               </div>
             </div>
@@ -168,7 +168,7 @@
       <section class="band" id="problem">
         <div class="wrap">
           <p class="kicker"><span class="num" lang="hi">०१</span> The problem</p>
-          <h2 class="section-title">New contributors hit a cold-start wall — and so do the tools meant to help.</h2>
+          <h2 class="section-title">New contributors hit a cold-start wall, and so do the tools meant to help.</h2>
           <div class="problem-grid">
             <article>
               <h3>Docs drift from code</h3>
@@ -182,7 +182,7 @@
               <h3>Assistants hallucinate confidently</h3>
               <p>
                 A general LLM "remembers" an older version of the project from its training data
-                and answers in a tone of total certainty — about code that no longer exists at this
+                and answers in a tone of total certainty about code that no longer exists at this
                 commit.
               </p>
             </article>
@@ -201,7 +201,7 @@
       <section class="band band-ink" id="pillars">
         <div class="wrap">
           <p class="kicker"><span class="num" lang="hi">०२</span> Three pillars</p>
-          <h2 class="section-title">Built so the answer is the evidence — not a guess about it.</h2>
+          <h2 class="section-title">Built so the answer is the evidence, not a guess about it.</h2>
 
           <div class="pillars">
             <article class="pillar">
@@ -219,8 +219,8 @@
               <span class="pillar-ico" data-c="peacock">⧉</span>
               <h3>Code-native retrieval</h3>
               <p>
-                Source is parsed with tree-sitter into semantic units — functions, classes,
-                structs — each carrying its signature and docstring. A symbol graph tracks
+                Source is parsed with tree-sitter into semantic units (functions, classes,
+                structs), each carrying its signature and docstring. A symbol graph tracks
                 caller/callee links so neighbours come along for context. Search is hybrid: dense
                 embeddings + BM25, fused with RRF, then re-ranked by a cross-encoder.
               </p>
@@ -232,7 +232,7 @@
                 A separate mode indexes documentation and code apart, extracts factual claims from
                 the docs, and runs NLI entailment against the matching code:
                 <b>supported</b>, <b>contradicted</b>, or <b>not found</b>. Out comes a Markdown
-                report of stale docs — doc location beside code location — that fails CI on new
+                report of stale docs (doc location beside code location) that fails CI on new
                 findings.
               </p>
             </article>
@@ -251,11 +251,11 @@
             <article class="feature"><h3>Hybrid search + RRF</h3><p>Dense <code>jina-embeddings-v2-base-code</code> vectors and BM25 keyword matches, fused with Reciprocal Rank Fusion.</p></article>
             <article class="feature"><h3>Cross-encoder rerank</h3><p>A <code>ms-marco-MiniLM</code> reranker re-scores the fused candidates so the most relevant code rises to the top.</p></article>
             <article class="feature"><h3>Symbol graph expansion</h3><p>A NetworkX caller/callee graph pulls in the functions around a match so answers see the call context, not an island.</p></article>
-            <article class="feature"><h3>NLI grounding score</h3><p>Every answer gets an entailment score (0–1) from <code>nli-deberta</code> and a high/medium/low verdict shown in the UI.</p></article>
-            <article class="feature"><h3>Citation validation</h3><p>Cited ranges are re-opened on disk and verified before the answer is allowed out — invalid citations trigger a regenerate.</p></article>
+            <article class="feature"><h3>NLI grounding score</h3><p>Every answer gets an entailment score (0 to 1) from <code>nli-deberta</code> and a high/medium/low verdict shown in the UI.</p></article>
+            <article class="feature"><h3>Citation validation</h3><p>Cited ranges are re-opened on disk and verified before the answer is allowed out. Invalid citations trigger a regenerate.</p></article>
             <article class="feature"><h3>Doc-drift report</h3><p>Claim extraction + NLI produce a CI-friendly Markdown report; <code>--ci</code> exits non-zero on new stale-doc findings.</p></article>
             <article class="feature"><h3>Local-first storage</h3><p>LanceDB vectors, BM25 index, symbol graph and SQLite metadata all live under <code>~/.repolens</code>. Nothing leaves your machine but the LLM call.</p></article>
-            <article class="feature"><h3>Four LLM backends</h3><p>Groq (free, default), OpenAI, Anthropic — or <b>Ollama</b> for fully offline inference with no rate limits.</p></article>
+            <article class="feature"><h3>Four LLM backends</h3><p>Groq (free, default), OpenAI, Anthropic, or <b>Ollama</b> for fully offline inference with no rate limits.</p></article>
             <article class="feature"><h3>Streaming web UI + CLI</h3><p>A FastAPI server streams tokens, citations and grounding over SSE to a React "Observatory" UI; a typer CLI does the same headless.</p></article>
             <article class="feature"><h3>.repolensignore</h3><p>Gitignore-style excludes (vendored code, virtualenvs, generated files) are applied before a single file is parsed.</p></article>
             <article class="feature"><h3>Pip-installable</h3><p>One <code>pip install repolens-rag</code> ships the CLI, the API, and the prebuilt web UI as a single process on one port.</p></article>
@@ -315,7 +315,7 @@
                   <code><span class="prompt">$</span> export GROQ_API_KEY=gsk_…</code>
                   <button class="copy" data-copy-text="export GROQ_API_KEY=" aria-label="Copy">Copy</button>
                 </div>
-                <p class="hint">Grab a free key at console.groq.com — or skip the cloud entirely with the Ollama backend.</p>
+                <p class="hint">Grab a free key at console.groq.com, or skip the cloud entirely with the Ollama backend.</p>
               </li>
               <li>
                 <h3>Index &amp; serve</h3>
@@ -323,17 +323,17 @@
                   <code><span class="prompt">$</span> repolens serve</code>
                   <button class="copy" data-copy-text="repolens serve" aria-label="Copy">Copy</button>
                 </div>
-                <p class="hint">Opens the Observatory UI at <code>localhost:8000</code> — add a repo, ask away.</p>
+                <p class="hint">Opens the Observatory UI at <code>localhost:8000</code>. Add a repo and ask away.</p>
               </li>
             </ol>
 
             <aside class="backends">
               <h3>Choose your engine</h3>
               <ul>
-                <li><b>Groq</b><span>Free &amp; fast — the default.</span></li>
+                <li><b>Groq</b><span>Free &amp; fast, and the default.</span></li>
                 <li><b>OpenAI</b><span>Bring your own <code>OPENAI_API_KEY</code>.</span></li>
                 <li><b>Anthropic</b><span>Claude via <code>ANTHROPIC_API_KEY</code>.</span></li>
-                <li><b>Ollama</b><span>Fully local &amp; offline — no limits.</span></li>
+                <li><b>Ollama</b><span>Fully local &amp; offline, no limits.</span></li>
               </ul>
               <p class="hint">Set <code>llm_backend</code> in <code>.repolens.toml</code>.</p>
             </aside>
@@ -345,7 +345,7 @@
       <section class="band" id="stack">
         <div class="wrap">
           <p class="kicker"><span class="num" lang="hi">०६</span> Tech stack</p>
-          <h2 class="section-title">Boring, dependable parts — wired together carefully.</h2>
+          <h2 class="section-title">Boring, dependable parts, wired together carefully.</h2>
           <ul class="chips">
             <li>Python 3.11+</li><li>FastAPI</li><li>typer + rich</li><li>tree-sitter</li>
             <li>jina-embeddings-v2-base-code</li><li>LanceDB</li><li>rank-bm25</li><li>NetworkX</li>
@@ -361,9 +361,9 @@
           <p class="kicker"><span class="num" lang="hi">०७</span> Who it's for</p>
           <h2 class="section-title">Anyone who needs the truth about a codebase, fast.</h2>
           <div class="use-grid">
-            <article><h3>New contributors</h3><p>Onboard onto a large OSS project without spelunking for days — ask, get cited code, follow the trail.</p></article>
+            <article><h3>New contributors</h3><p>Onboard onto a large OSS project without spelunking for days. Ask, get cited code, follow the trail.</p></article>
             <article><h3>Maintainers</h3><p>Catch stale docs automatically in CI, and answer "where is this handled?" without re-reading the module.</p></article>
-            <article><h3>Reviewers &amp; auditors</h3><p>Trace behaviour to exact lines at a specific commit — answers you can verify, not vibes.</p></article>
+            <article><h3>Reviewers &amp; auditors</h3><p>Trace behaviour to exact lines at a specific commit: answers you can verify, not vibes.</p></article>
             <article><h3>Teams with private code</h3><p>Local-first by design: indexes and embeddings stay on disk; only the LLM call leaves (and Ollama keeps even that local).</p></article>
           </div>
         </div>
@@ -378,7 +378,7 @@
           <div class="faq">
             <details>
               <summary>Does it work offline?</summary>
-              <p>The embedder, reranker and grounding models all run locally. With the <b>Ollama</b> backend, generation is local too — RepoLens then makes zero network calls.</p>
+              <p>The embedder, reranker and grounding models all run locally. With the <b>Ollama</b> backend, generation is local too, so RepoLens makes zero network calls.</p>
             </details>
             <details>
               <summary>What stops it from hallucinating?</summary>
@@ -386,7 +386,7 @@
             </details>
             <details>
               <summary>Which languages are supported?</summary>
-              <p>Python, Go, JavaScript, TypeScript, Rust, C, C++ and Java — parsed via tree-sitter grammars. More can be added by wiring up the grammar.</p>
+              <p>Python, Go, JavaScript, TypeScript, Rust, C, C++ and Java, parsed via tree-sitter grammars. More can be added by wiring up the grammar.</p>
             </details>
             <details>
               <summary>How does drift detection fit into CI?</summary>
@@ -394,11 +394,11 @@
             </details>
             <details>
               <summary>Is my code uploaded anywhere?</summary>
-              <p>No. Vectors, the BM25 index, the symbol graph and metadata all live under <code>~/.repolens</code>. The only outbound traffic is the LLM API call — and only for the cloud backends.</p>
+              <p>No. Vectors, the BM25 index, the symbol graph and metadata all live under <code>~/.repolens</code>. The only outbound traffic is the LLM API call, and only for the cloud backends.</p>
             </details>
             <details>
               <summary>Does it run on Windows?</summary>
-              <p>Yes — the package is pure-Python and its native dependencies ship Windows wheels. Use Python 3.11 or 3.12 and have Git installed.</p>
+              <p>Yes. The package is pure-Python and its native dependencies ship Windows wheels. Use Python 3.11 or 3.12 and have Git installed.</p>
             </details>
           </div>
         </div>
@@ -422,7 +422,7 @@
       <div class="wrap footer-grid">
         <div class="foot-brand">
           <span class="brand-text">RepoLens <em class="brand-sub" lang="hi">रेपोलेन्स</em></span>
-          <p>Grounded answers about any codebase — built with care in India. 🇮🇳</p>
+          <p>Grounded answers about any codebase. Built with care in India. 🇮🇳</p>
         </div>
         <nav aria-label="Footer">
           <h4>Project</h4>

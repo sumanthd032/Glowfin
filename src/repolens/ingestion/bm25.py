@@ -2,8 +2,8 @@
 
 :class:`BM25Indexer` provides the exact-match half of RepoLens's hybrid retrieval. It
 tokenises each chunk (symbol name + signature + body) with a code-aware tokenizer that
-decomposes ``camelCase`` and ``snake_case`` identifiers — so a query for ``"handle route"``
-matches a ``handleRoute`` function — builds a :class:`~rank_bm25.BM25Okapi` index, and
+decomposes ``camelCase`` and ``snake_case`` identifiers (so a query for ``"handle route"``
+matches a ``handleRoute`` function), builds a :class:`~rank_bm25.BM25Okapi` index, and
 serialises everything to disk for reuse at query time.
 """
 

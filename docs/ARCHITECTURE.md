@@ -1,4 +1,4 @@
-# Architecture — RepoLens
+# Architecture
 
 ## System Overview
 
@@ -12,18 +12,18 @@ RepoLens has three distinct operational modes sharing the same storage layer:
 
 ```mermaid
 flowchart TB
-    Browser["🖥️ Browser — React SPA<br/>RepoManager · Chat · DriftReport"]
+    Browser["🖥️ Browser: React SPA<br/>RepoManager · Chat · DriftReport"]
     Browser <-->|"HTTP requests / SSE stream"| Server
 
     subgraph App["FastAPI server (server.py) · single process · localhost:8000"]
         Server["API routers + AppState<br/>(config, storage handles, local models loaded once)"]
 
-        subgraph Ingest["Ingestion — index time"]
+        subgraph Ingest["Ingestion (index time)"]
             direction LR
             ING["walker → parser → chunker →<br/>graph → embedder + BM25"]
         end
 
-        subgraph Retrieve["Retrieval — query time"]
+        subgraph Retrieve["Retrieval (query time)"]
             direction LR
             RET["hybrid (dense + BM25) → RRF →<br/>reranker → graph expander"]
         end
@@ -33,13 +33,13 @@ flowchart TB
             GEN["grounded prompt → LLM →<br/>citation validator → grounding scorer"]
         end
 
-        subgraph Drift["Drift detector — drift mode"]
+        subgraph Drift["Drift detector (drift mode)"]
             direction LR
             DRF["claim extractor → NLI entailment →<br/>markdown / JSON report"]
         end
     end
 
-    subgraph Storage["💾 Local storage — ~/.repolens/&lt;repo_id&gt;/"]
+    subgraph Storage["💾 Local storage: ~/.repolens/&lt;repo_id&gt;/"]
         direction LR
         Lance[("LanceDB<br/>vectors")]
         BM[("BM25 index<br/>pickle")]
@@ -58,19 +58,19 @@ flowchart TB
 ```
 
 > Both the web endpoints and the CLI construct the same `AppState` (`src/repolens/api/engine.py`)
-> and call the same orchestration functions — so the CLI and server behave identically.
+> and call the same orchestration functions, so the CLI and server behave identically.
 
 ---
 
-## Layer 1 — Web Interface
+## Layer 1: Web Interface
 
 ### Browser (React frontend)
 Three pages served as a single-page application:
-- **Repo Manager** — add a repo by GitHub URL or local path, view all indexed repos, monitor
+- **Repo Manager**: add a repo by GitHub URL or local path, view all indexed repos, monitor
   indexing progress via SSE stream.
-- **Chat** — select a repo, ask questions, see streaming answers with inline citations and a
+- **Chat**: select a repo, ask questions, see streaming answers with inline citations and a
   grounding score ring.
-- **Drift Report** — view the latest drift report for a repo, filter by severity
+- **Drift Report**: view the latest drift report for a repo, filter by severity
   (supported / contradicted / not found).
 
 ### FastAPI server (`src/repolens/server.py`)
@@ -87,12 +87,12 @@ All long-running operations use Server-Sent Events (SSE) via `sse-starlette`:
 
 ---
 
-## Layer 2 — Ingestion Pipeline
+## Layer 2: Ingestion Pipeline
 
 All ingestion is managed through `src/repolens/ingestion/`. The pipeline is run in a background
 task; progress is streamed to the frontend via SSE.
 
-### walker.py — Git walker
+### walker.py: Git walker
 - Uses `GitPython` to walk all files in the repository
 - Reads the indexed commit SHA from SQLite metadata
 - On re-index: computes `git diff --name-only <old_sha> HEAD` to find changed files only
@@ -100,7 +100,7 @@ task; progress is streamed to the frontend via SSE.
 - Applies `.repolensignore` patterns via `utils/ignore.py` before yielding any path
 - Yields `(file_path, language, content)` tuples
 
-### parser.py — Tree-sitter AST parser
+### parser.py: Tree-sitter AST parser
 - Loads the appropriate tree-sitter grammar for each language (auto-detected by extension)
 - Supported: Python, Go, JavaScript, TypeScript, Rust, C, C++, Java
 - Parses the file into an AST and walks it to extract semantic units:
@@ -110,14 +110,14 @@ task; progress is streamed to the frontend via SSE.
 - Returns `List[ParsedChunk]` where each chunk has: `file_path`, `symbol_name`, `symbol_type`,
   `signature`, `docstring`, `body`, `start_line`, `end_line`, `language`
 
-### chunker.py — Semantic chunker
+### chunker.py: Semantic chunker
 - Receives `ParsedChunk` objects from the parser
 - If a chunk's token count exceeds `max_chunk_tokens` (default 512), slides within it with
-  `chunk_overlap_tokens` overlap — never cuts at a line that is inside a nested block
+  `chunk_overlap_tokens` overlap, and never cuts at a line that is inside a nested block
 - Chunks below a minimum size (default 10 tokens) are discarded (empty functions, stubs)
-- Returns `List[IndexChunk]` — final chunks ready for embedding
+- Returns `List[IndexChunk]`: final chunks ready for embedding
 
-### graph.py — Symbol graph builder
+### graph.py: Symbol graph builder
 - Walks all parsed chunks and extracts:
   - Function calls (callers → callees)
   - Import relationships (importer → imported module/symbol)
@@ -125,32 +125,32 @@ task; progress is streamed to the frontend via SSE.
 - Builds a directed `networkx.DiGraph` with nodes = symbol IDs, edges labelled by relationship type
 - The graph is built once per file during indexing and merged into the global graph in storage
 
-### embedder.py — Dense embedder
+### embedder.py: Dense embedder
 - Loads `jinaai/jina-embeddings-v2-base-code` via `sentence-transformers`
 - Embeds each chunk's `signature + docstring + body` (truncated at 8192 tokens)
-- Maintains a disk cache keyed by `sha256(content + model_name)` — unchanged chunks are never
+- Maintains a disk cache keyed by `sha256(content + model_name)`, so unchanged chunks are never
   re-embedded
 - Returns `np.ndarray` of shape `(n_chunks, 768)`
 
-### bm25.py — BM25 index builder
+### bm25.py: BM25 index builder
 - Tokenises each chunk (simple whitespace + CamelCase split for identifiers)
 - Builds a `rank_bm25.BM25Okapi` index
 - Serialises to disk with `pickle` alongside the chunk IDs for retrieval mapping
 
 ---
 
-## Layer 3 — Storage
+## Layer 3: Storage
 
 All data is stored in `~/.repolens/<repo_id>/` by default.
 
-### vector.py — LanceDB
+### vector.py: LanceDB
 - One LanceDB table per repo: `chunks`
 - Schema: `chunk_id`, `file_path`, `symbol_name`, `symbol_type`, `language`, `start_line`,
   `end_line`, `embedding` (float32 vector), `body_preview` (first 200 chars)
 - Supports ANN search with `metric="cosine"` and a `top_k` filter
 - Also used as the source for BM25 (chunks are retrieved by ID from LanceDB after BM25 ranks them)
 
-### metadata.py — SQLite
+### metadata.py: SQLite
 Tables:
 ```sql
 repos (id, name, url, local_path, indexed_commit_sha, indexed_at, status, chunk_count)
@@ -158,7 +158,7 @@ files (id, repo_id, path, language, last_modified, chunk_count)
 ```
 - Used to track indexing state, enable incremental re-indexing, and power the repo list in the UI
 
-### graph.py — NetworkX + SQLite
+### graph.py: NetworkX + SQLite
 - The symbol graph (`networkx.DiGraph`) is serialised to SQLite as an adjacency list:
   ```sql
   graph_edges (repo_id, source_symbol, target_symbol, relationship, file_path)
@@ -167,9 +167,9 @@ files (id, repo_id, path, language, last_modified, chunk_count)
 
 ---
 
-## Layer 4 — Retrieval Engine
+## Layer 4: Retrieval Engine
 
-### hybrid.py — RRF fusion
+### hybrid.py: RRF fusion
 - Runs **dense retrieval** (LanceDB ANN, top-K=20) and **BM25 retrieval** (top-K=20) in parallel
 - Fuses results with **Reciprocal Rank Fusion**:
   ```
@@ -181,12 +181,12 @@ files (id, repo_id, path, language, last_modified, chunk_count)
   instead of the raw query string. This dramatically improves recall for natural-language queries
   against code.
 
-### reranker.py — Cross-encoder
+### reranker.py: Cross-encoder
 - Loads `cross-encoder/ms-marco-MiniLM-L-6-v2` via `sentence-transformers`
 - Scores each (query, chunk) pair with the cross-encoder
 - Returns top-K=8 re-ranked candidates
 
-### expander.py — Graph expansion
+### expander.py: Graph expansion
 - For each of the top-K=8 reranked chunks, looks up the symbol in the NetworkX graph
 - Retrieves immediate callers and callees (1-hop neighbours, bounded to avoid explosion)
 - Fetches those additional chunks from LanceDB
@@ -194,9 +194,9 @@ files (id, repo_id, path, language, last_modified, chunk_count)
 
 ---
 
-## Layer 5 — Generation + Verification
+## Layer 5: Generation + Verification
 
-### prompt.py — Grounded system prompt
+### prompt.py: Grounded system prompt
 The system prompt instructs the LLM:
 - To answer **only** from the provided code chunks
 - To format every factual claim as `[file:start-end]` citation inline
@@ -204,14 +204,14 @@ The system prompt instructs the LLM:
 - To say "I cannot find this in the codebase" if the context does not contain the answer
 - The prompt includes the retrieved chunks, each labelled with file path, symbol name, and lines
 
-### llm/base.py — BaseLLMClient
+### llm/base.py: BaseLLMClient
 Abstract base class with a single required method:
 ```python
 async def stream(self, messages: list[dict], system: str) -> AsyncIterator[str]
 ```
 Implementations: `AnthropicClient`, `OpenAIClient`, `OllamaClient`
 
-### validator.py — Citation validator
+### validator.py: Citation validator
 After the LLM produces an answer:
 1. Parse all `[file:start-end]` citations from the text
 2. For each citation: open the file on disk, check the line range exists
@@ -221,7 +221,7 @@ After the LLM produces an answer:
    reject the answer and trigger regeneration (max 2 retries)
 5. If all retries fail: return a structured error with `type: "validation_failed"`
 
-### scorer.py — NLI grounding scorer
+### scorer.py: NLI grounding scorer
 - Loads `cross-encoder/nli-deberta-v3-small`
 - For each sentence in the answer, runs NLI against its cited chunk
 - Returns `{"score": float, "verdict": "high"|"medium"|"low"|"none"}`
@@ -246,7 +246,7 @@ flowchart LR
     Rep -->|"--ci & any contradicted"| Exit["exit code 1"]
 ```
 
-### extractor.py — Claim extractor
+### extractor.py: Claim extractor
 - Indexes the repo's documentation separately: README.md, `/docs/**/*.md`, all docstrings and
   inline code comments
 - Uses the LLM to extract factual claims from doc text in structured form:
@@ -254,14 +254,14 @@ flowchart LR
   {"claim": "the default timeout is 30s", "doc_file": "README.md", "doc_line": 42}
   ```
 
-### checker.py — NLI entailment checker
+### checker.py: NLI entailment checker
 For each extracted claim:
 1. Run retrieval against the code index using the claim as the query
 2. If no relevant code found: `status = "not_found"`
 3. Run NLI (`cross-encoder/nli-deberta-v3-small`) between the claim and the top retrieved chunk
 4. Map NLI output to: `entails → "supported"`, `neutral → "not_found"`, `contradicts → "contradicted"`
 
-### reporter.py — Report generator
+### reporter.py: Report generator
 - Collects all claims with their status
 - Generates a structured markdown report:
   ```markdown
@@ -301,7 +301,7 @@ flowchart TB
 
     HyDE --> Dense["dense retrieval<br/>LanceDB ANN · top-20"]
     HyDE --> Bm["BM25 retrieval<br/>top-20"]
-    Dense --> RRF["hybrid.py — RRF fusion<br/>top-20 candidates"]
+    Dense --> RRF["hybrid.py: RRF fusion<br/>top-20 candidates"]
     Bm --> RRF
     RRF --> Rerank["reranker.py<br/>cross-encoder · top-8"]
     Rerank --> Expand["expander.py<br/>graph 1-hop · ≤12 chunks"]

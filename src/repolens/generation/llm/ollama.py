@@ -1,7 +1,7 @@
 """Ollama local chat client.
 
 Talks to a local Ollama server's ``/api/chat`` endpoint over HTTP. This is the fully-offline
-backend: no API key, no network calls leave the machine — useful for air-gapped use and for the
+backend: no API key, no network calls leave the machine. It suits air-gapped use and the
 "all data is local" guarantee when a user does not want to send code to a hosted LLM.
 """
 

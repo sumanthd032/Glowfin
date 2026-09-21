@@ -24,7 +24,7 @@ logger = get_logger("cli")
 # library source) straight at the user. We render our own clean summary in main()
 # instead, so that machinery is turned off here.
 app = typer.Typer(
-    help="RepoLens — grounded code Q&A and doc-drift detection.",
+    help="RepoLens: grounded code Q&A and doc-drift detection.",
     no_args_is_help=True,
     pretty_exceptions_enable=False,
 )
@@ -54,7 +54,7 @@ def index(
         Panel.fit(
             f"[bold]{result.name}[/bold]  (id: {result.repo_id})\n"
             f"files: {result.num_files}   chunks: {result.num_chunks}\n"
-            f"languages: {', '.join(result.languages) or '—'}",
+            f"languages: {', '.join(result.languages) or 'none'}",
             title="✓ Indexed",
             border_style="green",
         )
@@ -135,7 +135,7 @@ def main() -> None:
 
     Typer/Click already exit cleanly for expected control flow (``typer.Exit``,
     ``--help``, argument errors, Ctrl-C). Anything else reaching here is a bug or an
-    environment problem the user can't do anything about by reading a stack trace —
+    environment problem the user can't do anything about by reading a stack trace,
     so it's logged (visible with ``--verbose`` or ``REPOLENS_LOG_LEVEL=DEBUG``) and
     summarized instead of dumped raw.
     """

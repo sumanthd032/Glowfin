@@ -49,7 +49,7 @@ class DriftReporter:
     def to_markdown(self) -> str:
         counts = self.counts()
         lines = [
-            f"# Documentation Drift Report{f' — {self.repo_name}' if self.repo_name else ''}",
+            f"# Documentation Drift Report{f': {self.repo_name}' if self.repo_name else ''}",
             "",
             f"- ❌ Contradicted: **{counts['contradicted']}**",
             f"- ⚠️ Not found: **{counts['not_found']}**",
@@ -76,7 +76,7 @@ class DriftReporter:
         if finding.code_file is not None:
             location = f"{finding.code_file}:{finding.code_start}-{finding.code_end}"
             symbol = f" (`{finding.code_symbol}`)" if finding.code_symbol else ""
-            block.append(f"- **Code:** `{location}`{symbol} — score {finding.score:.2f}")
+            block.append(f"- **Code:** `{location}`{symbol} (score {finding.score:.2f})")
             if finding.code_excerpt:
                 block += ["", "```", finding.code_excerpt.strip(), "```"]
         else:

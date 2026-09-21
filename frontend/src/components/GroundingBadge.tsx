@@ -1,5 +1,5 @@
 // Circular SVG ring that animates from 0 to the grounding score on mount. Colour encodes the
-// verdict so grounding is legible at a glance (and never by colour alone — the % is shown too).
+// verdict so grounding is legible at a glance (and never by colour alone: the % is shown too).
 
 import { useEffect, useState } from "react";
 

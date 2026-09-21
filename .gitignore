@@ -27,7 +27,7 @@ htmlcov/
 .tox/
 
 # uv
-# (uv.lock IS committed — only the cache is ignored)
+# (uv.lock IS committed; only the cache is ignored)
 .uv/
 
 # --- Node / frontend --------------------------------------------------------

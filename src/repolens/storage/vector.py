@@ -2,7 +2,7 @@
 
 :class:`VectorStore` persists index chunks together with their dense embeddings in an embedded
 LanceDB table (one table per repository, no server). It supports upsert (idempotent
-re-indexing keyed by ``chunk_id``), dense ANN search, and id lookup — the operations the
+re-indexing keyed by ``chunk_id``), dense ANN search, and id lookup: the operations the
 retrieval engine needs to turn a query embedding into ranked :class:`IndexChunk` objects.
 """
 
