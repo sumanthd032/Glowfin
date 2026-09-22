@@ -11,8 +11,10 @@ import httpx
 import pytest
 
 from repolens import cli
+from repolens.api.engine import friendly_llm_error
+from repolens.generation.llm.base import Message
 from repolens.server import create_app
-from tests.e2e.conftest import collect_sse, index_demo, make_state
+from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
 
 
 def _boom_llm() -> None:
@@ -109,4 +111,61 @@ def test_cli_main_passes_through_typer_exit_cleanly(
     assert exc_info.value.code == 1
     out = capsys.readouterr().out
     assert "not found" in out.lower()
+    assert "Traceback" not in out
+
+
+class _ProviderError(Exception):
+    """Mimics an SDK HTTP error: a message plus a ``status_code`` attribute."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+
+
+@pytest.mark.parametrize(
+    ("exc", "expected_type"),
+    [
+        (ValueError("GROQ_API_KEY is not set"), "llm_unconfigured"),
+        (_ProviderError("Error code: 401 - Invalid API Key", 401), "llm_unconfigured"),
+        (
+            _ProviderError(
+                "Error code: 404 - The model `llama-3.3-70b-versatile` does not exist", 404
+            ),
+            "llm_model_unavailable",
+        ),
+        (_ProviderError("model 'qwen' not found, try pulling it first"), "llm_model_unavailable"),
+        (_ProviderError("Error code: 429 - rate limit reached", 429), "rate_limited"),
+        (_ProviderError("Error code: 503 - upstream unavailable", 503), "llm_error"),
+    ],
+)
+def test_friendly_llm_error_maps_provider_failures(exc: Exception, expected_type: str) -> None:
+    message, etype = friendly_llm_error(exc)
+    assert etype == expected_type
+    assert "Error code" not in message  # never echo the raw provider text
+
+
+class _RetiredModelLLM(FakeLLM):
+    """An LLM whose provider has retired the configured model."""
+
+    async def stream(self, messages: list[Message], system: str | None = None):  # type: ignore[override]
+        raise _ProviderError("Error code: 404 - The model `old-model` does not exist", 404)
+        yield ""  # pragma: no cover - makes this an async generator
+
+
+def test_cli_ask_exits_nonzero_with_actionable_message_for_retired_model(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    state = make_state(tmp_path, "unused")
+    repo_id = index_demo(state, tmp_path)
+    state.llm_factory = lambda: _RetiredModelLLM("unused")  # type: ignore[assignment]
+    monkeypatch.setattr(cli, "build_state", lambda: state)
+    monkeypatch.setattr(sys, "argv", ["repolens", "ask", "how does it work?", "--repo", repo_id])
+
+    with pytest.raises(SystemExit) as exc_info:
+        cli.main()
+
+    assert exc_info.value.code == 1
+    out = capsys.readouterr().out
+    # The [generation] section name must survive Rich markup parsing.
+    assert "llm_model` under [generation]" in out
     assert "Traceback" not in out

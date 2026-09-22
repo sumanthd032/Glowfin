@@ -14,6 +14,7 @@ import sys
 import click
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 
 from repolens.api.engine import LLMUnavailableError, answer_events, build_state, run_drift
@@ -70,11 +71,12 @@ def ask(
     state = build_state()
     record = state.metadata.get_repo(repo)
     if record is None:
-        console.print(f"[red]Repo {repo!r} not found.[/red]")
+        console.print(f"[red]Repo {escape(repr(repo))} not found.[/red]")
         raise typer.Exit(1)
 
-    async def run() -> None:
+    async def run() -> bool:
         citations: list[dict[str, object]] = []
+        failed = False
         async for event in answer_events(state, record, query):
             kind, data = event["event"], json.loads(event["data"])
             if kind == "token":
@@ -86,14 +88,17 @@ def ask(
                     f"\n\n[bold]Grounding:[/bold] {data['score']:.2f} ({data['verdict']})"
                 )
             elif kind == "error":
-                console.print(f"\n[red]{data['message']}[/red]")
+                console.print(f"\n[red]{escape(data['message'])}[/red]")
+                failed = True
         if citations:
             console.print("\n[bold]Citations:[/bold]")
             for c in citations:
                 sym = f" ({c['symbol']})" if c.get("symbol") else ""
-                console.print(f"  • {c['file']}:{c['start']}-{c['end']}{sym}")
+                console.print(escape(f"  • {c['file']}:{c['start']}-{c['end']}{sym}"))
+        return not failed
 
-    asyncio.run(run())
+    if not asyncio.run(run()):
+        raise typer.Exit(1)
 
 
 @app.command()
@@ -105,13 +110,13 @@ def drift(
     state = build_state()
     record = state.metadata.get_repo(repo)
     if record is None:
-        console.print(f"[red]Repo {repo!r} not found.[/red]")
+        console.print(f"[red]Repo {escape(repr(repo))} not found.[/red]")
         raise typer.Exit(1)
 
     try:
         reporter = asyncio.run(run_drift(state, record))
     except LLMUnavailableError as exc:
-        console.print(f"[red]{exc}[/red]")
+        console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(1) from None
     console.print(reporter.to_markdown())
     if ci and reporter.has_contradictions():

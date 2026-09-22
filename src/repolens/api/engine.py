@@ -152,9 +152,24 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     with a stack trace. The verdict ``type`` lets the UI distinguish causes.
     """
     text = str(exc).lower()
+    status_code = getattr(exc, "status_code", None)
     if isinstance(exc, ValueError) and "not set" in text:
         return ("The LLM API key is not configured on the server.", "llm_unconfigured")
-    if getattr(exc, "status_code", None) == 429 or "rate limit" in text or "rate_limit" in text:
+    if status_code in (401, 403) or "invalid api key" in text or "invalid_api_key" in text:
+        return (
+            "The LLM provider rejected the API key. Check the key for the configured backend.",
+            "llm_unconfigured",
+        )
+    if status_code == 404 or (
+        "model" in text and ("does not exist" in text or "not found" in text)
+    ):
+        # Providers retire models; retrying can't help, so say exactly what to change.
+        return (
+            "The configured model is not available from the LLM provider (it may have been "
+            "retired). Set `llm_model` under [generation] in .repolens.toml to a current model.",
+            "llm_model_unavailable",
+        )
+    if status_code == 429 or "rate limit" in text or "rate_limit" in text:
         return (
             "The language model is rate-limited right now. Please wait and try again.",
             "rate_limited",

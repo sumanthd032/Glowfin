@@ -29,7 +29,7 @@ graph_expansion_hops = 1
 # Default is Groq, a free, OpenAI-compatible hosted tier (set GROQ_API_KEY).
 llm_backend = "groq"
 # Model identifier passed to the selected backend.
-llm_model = "llama-3.3-70b-versatile"
+llm_model = "openai/gpt-oss-120b"
 # Maximum tokens in a generated answer.
 max_answer_tokens = 2048
 # Times to regenerate when citation validation fails.

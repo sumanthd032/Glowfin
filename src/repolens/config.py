@@ -76,7 +76,7 @@ class GenerationConfig(BaseModel):
     """``[generation]``: LLM backend and answer-verification settings."""
 
     llm_backend: LLMBackend = "groq"
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
     max_answer_tokens: int = Field(default=2048, gt=0)
     max_retries: int = Field(default=2, ge=0)
     grounding_threshold: float = Field(default=0.5, ge=0.0, le=1.0)

@@ -16,6 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unreachable or rejects the API key; indexing and retrieval are still verified.
 - The release workflow refuses to publish when the git tag and `pyproject.toml` version differ.
 
+### Fixed
+- `repolens ask` and drift detection failed on a fresh install with "The language model is
+  currently unavailable": Groq retired the default model `llama-3.3-70b-versatile`. The default
+  is now `openai/gpt-oss-120b`.
+- A retired or unknown model now produces a message telling you to set `llm_model` (new
+  `llm_model_unavailable` error type) instead of a generic "please try again", and a rejected
+  API key is reported as such.
+- `repolens ask` exits with status 1 when no answer could be produced.
+- A failed HyDE expansion no longer prints a full traceback; use `--verbose` to see it.
+- CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
+
 ## [0.1.2]
 
 ### Fixed

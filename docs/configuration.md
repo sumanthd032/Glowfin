@@ -50,7 +50,7 @@ cp .repolens.toml.example .repolens.toml
 | Key | Default | Purpose |
 |---|---|---|
 | `llm_backend` | `groq` | `groq` / `anthropic` / `openai` / `ollama`. |
-| `llm_model` | `llama-3.3-70b-versatile` | Model id for the selected backend. |
+| `llm_model` | `openai/gpt-oss-120b` | Model id for the selected backend. |
 | `max_answer_tokens` | `2048` | Maximum tokens per generated answer. |
 | `max_retries` | `2` | Regenerations allowed when citation validation fails. |
 | `grounding_threshold` | `0.5` | Minimum grounding score to accept an answer. |

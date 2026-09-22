@@ -136,7 +136,8 @@ class HybridRetriever:
         messages = [{"role": "user", "content": _HYDE_USER.format(query=query)}]
         try:
             parts = [token async for token in self.llm_client.stream(messages, _HYDE_SYSTEM)]
-        except Exception:
-            logger.warning("HyDE generation failed; falling back to raw query", exc_info=True)
+        except Exception as exc:
+            logger.warning("HyDE generation failed (%s); falling back to raw query", exc)
+            logger.debug("HyDE failure detail", exc_info=True)
             return ""
         return "".join(parts).strip()

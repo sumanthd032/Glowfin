@@ -43,7 +43,8 @@ export type AskErrorType =
   | "validation_failed"
   | "llm_error"
   | "rate_limited"
-  | "llm_unconfigured";
+  | "llm_unconfigured"
+  | "llm_model_unavailable";
 
 export type AskEvent =
   | { event: "token"; data: { text: string } }
