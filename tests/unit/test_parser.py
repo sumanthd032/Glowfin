@@ -94,3 +94,28 @@ def test_all_chunks_carry_file_and_language(parser: TreeSitterParser) -> None:
         assert chunk.file_path == "sample.py"
         assert chunk.language == "python"
         assert chunk.body
+
+
+def test_top_level_code_between_symbols_becomes_module_chunks() -> None:
+    source = (
+        '"""Ignore rules."""\n'
+        "\n"
+        "DEFAULT_PATTERNS = (\n"
+        '    "vendor/",\n'
+        '    "node_modules/",\n'
+        ")\n"
+        "\n"
+        "\n"
+        "def is_ignored(path):\n"
+        "    return path.startswith(DEFAULT_PATTERNS)\n"
+        "\n"
+        "\n"
+        "MAX_DEPTH = 8\n"
+    )
+    chunks = TreeSitterParser().parse("ignore.py", source, "python")
+    spans = sorted((c.symbol_type, c.start_line, c.end_line) for c in chunks)
+    assert spans == [("function", 9, 10), ("module", 1, 6), ("module", 13, 13)]
+    module = next(c for c in chunks if c.start_line == 1)
+    assert module.symbol_name == ""
+    assert "node_modules/" in module.body
+    assert module.body.count("\n") == module.end_line - module.start_line

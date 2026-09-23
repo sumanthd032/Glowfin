@@ -40,3 +40,7 @@ __pycache__/
 .git/
 .idea/
 .vscode/
+
+# Self-evaluation data: the retrieval benchmark's questions must not be searchable themselves,
+# or every query finds its own wording instead of the code it's about.
+tests/eval/

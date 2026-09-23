@@ -5,9 +5,11 @@ one per semantic unit (function, method, class, struct, interface, …). Each ch
 metadata downstream stages need: file path, symbol name, symbol kind, signature, docstring,
 body, 1-based line range, and language.
 
-Grammars are loaded lazily and cached. A file in an unsupported language (or one where no
-semantic node is found) falls back to a single whole-file chunk so nothing is silently
-dropped from the index.
+Top-level code outside every symbol (module docstrings, constants, configuration tables,
+prompt templates) becomes ``module`` chunks, so a question about a default value or an ignore
+list can find it. Grammars are loaded lazily and cached. A file in an unsupported language (or
+one where no semantic node is found) falls back to a single whole-file chunk so nothing is
+silently dropped from the index.
 """
 
 from __future__ import annotations
@@ -153,7 +155,7 @@ class TreeSitterParser:
 
         if not chunks:
             return [self._whole_file_chunk(file_path, content, language)]
-        return chunks
+        return chunks + self._module_chunks(file_path, content, language, chunks)
 
     def _descend(
         self, node: Node, definitions: dict[str, str], container: str | None
@@ -261,6 +263,49 @@ class TreeSitterParser:
             comments.append(_text(source, sibling))
             sibling = sibling.prev_named_sibling
         return "\n".join(reversed(comments)).strip()
+
+    @staticmethod
+    def _module_chunks(
+        file_path: str, content: str, language: str, symbols: list[ParsedChunk]
+    ) -> list[ParsedChunk]:
+        """Chunks for top-level code outside every symbol: module docstrings, constants,
+        configuration tables, prompts. Without these, a third of a typical file is unsearchable.
+        """
+        lines = content.splitlines()
+        covered = [False] * (len(lines) + 2)
+        for chunk in symbols:
+            for line_no in range(chunk.start_line, min(chunk.end_line, len(lines)) + 1):
+                covered[line_no] = True
+
+        chunks: list[ParsedChunk] = []
+        start: int | None = None
+        for line_no in range(1, len(lines) + 2):
+            inside = line_no <= len(lines) and not covered[line_no]
+            if inside and start is None:
+                start = line_no
+            elif not inside and start is not None:
+                block = lines[start - 1 : line_no - 1]
+                # Trim blank edges so the chunk's span is exactly the code it shows.
+                while block and not block[0].strip():
+                    block, start = block[1:], start + 1
+                while block and not block[-1].strip():
+                    block = block[:-1]
+                if block:
+                    chunks.append(
+                        ParsedChunk(
+                            file_path=file_path,
+                            symbol_name="",
+                            symbol_type="module",
+                            signature="",
+                            docstring="",
+                            body="\n".join(block),
+                            start_line=start,
+                            end_line=start + len(block) - 1,
+                            language=language,
+                        )
+                    )
+                start = None
+        return chunks
 
     @staticmethod
     def _whole_file_chunk(file_path: str, content: str, language: str) -> ParsedChunk:

@@ -5,6 +5,11 @@ eligible for indexing, applying the :class:`~repolens.utils.ignore.IgnoreFilter`
 any file is read and detecting language by file extension. Files in
 unsupported languages are skipped silently (their extension maps to ``None``).
 
+In a git checkout, candidate files come from ``git ls-files`` (tracked plus untracked files that
+aren't ignored), so ``.gitignore`` rules, nested ignore files and ``.git/info/exclude`` are all
+honoured: build output and local scratch files never reach the index. Outside git, the walker
+falls back to a filesystem walk. Minified or generated files (very long lines) are skipped.
+
 ``get_changed_files`` supports incremental re-indexing by diffing the working tree against a
 previously indexed commit.
 """
@@ -47,6 +52,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
 
 # Files larger than this are assumed to be generated/data blobs and skipped.
 MAX_FILE_BYTES = 1_000_000
+# A line this long only appears in minified bundles or generated data, never in source.
+MAX_LINE_CHARS = 2_000
 
 
 @dataclass(frozen=True)
@@ -101,25 +108,8 @@ class GitWalker:
             yield WalkedFile(path=rel, language=language, content=content)
 
     def _iter_candidate_paths(self) -> Iterator[Path]:
-        """Yield files on disk, pruning ignored directories early for efficiency."""
-        stack: list[Path] = [self.repo_path]
-        while stack:
-            current = stack.pop()
-            try:
-                entries = sorted(current.iterdir())
-            except OSError as exc:  # pragma: no cover - permission/race edge case
-                logger.warning("Cannot list %s: %s", current, exc)
-                continue
-            for entry in entries:
-                rel = entry.relative_to(self.repo_path).as_posix()
-                if entry.is_symlink():
-                    continue
-                if entry.is_dir():
-                    # Match directories with a trailing slash so dir-only rules apply.
-                    if not self.ignore.is_ignored(rel + "/"):
-                        stack.append(entry)
-                elif entry.is_file():
-                    yield entry
+        """Yield candidate files: from git when possible, else by walking the filesystem."""
+        yield from iter_repo_files(self.repo_path, self.ignore)
 
     def _read(self, abs_path: Path) -> str | None:
         """Read a UTF-8 text file, skipping oversized or binary files."""
@@ -134,7 +124,67 @@ class GitWalker:
         if b"\x00" in data:
             logger.debug("Skipping binary file: %s", abs_path)
             return None
-        return data.decode("utf-8", errors="replace")
+        text = data.decode("utf-8", errors="replace")
+        if any(len(line) > MAX_LINE_CHARS for line in text.splitlines()):
+            logger.debug("Skipping minified/generated file: %s", abs_path)
+            return None
+        return text
+
+
+def _git_files(root: Path) -> list[str] | None:
+    """Tracked + untracked-but-not-ignored files under ``root``, or ``None`` outside git."""
+    if not (root / ".git").exists():
+        return None
+    try:
+        out = Repo(root).git.ls_files("--cached", "--others", "--exclude-standard", "-z")
+    except Exception as exc:  # not a repo, git missing, corrupt index...
+        logger.debug("git ls-files failed in %s (%s); walking the filesystem", root, exc)
+        return None
+    return sorted({p for p in out.split("\0") if p})
+
+
+def iter_repo_files(root: Path, ignore: IgnoreFilter) -> Iterator[Path]:
+    """Yield the repository's candidate files, skipping ignored paths and symlinks.
+
+    Uses ``git ls-files`` in a git checkout (so ``.gitignore`` applies), otherwise walks the
+    filesystem and prunes ignored directories early.
+    """
+    root = root.expanduser().resolve()
+    listed = _git_files(root)
+    if listed is not None:
+        for rel in listed:
+            path = root / rel
+            if path.is_symlink() or not path.is_file():
+                continue
+            if any(ignore.is_ignored(parent + "/") for parent in _parents(rel)):
+                continue
+            yield path
+        return
+
+    stack: list[Path] = [root]
+    while stack:
+        current = stack.pop()
+        try:
+            entries = sorted(current.iterdir())
+        except OSError as exc:  # pragma: no cover - permission/race edge case
+            logger.warning("Cannot list %s: %s", current, exc)
+            continue
+        for entry in entries:
+            rel = entry.relative_to(root).as_posix()
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                # Match directories with a trailing slash so dir-only rules apply.
+                if not ignore.is_ignored(rel + "/"):
+                    stack.append(entry)
+            elif entry.is_file():
+                yield entry
+
+
+def _parents(rel: str) -> list[str]:
+    """``"a/b/c.py"`` -> ``["a", "a/b"]``."""
+    parts = rel.split("/")[:-1]
+    return ["/".join(parts[: i + 1]) for i in range(len(parts))]
 
 
 def get_changed_files(repo_path: str | Path, since_sha: str) -> list[str]:
