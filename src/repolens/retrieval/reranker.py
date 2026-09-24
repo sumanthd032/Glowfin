@@ -75,9 +75,19 @@ class CrossEncoderReranker:
 
     def rerank(self, query: str, chunks: list[IndexChunk], top_k: int = 8) -> list[IndexChunk]:
         """Return the ``top_k`` chunks most relevant to ``query``, best first."""
+        return [chunk for chunk, _ in self.rerank_with_scores(query, chunks, top_k)]
+
+    def rerank_with_scores(
+        self, query: str, chunks: list[IndexChunk], top_k: int = 8
+    ) -> list[tuple[IndexChunk, float]]:
+        """Like :meth:`rerank`, but keep each chunk's relevance score (a raw logit).
+
+        For ``ms-marco-MiniLM-L-6-v2``, scores above 0 indicate a relevant passage and strongly
+        negative scores an unrelated one, which lets callers reject weak matches outright.
+        """
         if not chunks:
             return []
         pairs = [[query, chunk_preview(c, self.max_chars)] for c in chunks]
-        scores = self.model.predict(pairs)
+        scores = [float(s) for s in self.model.predict(pairs)]
         ranked = sorted(zip(chunks, scores, strict=True), key=lambda p: p[1], reverse=True)
-        return [chunk for chunk, _ in ranked[:top_k]]
+        return ranked[:top_k]

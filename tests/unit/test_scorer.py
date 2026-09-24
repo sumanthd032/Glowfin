@@ -29,12 +29,36 @@ class FakeNLI:
 
 
 def test_split_sentences() -> None:
-    assert split_sentences("One thing. Two things! Three?") == [
-        "One thing.",
-        "Two things!",
-        "Three?",
+    assert split_sentences("The router strips slashes. It then matches routes! Does it retry?") == [
+        "The router strips slashes.",
+        "It then matches routes!",
+        "Does it retry?",
     ]
     assert split_sentences("   ") == []
+
+
+def test_split_sentences_keeps_dotted_names_and_drops_citations() -> None:
+    answer = (
+        "`validator.py` re-opens the file with os.path rules [src/validator.py:10-12]. "
+        "The threshold defaults to 0.5 [src/config.py:4]."
+    )
+    assert split_sentences(answer) == [
+        "validator.py re-opens the file with os.path rules.",
+        "The threshold defaults to 0.5.",
+    ]
+
+
+def test_score_claims_uses_each_sentences_own_premises() -> None:
+    scorer = GroundingScorer(model=FakeNLI())
+    result = scorer.score_claims(
+        [
+            ("router dispatches requests", ["router dispatches requests to handlers"]),
+            ("cache stores embeddings", []),  # no readable premise -> 0.0
+        ]
+    )
+    assert result.sentence_scores[0][1] == 1.0
+    assert result.sentence_scores[1][1] == 0.0
+    assert result.score == 0.5
 
 
 def test_grounded_answer_scores_high() -> None:
@@ -120,3 +144,26 @@ def test_classify_returns_probabilities() -> None:
     probs = scorer.classify("a premise", "a hypothesis")
     assert abs(sum(probs.values()) - 1.0) < 1e-5
     assert all(0.0 <= v <= 1.0 for v in probs.values())
+
+
+def test_identifiers_come_from_backticks_and_code_style_names() -> None:
+    from repolens.generation.scorer import identifiers
+
+    sentence = "`handle_route` calls resolveRoute and uses max_total [router.py:1-2]."
+    assert identifiers(sentence) == {"handle_route", "resolveRoute", "max_total"}
+    assert identifiers("The router strips trailing slashes [router.py:1].") == set()
+
+
+def test_identifier_evidence_is_blended_with_nli() -> None:
+    from repolens.generation.scorer import identifier_coverage
+
+    premise = "def handle_route(path):\n    return resolve(path)"
+    assert identifier_coverage("`handle_route` calls `resolve`", [premise]) == 1.0
+    assert identifier_coverage("`handle_route` calls `dispatch`", [premise]) == 0.5
+    assert identifier_coverage("routing works", [premise]) is None
+
+    scorer = GroundingScorer(model=FakeNLI())
+    named_right = scorer.score_claims([("`handle_route` returns `resolve` [r.py:1-2].", [premise])])
+    named_wrong = scorer.score_claims([("`dispatch_all` returns `lookup` [r.py:1-2].", [premise])])
+    assert named_right.score > named_wrong.score
+    assert named_wrong.sentence_scores[0][0] == "dispatch_all returns lookup."

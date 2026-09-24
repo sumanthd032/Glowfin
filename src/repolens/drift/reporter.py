@@ -80,6 +80,8 @@ class DriftReporter:
             if finding.code_excerpt:
                 block += ["", "```", finding.code_excerpt.strip(), "```"]
         else:
-            block.append("- **Code:** no relevant code retrieved")
+            block.append("- **Code:** no relevant code found")
+        if finding.reason:
+            block.insert(3, f"- **Why:** {finding.reason}")
         block.append("")
         return block

@@ -23,6 +23,10 @@ class BaseLLMClient(ABC):
 
     def __init__(self, model: str) -> None:
         self.model = model
+        # Reasoning effort hint ("low" / "medium" / "high") for models that support it. Callers
+        # doing narrow, high-volume work (drift detection) set "low" to save tokens; backends
+        # whose models don't take the hint ignore it.
+        self.effort: str | None = None
 
     @abstractmethod
     def stream(self, messages: list[Message], system: str | None = None) -> AsyncIterator[str]:

@@ -70,6 +70,9 @@ class RetrievalConfig(BaseModel):
     top_k_bm25: int = Field(default=20, gt=0)
     top_k_rerank: int = Field(default=8, gt=0)
     graph_expansion_hops: int = Field(default=1, ge=0)
+    # Upper bound on code sent to the LLM per question. Keeps a question (plus a retry) inside
+    # free-tier tokens-per-minute limits; raise it for larger-context paid models.
+    max_context_tokens: int = Field(default=3000, ge=500)
 
 
 class GenerationConfig(BaseModel):

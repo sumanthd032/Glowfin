@@ -25,9 +25,16 @@ from repolens.generation.prompt import (
     NOT_FOUND_MARKER,
     build_system_prompt,
     build_user_message,
+    select_context,
 )
 from repolens.generation.scorer import GroundingScorer
-from repolens.generation.validator import CitationValidator, parse_citations
+from repolens.generation.validator import (
+    CitationValidator,
+    drop_uncited,
+    normalize_citations,
+    parse_citations,
+    split_answer,
+)
 from repolens.ingestion.bm25 import BM25Indexer
 from repolens.ingestion.embedder import CodeEmbedder
 from repolens.retrieval.expander import GraphExpander
@@ -130,15 +137,15 @@ def _match_symbol(file: str, start: int, chunks: list[IndexChunk]) -> str | None
     return None
 
 
-def _cited_premises(citations: list[Any], chunks: list[IndexChunk]) -> list[str]:
-    """Collect the bodies of chunks referenced by citations (fallback: all chunks)."""
-    premises: list[str] = []
-    for chunk in chunks:
-        for cit in citations:
-            if chunk.file_path == cit.file and chunk.start_line <= cit.start <= chunk.end_line:
-                premises.append(chunk.body)
-                break
-    return premises or [c.body for c in chunks]
+def _sentence_premises(answer: str, validator: CitationValidator) -> list[tuple[str, list[str]]]:
+    """Pair each claim sentence with the exact lines it cites (its NLI premises)."""
+    pairs: list[tuple[str, list[str]]] = []
+    for sentence in split_answer(answer):
+        if not sentence.is_claim:
+            continue
+        premises = [text for c in sentence.citations if (text := validator.read_span(c))]
+        pairs.append((sentence.raw, premises))
+    return pairs
 
 
 class LLMUnavailableError(RuntimeError):
@@ -208,29 +215,46 @@ async def answer_events(
         )
         return
 
+    excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens)
+    allowed_spans = [e.span for e in excerpts]
     system = build_system_prompt()
-    user = build_user_message(query, chunks)
+    user = build_user_message(query, excerpts)
     validator = CitationValidator(repo.source)
 
     answer = ""
     validated = False
     reason = "validation failed"
-    for _attempt in range(state.config.generation.max_retries + 1):
+    messages: list[dict[str, str]] = [{"role": "user", "content": user}]
+    attempts = state.config.generation.max_retries + 1
+    for attempt in range(attempts):
         try:
-            answer = await llm.complete([{"role": "user", "content": user}], system)
+            answer = normalize_citations((await llm.complete(messages, system)).strip())
         except Exception as exc:
             message, etype = friendly_llm_error(exc)
             logger.warning("LLM generation failed: %s", exc)
             yield sse("error", {"message": message, "type": etype})
             return
-        if answer.strip().startswith(NOT_FOUND_MARKER):
+        if NOT_FOUND_MARKER in answer and len(answer) < len(NOT_FOUND_MARKER) + 40:
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
             return
-        result = validator.validate(answer, parse_citations(answer))
+        result = validator.validate(answer, allowed_spans=allowed_spans)
         if result.ok:
             validated = True
             break
         reason = result.reason
+        logger.info("Answer attempt %d rejected: %s", attempt + 1, reason)
+        if attempt == attempts - 1 and result.droppable:
+            # Last chance: every citation checks out and the only problem is trailing filler
+            # without a citation. Drop those sentences rather than the whole answer.
+            trimmed = drop_uncited(answer, result.uncited_sentences)
+            if validator.validate(trimmed, allowed_spans=allowed_spans).ok:
+                answer, validated = trimmed, True
+                break
+        messages = [
+            {"role": "user", "content": user},
+            {"role": "assistant", "content": answer},
+            {"role": "user", "content": result.feedback()},
+        ]
 
     if not validated:
         yield sse("error", {"message": reason, "type": "validation_failed"})
@@ -250,10 +274,36 @@ async def answer_events(
             },
         )
     grounding = await asyncio.to_thread(
-        state.scorer.score, answer, _cited_premises(citations, chunks)
+        state.scorer.score_claims, _sentence_premises(answer, validator)
     )
-    yield sse("grounding", {"score": round(grounding.score, 4), "verdict": grounding.verdict})
+    threshold = state.config.generation.grounding_threshold
+    yield sse(
+        "grounding",
+        {
+            "score": round(grounding.score, 4),
+            "verdict": grounding.verdict,
+            "below_threshold": grounding.score < threshold,
+        },
+    )
     yield sse("done", {"total_citations": len(citations)})
+
+
+def _drift_llm(state: AppState) -> BaseLLMClient:
+    """An LLM client for drift: many narrow extraction/verdict calls, so low reasoning effort
+    keeps a full run within free-tier daily token limits."""
+    llm = state.llm_factory()
+    llm.effort = "low"
+    return llm
+
+
+def _drift_checker(state: AppState, repo: RepoRecord, llm: BaseLLMClient) -> DriftChecker:
+    return DriftChecker(
+        state.build_retriever(repo.id),
+        state.scorer,
+        top_k=state.config.retrieval.top_k_rerank,
+        reranker=state.reranker,
+        llm=llm,
+    )
 
 
 async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
@@ -264,16 +314,13 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
             be reached (missing key, rate limit, outage), never the raw provider exception.
     """
     try:
-        llm = state.llm_factory()
+        llm = _drift_llm(state)
         claims = await ClaimExtractor(llm).extract_repo(repo.source)
+        findings = await _drift_checker(state, repo, llm).check_all(claims)
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)
         logger.warning("Drift check failed for %s: %s", repo.id, exc)
         raise LLMUnavailableError(message) from exc
-    checker = DriftChecker(
-        state.build_retriever(repo.id), state.scorer, top_k=state.config.retrieval.top_k_rerank
-    )
-    findings = await checker.check_all(claims)
     reporter = DriftReporter(findings, repo_name=repo.name)
     state.drift_reports[repo.id] = reporter.to_json()
     return reporter
@@ -282,7 +329,7 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
 async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[str, str]]:
     """Yield SSE progress events while detecting drift, ending with the full report."""
     try:
-        llm = state.llm_factory()
+        llm = _drift_llm(state)
         yield sse("progress", {"stage": "extract", "message": "Extracting documentation claims"})
         claims = await ClaimExtractor(llm).extract_repo(repo.source)
     except Exception as exc:
@@ -291,13 +338,17 @@ async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[
         yield sse("error", {"message": message, "type": etype})
         return
 
-    checker = DriftChecker(
-        state.build_retriever(repo.id), state.scorer, top_k=state.config.retrieval.top_k_rerank
-    )
+    checker = _drift_checker(state, repo, llm)
     yield sse("progress", {"stage": "check", "message": "Checking claims", "total": len(claims)})
     findings = []
     for i, claim in enumerate(claims, start=1):
-        findings.append(await checker.check(claim))
+        try:
+            findings.append(await checker.check(claim))
+        except Exception as exc:
+            message, etype = friendly_llm_error(exc)
+            logger.warning("Drift check failed for %s: %s", repo.id, exc)
+            yield sse("error", {"message": message, "type": etype})
+            return
         yield sse("progress", {"stage": "check", "current": i, "total": len(claims)})
 
     reporter = DriftReporter(findings, repo_name=repo.name)

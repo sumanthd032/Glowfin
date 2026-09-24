@@ -77,6 +77,8 @@ export interface DriftFinding {
   code_end: number | null;
   code_symbol: string | null;
   code_excerpt: string;
+  /** One-line explanation of the verdict (empty for older reports). */
+  reason?: string;
 }
 
 export interface DriftReport {

@@ -16,8 +16,10 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
+from rich.text import Text
 
 from repolens.api.engine import LLMUnavailableError, answer_events, build_state, run_drift
+from repolens.generation.validator import CITATION_RE
 from repolens.utils.logger import configure_logging, get_logger
 
 logger = get_logger("cli")
@@ -76,17 +78,25 @@ def ask(
 
     async def run() -> bool:
         citations: list[dict[str, object]] = []
+        answer: list[str] = []
         failed = False
         async for event in answer_events(state, record, query):
             kind, data = event["event"], json.loads(event["data"])
             if kind == "token":
-                console.print(data["text"], end="")
+                answer.append(data["text"])
             elif kind == "citation":
                 citations.append(data)
             elif kind == "grounding":
-                console.print(
-                    f"\n\n[bold]Grounding:[/bold] {data['score']:.2f} ({data['verdict']})"
-                )
+                # Plain Text (not markup), so [path:start-end] citations aren't eaten as tags.
+                text = Text("".join(answer))
+                text.highlight_regex(CITATION_RE.pattern, style="cyan")
+                console.print(text)
+                console.print(f"\n[bold]Grounding:[/bold] {data['score']:.2f} ({data['verdict']})")
+                if data.get("below_threshold"):
+                    console.print(
+                        "[yellow]Low grounding: check the cited code before relying on this "
+                        "answer.[/yellow]"
+                    )
             elif kind == "error":
                 console.print(f"\n[red]{escape(data['message'])}[/red]")
                 failed = True

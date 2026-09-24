@@ -75,10 +75,17 @@ export function DriftFinding({ finding }: { finding: DriftFindingModel }) {
               </div>
             </>
           ) : (
-            <p className="text-sm text-text-muted">No relevant code was retrieved for this claim.</p>
+            <p className="text-sm text-text-muted">No related code was found for this claim.</p>
           )}
         </div>
       </div>
+
+      {finding.reason && (
+        <p className="mt-3 text-sm text-text-secondary">
+          <span className="font-medium text-text-primary">Why: </span>
+          {finding.reason}
+        </p>
+      )}
     </div>
   );
 }

@@ -8,16 +8,15 @@ import httpx
 
 from repolens.generation.llm.base import BaseLLMClient
 from repolens.server import create_app
-from tests.e2e.conftest import collect_sse, index_demo, make_state
+from repolens.generation.llm.base import Message
+from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
 
 _GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."
 _BAD_CITATION = "Routing happens somewhere [router.py:999]."
 
 
 def client_for(app: object) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
 
 
 async def test_list_repos_empty(tmp_path: Path) -> None:
@@ -127,3 +126,68 @@ async def test_ask_empty_query_422(tmp_path: Path) -> None:
     async with client_for(create_app(state=state)) as client:
         resp = await client.post(f"/api/repos/{repo_id}/ask", json={"query": "   "})
     assert resp.status_code == 422
+
+
+class _ScriptedLLM(FakeLLM):
+    """Returns scripted answers in order (HyDE prompts get an empty snippet) and records calls."""
+
+    def __init__(self, answers: list[str]) -> None:
+        super().__init__("unused")
+        self.answers = answers
+        self.calls: list[list[Message]] = []
+
+    async def stream(self, messages: list[Message], system: str | None = None):  # type: ignore[override]
+        if system and "code search" in system:
+            yield ""
+            return
+        self.calls.append(messages)
+        yield self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
+
+
+async def _ask(tmp_path: Path, llm: _ScriptedLLM) -> list[tuple[str, dict]]:
+    state = make_state(tmp_path, "unused")
+    state.llm_factory = lambda: llm  # type: ignore[assignment]
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        return await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
+        )
+
+
+async def test_ask_retries_with_feedback_and_streams_the_fixed_answer(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(
+        [
+            "The handle_route function calls resolve [router.py:1-2]. It also logs every request.",
+            _GROUNDED,
+        ]
+    )
+    events = await _ask(tmp_path, llm)
+
+    assert len(llm.calls) == 2
+    retry = llm.calls[1]
+    assert [m["role"] for m in retry] == ["user", "assistant", "user"]
+    assert "has no citation" in retry[-1]["content"]
+    text = "".join(d["text"] for e, d in events if e == "token")
+    assert text == _GROUNDED
+
+
+async def test_ask_drops_uncited_filler_after_last_attempt(tmp_path: Path) -> None:
+    filler = "Overall this is a robust and elegant design."
+    llm = _ScriptedLLM([f"{_GROUNDED} {filler}"])
+    events = await _ask(tmp_path, llm)
+
+    text = "".join(d["text"] for e, d in events if e == "token")
+    assert text == _GROUNDED
+    assert filler not in text
+    assert not [d for e, d in events if e == "error"]
+
+
+async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path) -> None:
+    # Lines 3-4 exist in router.py but sit between the two retrieved functions.
+    llm = _ScriptedLLM(["Routing has a gap between functions [router.py:3-4]."])
+    events = await _ask(tmp_path, llm)
+
+    assert "token" not in [e for e, _ in events]
+    error = next(d for e, d in events if e == "error")
+    assert error["type"] == "validation_failed"
+    assert "wasn't retrieved" in error["message"]

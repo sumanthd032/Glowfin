@@ -9,7 +9,9 @@ import pytest
 from repolens.generation.validator import (
     Citation,
     CitationValidator,
+    drop_uncited,
     parse_citations,
+    split_answer,
 )
 
 
@@ -105,9 +107,96 @@ def test_similarity_reflects_overlap(repo: Path) -> None:
 
 def test_mixed_valid_and_invalid(repo: Path) -> None:
     validator = CitationValidator(repo)
-    result = validator.validate(
-        "Good [router.py:1-3]. Bad [router.py:900-905]."
-    )
+    result = validator.validate("Good [router.py:1-3]. Bad [router.py:900-905].")
     assert not result.ok
     assert len(result.invalid_citations) == 1
     assert result.invalid_citations[0].start == 900
+
+
+# --- sentence splitting and per-sentence rules -----------------------------------
+
+
+def test_split_answer_attaches_trailing_citation_to_previous_sentence() -> None:
+    sentences = split_answer(
+        "Routing is handled here. [router.py:1-2] It returns early [router.py:3]."
+    )
+    assert [s.text for s in sentences] == ["Routing is handled here.", "It returns early."]
+    assert [len(s.citations) for s in sentences] == [1, 1]
+
+
+def test_split_answer_ignores_code_blocks_and_headings() -> None:
+    answer = "## How it works\n```python\nx = a.b()\n```\nThe value is cached [router.py:1]."
+    sentences = split_answer(answer)
+    assert [s.text for s in sentences] == ["The value is cached."]
+
+
+def test_uncited_sentence_fails_validation(repo: Path) -> None:
+    answer = "The router reads line one [router.py:1-2]. It also does something else entirely."
+    result = CitationValidator(repo).validate(answer)
+    assert not result.ok
+    assert result.only_uncited
+    assert result.uncited_sentences == ["It also does something else entirely."]
+    assert "no citation" in result.feedback()
+
+
+def test_short_fragments_do_not_need_citations(repo: Path) -> None:
+    answer = "In short: [router.py:1] The router reads line one [router.py:1-2]."
+    assert CitationValidator(repo).validate(answer).ok
+
+
+def test_citation_outside_shown_excerpts_fails(repo: Path) -> None:
+    answer = "The router reads its last lines [router.py:8-10]."
+    result = CitationValidator(repo).validate(answer, allowed_spans=[("router.py", 1, 5)])
+    assert not result.ok
+    assert result.out_of_context == [Citation("router.py", 8, 10)]
+    assert CitationValidator(repo).validate(answer, allowed_spans=[("router.py", 1, 10)]).ok
+
+
+def test_path_traversal_citation_is_not_read(repo: Path, tmp_path: Path) -> None:
+    (tmp_path.parent / "secret.txt").write_text("top secret\n", encoding="utf-8")
+    answer = "The secret is stored outside [../secret.txt:1]."
+    result = CitationValidator(repo).validate(answer)
+    assert not result.ok
+    assert result.invalid_citations == [Citation("../secret.txt", 1, 1)]
+
+
+def test_drop_uncited_keeps_cited_sentences() -> None:
+    answer = "The router reads line one [router.py:1-2]. It also does something else entirely."
+    trimmed = drop_uncited(answer, ["It also does something else entirely."])
+    assert trimmed == "The router reads line one [router.py:1-2]."
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Seen here【src/a.py:45-46】.", "Seen here[src/a.py:45-46]."),
+        ("Seen here [src/a.py:45‑46].", "Seen here [src/a.py:45-46]."),
+        ("Seen here [src/a.py:45 – 46].", "Seen here [src/a.py:45-46]."),
+        ("Seen here [src/a.py:L10-L12].", "Seen here [src/a.py:10-12]."),
+        ("Both [a.py:1-2, b.py:9].", "Both [a.py:1-2] [b.py:9]."),
+        ("A `list[str]` and [not a citation].", "A `list[str]` and [not a citation]."),
+        ("Bare lines【26-47】stay as they are.", "Bare lines【26-47】stay as they are."),
+    ],
+)
+def test_normalize_citations(raw: str, expected: str) -> None:
+    from repolens.generation.validator import normalize_citations
+
+    assert normalize_citations(raw) == expected
+
+
+def test_full_stop_inside_a_quote_does_not_end_the_sentence() -> None:
+    answer = (
+        'It returns "The model is rate-limited right now. Please wait." and the type '
+        "`rate_limited` [router.py:1-2]."
+    )
+    sentences = split_answer(answer)
+    assert len(sentences) == 1
+    assert sentences[0].citations
+
+
+def test_only_trailing_uncited_sentences_are_droppable(repo: Path) -> None:
+    trailing = "The router reads line one [router.py:1-2]. Overall this design is robust."
+    leading = "That marker matters a great deal. When present, routing stops [router.py:1-2]."
+    assert CitationValidator(repo).validate(trailing).droppable
+    result = CitationValidator(repo).validate(leading)
+    assert result.only_uncited and not result.droppable
