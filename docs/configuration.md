@@ -44,6 +44,7 @@ cp .repolens.toml.example .repolens.toml
 | `top_k_bm25` | `20` | Candidates from the BM25 keyword index. |
 | `top_k_rerank` | `8` | Candidates kept after cross-encoder reranking. |
 | `graph_expansion_hops` | `1` | Caller/callee hops added around each chunk. |
+| `max_context_tokens` | `3000` | Upper bound on code sent to the LLM per question. |
 
 ### `[generation]`
 
@@ -53,7 +54,7 @@ cp .repolens.toml.example .repolens.toml
 | `llm_model` | `openai/gpt-oss-120b` | Model id for the selected backend. |
 | `max_answer_tokens` | `2048` | Maximum tokens per generated answer. |
 | `max_retries` | `2` | Regenerations allowed when citation validation fails. |
-| `grounding_threshold` | `0.5` | Minimum grounding score to accept an answer. |
+| `grounding_threshold` | `0.5` | Answers scoring below this are flagged as low grounding. |
 
 ### `[drift]`
 

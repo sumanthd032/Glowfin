@@ -84,7 +84,7 @@ FastAPI server
     ├── Ingestion   git walker → tree-sitter → chunker → graph → embedder + BM25 → storage
     ├── Retrieval   storage → hybrid (dense + BM25) → RRF → reranker → graph expander
     ├── Generation  chunks → grounded prompt → LLM → citation validator → grounding scorer
-    └── Drift       storage → claim extractor → NLI entailment → markdown report
+    └── Drift       docs → claim extractor → retrieve + rerank → LLM verdict + evidence → report
 ```
 
 Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

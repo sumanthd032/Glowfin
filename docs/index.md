@@ -15,8 +15,9 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 2. **Code-native retrieval**: tree-sitter semantic chunking, a code-aware embedding model,
    hybrid dense + BM25 search with RRF fusion, cross-encoder reranking, and caller/callee
    graph expansion.
-3. **Doc-drift detection**: extracts factual claims from docs and checks each against the
-   code with NLI entailment: supported, contradicted, or not found.
+3. **Doc-drift detection**: extracts factual claims from docs, finds the related code, and
+   judges each claim against it: supported, contradicted (with the exact lines that disagree),
+   or not found.
 
 ## Where to next
 

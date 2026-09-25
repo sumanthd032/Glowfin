@@ -23,6 +23,8 @@ top_k_bm25 = 20
 top_k_rerank = 8
 # Hops of caller/callee graph expansion around each reranked chunk.
 graph_expansion_hops = 1
+# Upper bound on code sent to the LLM per question (raise it for large-context paid models).
+max_context_tokens = 3000
 
 [generation]
 # LLM backend: groq | anthropic | openai | ollama
@@ -34,7 +36,7 @@ llm_model = "openai/gpt-oss-120b"
 max_answer_tokens = 2048
 # Times to regenerate when citation validation fails.
 max_retries = 2
-# Minimum grounding score (0.0 to 1.0) required to accept an answer.
+# Answers whose grounding score (0.0 to 1.0) falls below this are flagged as low grounding.
 grounding_threshold = 0.5
 
 [drift]

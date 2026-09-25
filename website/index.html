@@ -229,8 +229,8 @@
               <span class="pillar-ico" data-c="rani">⟲</span>
               <h3>Doc-drift detection</h3>
               <p>
-                A separate mode indexes documentation and code apart, extracts factual claims from
-                the docs, and runs NLI entailment against the matching code:
+                A separate mode extracts checkable claims from the docs, finds the code each one
+                is about, and judges it against the exact lines:
                 <b>supported</b>, <b>contradicted</b>, or <b>not found</b>. Out comes a Markdown
                 report of stale docs (doc location beside code location) that fails CI on new
                 findings.

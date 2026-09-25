@@ -35,7 +35,7 @@ flowchart TB
 
         subgraph Drift["Drift detector (drift mode)"]
             direction LR
-            DRF["claim extractor → NLI entailment →<br/>markdown / JSON report"]
+            DRF["claim extractor → rerank →<br/>LLM verdict + evidence → report"]
         end
     end
 
@@ -93,11 +93,13 @@ All ingestion is managed through `src/repolens/ingestion/`. The pipeline is run 
 task; progress is streamed to the frontend via SSE.
 
 ### walker.py: Git walker
-- Uses `GitPython` to walk all files in the repository
-- Reads the indexed commit SHA from SQLite metadata
-- On re-index: computes `git diff --name-only <old_sha> HEAD` to find changed files only
-  (incremental indexing)
-- Applies `.repolensignore` patterns via `utils/ignore.py` before yielding any path
+- In a git checkout, lists candidate files with `git ls-files --cached --others
+  --exclude-standard`, so `.gitignore`, nested ignore files and `.git/info/exclude` apply;
+  outside git it walks the filesystem
+- Applies `.repolensignore` patterns (plus built-in defaults) via `utils/ignore.py` before any
+  file is read
+- Skips binary files, files over 1 MB, and minified or generated files (any line over 2,000
+  characters)
 - Yields `(file_path, language, content)` tuples
 
 ### parser.py: Tree-sitter AST parser
@@ -105,8 +107,9 @@ task; progress is streamed to the frontend via SSE.
 - Supported: Python, Go, JavaScript, TypeScript, Rust, C, C++, Java
 - Parses the file into an AST and walks it to extract semantic units:
   - Functions / methods (with signature, docstring, body)
-  - Classes / structs / interfaces (header only for the outer chunk; methods are separate chunks)
-  - Top-level variable declarations with doc comments
+  - Classes / structs / interfaces (the whole class, plus each method as its own chunk)
+  - `module` chunks for top-level code outside every symbol: module docstrings, constants,
+    configuration tables and prompt templates (about a third of a typical file)
 - Returns `List[ParsedChunk]` where each chunk has: `file_path`, `symbol_name`, `symbol_type`,
   `signature`, `docstring`, `body`, `start_line`, `end_line`, `language`
 
@@ -114,7 +117,7 @@ task; progress is streamed to the frontend via SSE.
 - Receives `ParsedChunk` objects from the parser
 - If a chunk's token count exceeds `max_chunk_tokens` (default 512), slides within it with
   `chunk_overlap_tokens` overlap, and never cuts at a line that is inside a nested block
-- Chunks below a minimum size (default 10 tokens) are discarded (empty functions, stubs)
+- Chunks below a minimum size (default 8 tokens) are discarded (empty functions, stubs)
 - Returns `List[IndexChunk]`: final chunks ready for embedding
 
 ### graph.py: Symbol graph builder
@@ -197,35 +200,49 @@ files (id, repo_id, path, language, last_modified, chunk_count)
 ## Layer 5: Generation + Verification
 
 ### prompt.py: Grounded system prompt
-The system prompt instructs the LLM:
-- To answer **only** from the provided code chunks
-- To format every factual claim as `[file:start-end]` citation inline
-- To emit a JSON block at the end: `{"citations": [...], "not_found": bool}`
-- To say "I cannot find this in the codebase" if the context does not contain the answer
-- The prompt includes the retrieved chunks, each labelled with file path, symbol name, and lines
+- `select_context` turns the ranked chunks into excerpts: chunks already covered by an earlier
+  excerpt are skipped, chunks over 80 lines are trimmed, and the total stays within
+  `max_context_tokens` (default 3,000) so a question fits free-tier rate limits
+- Each excerpt is shown with line numbers under a `### [file:start-end]` header
+- The system prompt tells the LLM to answer **only** from the excerpts, in 2 to 6 sentences of
+  prose, ending every sentence with the narrowest `[file:start-end]` citation that supports it
+- If the excerpts don't contain the answer, the LLM replies `NOT_FOUND_IN_CODEBASE`, which the
+  engine turns into a structured `not_found` error
 
 ### llm/base.py: BaseLLMClient
 Abstract base class with a single required method:
 ```python
 async def stream(self, messages: list[dict], system: str) -> AsyncIterator[str]
 ```
-Implementations: `AnthropicClient`, `OpenAIClient`, `OllamaClient`
+Implementations: `AnthropicClient`, `OpenAIClient` (and `GroqClient`, which points it at Groq),
+`OllamaClient`
 
 ### validator.py: Citation validator
 After the LLM produces an answer:
-1. Parse all `[file:start-end]` citations from the text
-2. For each citation: open the file on disk, check the line range exists
-3. For each citation: fetch the chunk from LanceDB and compute cosine similarity between the
-   cited text and the answer sentence that references it
-4. If any citation is invalid (file not found, line range out of bounds, similarity < 0.3):
-   reject the answer and trigger regeneration (max 2 retries)
-5. If all retries fail: return a structured error with `type: "validation_failed"`
+1. Split it into sentences (`split_answer`); a dot only ends a sentence when whitespace follows,
+   so `validator.py` or `0.5` never split one, and a citation after the full stop belongs to the
+   sentence before it
+2. For each citation: open the file on disk (never outside the repository) and check the line
+   range exists
+3. Check each citation lies inside an excerpt the model was actually shown
+4. Check every claim sentence carries at least one citation
+5. On any failure, regenerate (up to `max_retries`, default 2) with the list of problems as
+   feedback. If the last attempt's only problem is uncited filler, those sentences are dropped
+6. If every attempt fails: return a structured error with `type: "validation_failed"`
 
-### scorer.py: NLI grounding scorer
+### scorer.py: Grounding scorer
 - Loads `cross-encoder/nli-deberta-v3-small`
-- For each sentence in the answer, runs NLI against its cited chunk
-- Returns `{"score": float, "verdict": "high"|"medium"|"low"|"none"}`
-  - high: ≥ 0.8   medium: ≥ 0.6   low: ≥ 0.4   none: < 0.4
+- For each answer sentence (citations stripped), runs NLI against the exact lines that sentence
+  cites and takes the best entailment probability
+- Identifier evidence: the share of code identifiers the sentence names (`backticks`,
+  `snake_case`, `camelCase`) that literally appear in its cited lines. NLI models are trained on
+  prose and miss support that is obvious in code; a symbol missing from the cited lines flags a
+  hallucinated or misattributed claim
+- A sentence that names identifiers scores the mean of the two signals, otherwise NLI alone; the
+  answer scores the mean over sentences
+- Returns `{"score": float, "verdict": "high"|"medium"|"low"|"none", "below_threshold": bool}`
+  - high: ≥ 0.75   medium: ≥ 0.5   low: ≥ 0.25   none: < 0.25
+  - `below_threshold` compares the score with `grounding_threshold`; the CLI warns when it's set
 - The score is streamed to the frontend as the final SSE event before `done`
 
 ---
@@ -235,11 +252,12 @@ After the LLM produces an answer:
 ```mermaid
 flowchart LR
     D(["repolens drift --repo &lt;id&gt; [--ci]"]) --> Ext["extractor.py<br/>LLM extracts DocClaims<br/>from README / docs / docstrings"]
-    Ext -->|"per claim"| Ret["hybrid retriever<br/>find matching code"]
-    Ret --> NLI{"checker.py<br/>three-way NLI"}
-    NLI -->|"entails"| Sup["supported"]
-    NLI -->|"contradicts"| Con["contradicted"]
-    NLI -->|"neutral / no code"| NF["not_found"]
+    Ext -->|"per claim"| Ret["hybrid retriever + reranker<br/>find related code"]
+    Ret -->|"nothing relevant"| NF["not_found"]
+    Ret --> Judge{"checker.py<br/>LLM verdict + evidence lines"}
+    Judge -->|"supported"| Sup["supported"]
+    Judge -->|"contradicted, with evidence"| Con["contradicted"]
+    Judge -->|"not addressed / no evidence"| NF
     Sup --> Rep["reporter.py<br/>markdown + JSON report"]
     Con --> Rep
     NF --> Rep
@@ -247,19 +265,27 @@ flowchart LR
 ```
 
 ### extractor.py: Claim extractor
-- Indexes the repo's documentation separately: README.md, `/docs/**/*.md`, all docstrings and
-  inline code comments
-- Uses the LLM to extract factual claims from doc text in structured form:
+- Scans the repo's documentation files (`.md`, `.rst`, `.txt`) using the same file discovery
+  as indexing, skipping changelogs, contributing guides, codes of conduct, licences and
+  `.github/` templates
+- Uses the LLM to extract checkable claims (defaults, config keys, CLI flags, endpoints,
+  behaviour) from across each document, ignoring setup steps, contributor workflow and
+  marketing. The number of claims scales with the document's length (8 to 30):
   ```json
   {"claim": "the default timeout is 30s", "doc_file": "README.md", "doc_line": 42}
   ```
 
-### checker.py: NLI entailment checker
+### checker.py: Drift checker
 For each extracted claim:
-1. Run retrieval against the code index using the claim as the query
-2. If no relevant code found: `status = "not_found"`
-3. Run NLI (`cross-encoder/nli-deberta-v3-small`) between the claim and the top retrieved chunk
-4. Map NLI output to: `entails → "supported"`, `neutral → "not_found"`, `contradicts → "contradicted"`
+1. Retrieve 20 candidates with the hybrid retriever and rerank them with the cross-encoder
+2. If no chunk clears the relevance threshold (a cross-encoder score of -1): `status =
+   "not_found"` (no LLM call). Unrelated code can never "contradict" a claim
+3. Show the top 3 relevant excerpts, line-numbered, to the LLM, which returns a verdict
+   (`supported` / `contradicted` / `not_addressed`), the evidence lines and a one-line reason
+4. Evidence lines are clipped to the excerpts; a contradiction whose evidence doesn't overlap
+   any excerpt is downgraded to `not_found`
+5. If the LLM reply can't be parsed, fall back to NLI (`nli-deberta-v3-small`) over the relevant
+   excerpts, with a high bar (≥ 0.8) for calling a claim contradicted
 
 ### reporter.py: Report generator
 - Collects all claims with their status

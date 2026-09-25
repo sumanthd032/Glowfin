@@ -15,8 +15,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The nightly self-index check reports a skip instead of failing when the LLM provider is
   unreachable or rejects the API key; indexing and retrieval are still verified.
 - The release workflow refuses to publish when the git tag and `pyproject.toml` version differ.
+- Every sentence of an answer must now carry a citation. Previously only one citation per answer
+  was required, and about 1 in 10 sentences went out uncited.
+- Citations must point at lines the model was actually shown, and answers cite precise line
+  ranges: excerpts are now line-numbered, instead of the model copying whole-chunk headers
+  (a median of 21 lines per citation, up to 64).
+- A rejected answer is regenerated with the validator's reasons as feedback rather than the
+  same prompt again; if the last attempt's only problem is uncited filler, that filler is
+  dropped instead of failing the whole answer.
+- The code sent per question is capped (`max_context_tokens`, default 3000) so a question fits
+  free-tier rate limits; overlapping chunks are no longer sent twice.
+- The grounding score is meaningful: sentences were previously split at every dot (including
+  `validator.py` and `0.5`), and scored against whole chunks. Each sentence is now scored against
+  the lines it cites, combining NLI with whether the identifiers it names appear in those lines.
+- The CLI showed answers with their inline citations stripped (Rich treated `[file:1-5]` as
+  markup). Citations are now shown and highlighted, with a warning below `grounding_threshold`.
+- Unrelated code can no longer "contradict" a claim. Candidates are reranked and a claim with no
+  relevant code is reported as not found; previously NLI on whatever code came back first marked
+  more than half of all claims as contradicted.
+- Each claim is judged by the LLM against the most relevant excerpts, and a contradiction must
+  cite the exact lines that disagree; findings now include a one-line reason.
+- Claim extraction focuses on checkable statements about the code, covers long documents end to
+  end (the claim budget scales with length), and skips changelogs, contributing guides, codes of
+  conduct, licences and `.github` templates. Drift runs use low reasoning effort on models that
+  support it, to stay within free-tier daily token limits.
 
 ### Fixed
+- About a third of all source lines were never indexed: only functions, classes and methods
+  became chunks, so module docstrings, constants, configuration tables and prompt templates
+  (such as the default ignore patterns) could not be retrieved. Top-level code is now indexed
+  as `module` chunks.
+- Answers from gpt-oss models sometimes cited code as `【path:1-5】` or with Unicode dashes, which
+  the validator didn't recognise; citations are now normalised to `[path:start-end]`.
+- Indexing ignored `.gitignore`, so build output in a working checkout (such as a 900 KB bundled
+  JavaScript file) was indexed. Files now come from `git ls-files` in a git checkout, and
+  minified files are skipped.
 - `repolens ask` and drift detection failed on a fresh install with "The language model is
   currently unavailable": Groq retired the default model `llama-3.3-70b-versatile`. The default
   is now `openai/gpt-oss-120b`.
@@ -26,6 +59,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `repolens ask` exits with status 1 when no answer could be produced.
 - A failed HyDE expansion no longer prints a full traceback; use `--verbose` to see it.
 - CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
+
+### Security
+- A citation such as `[../../etc/passwd:1]` could make the validator read files outside the
+  repository.
 
 ## [0.1.2]
 
