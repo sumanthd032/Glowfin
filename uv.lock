@@ -433,6 +433,96 @@ wheels = [
 ]
 
 [[package]]
+name = "glowfin"
+version = "0.1.2"
+source = { editable = "." }
+dependencies = [
+    { name = "aiofiles" },
+    { name = "anthropic" },
+    { name = "fastapi" },
+    { name = "gitpython" },
+    { name = "httpx" },
+    { name = "lancedb" },
+    { name = "networkx" },
+    { name = "openai" },
+    { name = "pathspec" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "python-multipart" },
+    { name = "rank-bm25" },
+    { name = "rich" },
+    { name = "sentence-transformers" },
+    { name = "sse-starlette" },
+    { name = "torch" },
+    { name = "transformers" },
+    { name = "tree-sitter" },
+    { name = "tree-sitter-c" },
+    { name = "tree-sitter-cpp" },
+    { name = "tree-sitter-go" },
+    { name = "tree-sitter-java" },
+    { name = "tree-sitter-javascript" },
+    { name = "tree-sitter-python" },
+    { name = "tree-sitter-rust" },
+    { name = "tree-sitter-typescript" },
+    { name = "typer" },
+    { name = "uvicorn", extra = ["standard"] },
+]
+
+[package.optional-dependencies]
+dev = [
+    { name = "httpx" },
+    { name = "mypy" },
+    { name = "pre-commit" },
+    { name = "pytest" },
+    { name = "pytest-asyncio" },
+    { name = "ruff" },
+]
+docs = [
+    { name = "mkdocs-material" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "aiofiles", specifier = ">=23.2.1" },
+    { name = "anthropic", specifier = ">=0.28.0" },
+    { name = "fastapi", specifier = ">=0.111.0" },
+    { name = "gitpython", specifier = ">=3.1.43" },
+    { name = "httpx", specifier = ">=0.27.0" },
+    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
+    { name = "lancedb", specifier = ">=0.10.0" },
+    { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5.0" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10.0" },
+    { name = "networkx", specifier = ">=3.3" },
+    { name = "openai", specifier = ">=1.35.0" },
+    { name = "pathspec", specifier = ">=1.1.0" },
+    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7.0" },
+    { name = "pydantic", specifier = ">=2.7.0" },
+    { name = "pydantic-settings", specifier = ">=2.3.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2.0" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
+    { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "rank-bm25", specifier = ">=0.2.2" },
+    { name = "rich", specifier = ">=13.7.0" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
+    { name = "sentence-transformers", specifier = ">=3.0.0" },
+    { name = "sse-starlette", specifier = ">=2.1.0" },
+    { name = "torch", specifier = ">=2.3.0" },
+    { name = "transformers", specifier = ">=4.41,<5" },
+    { name = "tree-sitter", specifier = ">=0.21.0" },
+    { name = "tree-sitter-c", specifier = ">=0.21.0" },
+    { name = "tree-sitter-cpp", specifier = ">=0.21.0" },
+    { name = "tree-sitter-go", specifier = ">=0.21.0" },
+    { name = "tree-sitter-java", specifier = ">=0.21.0" },
+    { name = "tree-sitter-javascript", specifier = ">=0.21.0" },
+    { name = "tree-sitter-python", specifier = ">=0.21.0" },
+    { name = "tree-sitter-rust", specifier = ">=0.21.0" },
+    { name = "tree-sitter-typescript", specifier = ">=0.21.0" },
+    { name = "typer", specifier = ">=0.12.0" },
+    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.0" },
+]
+provides-extras = ["dev", "docs"]
+
+[[package]]
 name = "h11"
 version = "0.16.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1879,96 +1969,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/92/73/93d42045302636c91f2e5ef588b65b84b01428f28ec77de256b1dfdfbe5c/regex-2026.5.9-cp314-cp314t-win_amd64.whl", hash = "sha256:ca518ed29c46eecba6010b15f1b9a479314d2de409536e71b6a13aa04e3b8a77", size = 285685, upload-time = "2026-05-09T23:15:15.086Z" },
     { url = "https://files.pythonhosted.org/packages/da/80/35b4c33c804a165a7f55289afda3ea9e3eb6d15800341a2d66455c0f1f30/regex-2026.5.9-cp314-cp314t-win_arm64.whl", hash = "sha256:5e41809d2683fcde7d5a8c87a6567ba1fb1ce0de9f31bff578de00a4b2d76daa", size = 275713, upload-time = "2026-05-09T23:15:16.98Z" },
 ]
-
-[[package]]
-name = "repolens-rag"
-version = "0.1.2"
-source = { editable = "." }
-dependencies = [
-    { name = "aiofiles" },
-    { name = "anthropic" },
-    { name = "fastapi" },
-    { name = "gitpython" },
-    { name = "httpx" },
-    { name = "lancedb" },
-    { name = "networkx" },
-    { name = "openai" },
-    { name = "pathspec" },
-    { name = "pydantic" },
-    { name = "pydantic-settings" },
-    { name = "python-multipart" },
-    { name = "rank-bm25" },
-    { name = "rich" },
-    { name = "sentence-transformers" },
-    { name = "sse-starlette" },
-    { name = "torch" },
-    { name = "transformers" },
-    { name = "tree-sitter" },
-    { name = "tree-sitter-c" },
-    { name = "tree-sitter-cpp" },
-    { name = "tree-sitter-go" },
-    { name = "tree-sitter-java" },
-    { name = "tree-sitter-javascript" },
-    { name = "tree-sitter-python" },
-    { name = "tree-sitter-rust" },
-    { name = "tree-sitter-typescript" },
-    { name = "typer" },
-    { name = "uvicorn", extra = ["standard"] },
-]
-
-[package.optional-dependencies]
-dev = [
-    { name = "httpx" },
-    { name = "mypy" },
-    { name = "pre-commit" },
-    { name = "pytest" },
-    { name = "pytest-asyncio" },
-    { name = "ruff" },
-]
-docs = [
-    { name = "mkdocs-material" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "aiofiles", specifier = ">=23.2.1" },
-    { name = "anthropic", specifier = ">=0.28.0" },
-    { name = "fastapi", specifier = ">=0.111.0" },
-    { name = "gitpython", specifier = ">=3.1.43" },
-    { name = "httpx", specifier = ">=0.27.0" },
-    { name = "httpx", marker = "extra == 'dev'", specifier = ">=0.27.0" },
-    { name = "lancedb", specifier = ">=0.10.0" },
-    { name = "mkdocs-material", marker = "extra == 'docs'", specifier = ">=9.5.0" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10.0" },
-    { name = "networkx", specifier = ">=3.3" },
-    { name = "openai", specifier = ">=1.35.0" },
-    { name = "pathspec", specifier = ">=1.1.0" },
-    { name = "pre-commit", marker = "extra == 'dev'", specifier = ">=3.7.0" },
-    { name = "pydantic", specifier = ">=2.7.0" },
-    { name = "pydantic-settings", specifier = ">=2.3.0" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.2.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
-    { name = "python-multipart", specifier = ">=0.0.9" },
-    { name = "rank-bm25", specifier = ">=0.2.2" },
-    { name = "rich", specifier = ">=13.7.0" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.4.0" },
-    { name = "sentence-transformers", specifier = ">=3.0.0" },
-    { name = "sse-starlette", specifier = ">=2.1.0" },
-    { name = "torch", specifier = ">=2.3.0" },
-    { name = "transformers", specifier = ">=4.41,<5" },
-    { name = "tree-sitter", specifier = ">=0.21.0" },
-    { name = "tree-sitter-c", specifier = ">=0.21.0" },
-    { name = "tree-sitter-cpp", specifier = ">=0.21.0" },
-    { name = "tree-sitter-go", specifier = ">=0.21.0" },
-    { name = "tree-sitter-java", specifier = ">=0.21.0" },
-    { name = "tree-sitter-javascript", specifier = ">=0.21.0" },
-    { name = "tree-sitter-python", specifier = ">=0.21.0" },
-    { name = "tree-sitter-rust", specifier = ">=0.21.0" },
-    { name = "tree-sitter-typescript", specifier = ">=0.21.0" },
-    { name = "typer", specifier = ">=0.12.0" },
-    { name = "uvicorn", extras = ["standard"], specifier = ">=0.30.0" },
-]
-provides-extras = ["dev", "docs"]
 
 [[package]]
 name = "requests"

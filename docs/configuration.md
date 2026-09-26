@@ -1,16 +1,16 @@
 # Configuration
 
-RepoLens is configured from three sources, highest precedence first:
+Glowfin is configured from three sources, highest precedence first:
 
 1. Environment variables (and a `.env` file).
-2. A `.repolens.toml` file: project-local, or `~/.repolens/config.toml` globally.
+2. A `.glowfin.toml` file: project-local, or `~/.glowfin/config.toml` globally.
 3. Built-in defaults.
 
 Copy the example files to get started:
 
 ```bash
 cp .env.example .env
-cp .repolens.toml.example .repolens.toml
+cp .glowfin.toml.example .glowfin.toml
 ```
 
 ## Environment variables
@@ -21,10 +21,10 @@ cp .repolens.toml.example .repolens.toml
 | `ANTHROPIC_API_KEY` | none | Required when `llm_backend = "anthropic"`. |
 | `OPENAI_API_KEY` | none | Required when `llm_backend = "openai"`. |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Used when `llm_backend = "ollama"`. |
-| `REPOLENS_DATA_DIR` | `~/.repolens` | Where all indexes are stored on disk. |
-| `REPOLENS_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
+| `GLOWFIN_DATA_DIR` | `~/.glowfin` | Where all indexes are stored on disk. |
+| `GLOWFIN_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 
-## `.repolens.toml`
+## `.glowfin.toml`
 
 ### `[index]`
 
@@ -34,7 +34,7 @@ cp .repolens.toml.example .repolens.toml
 | `embedding_model` | `jinaai/jina-embeddings-v2-base-code` | Code-aware embedding model (runs locally). |
 | `max_chunk_tokens` | `512` | Soft cap before the chunker sub-splits a symbol. |
 | `chunk_overlap_tokens` | `64` | Overlap between sub-chunks of a large symbol. |
-| `ignore_file` | `.repolensignore` | Gitignore-style patterns applied before parsing. |
+| `ignore_file` | `.glowfinignore` | Gitignore-style patterns applied before parsing. |
 
 ### `[retrieval]`
 
@@ -60,10 +60,10 @@ cp .repolens.toml.example .repolens.toml
 
 | Key | Default | Purpose |
 |---|---|---|
-| `ci_mode` | `false` | `repolens drift --ci` exits non-zero on contradictions. |
+| `ci_mode` | `false` | `glowfin drift --ci` exits non-zero on contradictions. |
 | `severity_threshold` | `low` | Minimum severity reported: `low` / `medium` / `high`. |
 
 ## Ignoring files
 
-`.repolensignore` uses gitignore syntax and is applied **before** any file is read. Sensible
+`.glowfinignore` uses gitignore syntax and is applied **before** any file is read. Sensible
 defaults (`vendor/`, `node_modules/`, generated protobuf, `dist/`, …) ship out of the box.

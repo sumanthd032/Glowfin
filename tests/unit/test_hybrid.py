@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from repolens.ingestion.chunker import IndexChunk
-from repolens.retrieval.hybrid import HybridRetriever, reciprocal_rank_fusion
+from glowfin.ingestion.chunker import IndexChunk
+from glowfin.retrieval.hybrid import HybridRetriever, reciprocal_rank_fusion
 
 
 def make_chunk(chunk_id: str) -> IndexChunk:

@@ -1,9 +1,10 @@
 // Repository Manager: grid of repo cards, add-repo modal, live indexing progress, empty state.
 
 import { useState } from "react";
-import { Plus, Telescope } from "lucide-react";
+import { Plus } from "lucide-react";
 
 import { AddRepoModal } from "../components/AddRepoModal";
+import { GlowfinMark } from "../components/GlowfinMark";
 import { IndexProgress } from "../components/IndexProgress";
 import { RepoCard } from "../components/RepoCard";
 import { useDeleteRepo, useRepos } from "../hooks/useRepos";
@@ -11,7 +12,7 @@ import { useDeleteRepo, useRepos } from "../hooks/useRepos";
 function EmptyState({ onAdd }: { onAdd: () => void }) {
   return (
     <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border-default py-20 text-center">
-      <Telescope size={48} className="text-accent-purple" strokeWidth={1.25} />
+      <GlowfinMark size={72} />
       <h2 className="mt-4 text-xl font-medium text-text-primary">
         No repositories indexed yet
       </h2>

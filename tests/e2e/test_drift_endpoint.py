@@ -7,7 +7,7 @@ from pathlib import Path
 
 import httpx
 
-from repolens.server import create_app
+from glowfin.server import create_app
 from tests.e2e.conftest import collect_sse, index_demo, make_state
 
 # The fake LLM returns this verbatim as the claim-extraction response (a JSON array).

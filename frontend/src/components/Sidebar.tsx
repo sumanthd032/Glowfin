@@ -2,11 +2,12 @@
 // reveals that repo's Chat and Drift Report sub-navigation.
 
 import { NavLink, useMatch } from "react-router-dom";
-import { BookOpen, GitCompare, MessageSquare, Telescope } from "lucide-react";
+import { BookOpen, GitCompare, MessageSquare } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 import { useRepos } from "../hooks/useRepos";
 import { cn } from "../lib/utils";
+import { GlowfinMark } from "./GlowfinMark";
 
 function NavItem({
   to,
@@ -51,9 +52,9 @@ export function Sidebar() {
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-border-subtle bg-base">
       <div className="flex items-center gap-2 px-5 py-5">
-        <Telescope size={22} className="text-accent-purple" strokeWidth={1.5} />
+        <GlowfinMark size={30} />
         <span className="bg-accent-grad bg-clip-text text-xl font-medium text-transparent">
-          RepoLens
+          Glowfin
         </span>
       </div>
 

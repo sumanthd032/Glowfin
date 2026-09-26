@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from repolens.generation.prompt import build_user_message, format_excerpt, select_context
-from repolens.ingestion.chunker import IndexChunk
+from glowfin.generation.prompt import build_user_message, format_excerpt, select_context
+from glowfin.ingestion.chunker import IndexChunk
 
 
 def _chunk(path: str, start: int, n_lines: int, width: int = 20) -> IndexChunk:

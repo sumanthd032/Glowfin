@@ -1,11 +1,11 @@
-"""Unit tests for :class:`repolens.ingestion.bm25.BM25Indexer`."""
+"""Unit tests for :class:`glowfin.ingestion.bm25.BM25Indexer`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from repolens.ingestion.bm25 import BM25Indexer, tokenize_code
-from repolens.ingestion.chunker import IndexChunk, count_tokens
+from glowfin.ingestion.bm25 import BM25Indexer, tokenize_code
+from glowfin.ingestion.chunker import IndexChunk, count_tokens
 
 
 def _chunk(symbol: str, body: str, signature: str = "") -> IndexChunk:

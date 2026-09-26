@@ -6,7 +6,7 @@ from pathlib import Path
 
 import httpx
 
-from repolens.server import create_app
+from glowfin.server import create_app
 from tests.e2e.conftest import make_state, write_demo_repo
 
 

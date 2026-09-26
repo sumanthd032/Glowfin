@@ -1,11 +1,11 @@
 <div align="center">
 
-# RepoLens
+# Glowfin
 
 **Ask any repository how it actually works, and get answers grounded in the real code.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/sumanthd032/RepoLens/ci.yml?branch=main&label=CI)](https://github.com/sumanthd032/RepoLens/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/repolens-rag)](https://pypi.org/project/repolens-rag/)
+[![PyPI](https://img.shields.io/pypi/v/glowfin)](https://pypi.org/project/glowfin/)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
@@ -19,16 +19,19 @@
 
 ---
 
-RepoLens is a **local-first RAG engine** for OSS contributors. It answers questions about any
+Glowfin is a **local-first RAG engine** for OSS contributors. It answers questions about any
 repository using only the checked-out code: every answer sentence cites a `file:line-range`
 span, every citation is re-verified against the file on disk, and a per-answer **grounding score**
 tells you how well the answer is supported. It also detects where **documentation has drifted**
 from the code.
 
-## Why RepoLens
+> Glowfin was called **RepoLens** (`pip install repolens-rag`) before 0.2. Your existing config,
+> ignore files and indexes keep working, and the `repolens` command still runs for now.
+
+## Why Glowfin
 
 - **Grounded, not guessed.** Answers cite verifiable `file:line` spans. If the code doesn't
-  contain the answer, RepoLens says so instead of hallucinating from model memory.
+  contain the answer, Glowfin says so instead of hallucinating from model memory.
 - **Code-native retrieval.** Source is parsed with tree-sitter into semantic units, embedded
   with a code-aware model, and retrieved with hybrid dense + BM25 search, reranking, and
   caller/callee graph expansion.
@@ -38,7 +41,7 @@ from the code.
 ## Quick install
 
 ```bash
-pip install repolens-rag
+pip install glowfin
 export GROQ_API_KEY=gsk_...         # free key: https://console.groq.com/keys
 ```
 
@@ -51,15 +54,15 @@ GROQ_API_KEY=gsk_... docker compose up   # then open http://localhost:8000
 ## Quickstart
 
 ```bash
-repolens index ./path/to/repo      # index a local repository
-repolens ask "how does routing work?" --repo <id>
-repolens drift --repo <id>         # find stale documentation
-repolens serve                     # launch the web UI at http://localhost:8000
+glowfin index ./path/to/repo      # index a local repository
+glowfin ask "how does routing work?" --repo <id>
+glowfin drift --repo <id>         # find stale documentation
+glowfin serve                     # launch the web UI at http://localhost:8000
 ```
 
 See the [Quickstart guide](docs/quickstart.md) for the full walkthrough.
 
-Use `--ci` with `repolens drift` to exit non-zero when docs contradict the code, so it
+Use `--ci` with `glowfin drift` to exit non-zero when docs contradict the code, so it
 works as a pull-request check.
 
 ## What it supports
@@ -68,8 +71,8 @@ works as a pull-request check.
 |---|---|
 | **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java |
 | **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · Ollama (fully local) |
-| **Runs locally** | embeddings, BM25, reranking, NLI grounding, all indexes (`~/.repolens/`) |
-| **Interfaces** | CLI · web UI (`repolens serve`) · REST + SSE API · Docker |
+| **Runs locally** | embeddings, BM25, reranking, NLI grounding, all indexes (`~/.glowfin/`) |
+| **Interfaces** | CLI · web UI (`glowfin serve`) · REST + SSE API · Docker |
 
 Only the LLM call leaves your machine, and with Ollama nothing does. The local models are
 downloaded from Hugging Face on first use. Backend and retrieval settings are documented in

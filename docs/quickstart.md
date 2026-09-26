@@ -1,13 +1,13 @@
 # Quickstart
 
-Get RepoLens indexing a repository and answering grounded questions in a few minutes.
+Get Glowfin indexing a repository and answering grounded questions in a few minutes.
 
 ## 1. Install
 
-RepoLens needs Python 3.11+.
+Glowfin needs Python 3.11+.
 
 ```bash
-pip install repolens-rag
+pip install glowfin
 ```
 
 Or run it fully containerised (no Python setup needed):
@@ -19,14 +19,14 @@ GROQ_API_KEY=gsk_... docker compose up
 
 ## 2. Configure an LLM backend
 
-RepoLens uses **Groq** by default, a free, OpenAI-compatible hosted tier. Get a key at
+Glowfin uses **Groq** by default, a free, OpenAI-compatible hosted tier. Get a key at
 [console.groq.com/keys](https://console.groq.com/keys) and export it:
 
 ```bash
 export GROQ_API_KEY=gsk_...
 ```
 
-To use another backend, set `llm_backend` in `.repolens.toml` to `anthropic`, `openai`, or
+To use another backend, set `llm_backend` in `.glowfin.toml` to `anthropic`, `openai`, or
 `ollama` (fully local) and provide the matching key. See [Configuration](configuration.md).
 
 !!! note "Local models stay local"
@@ -36,33 +36,33 @@ To use another backend, set `llm_backend` in `.repolens.toml` to `anthropic`, `o
 ## 3. Index a repository
 
 ```bash
-repolens index ./path/to/repo
+glowfin index ./path/to/repo
 ```
 
 This walks the repo, parses it with tree-sitter, embeds the chunks, and builds the BM25 index and
-symbol graph under `~/.repolens/`. The command prints the repo **id** you'll use to query it.
+symbol graph under `~/.glowfin/`. The command prints the repo **id** you'll use to query it.
 
 ## 4. Ask a question
 
 ```bash
-repolens ask "how does request routing work?" --repo <id>
+glowfin ask "how does request routing work?" --repo <id>
 ```
 
 Every sentence in the answer cites a `file:line-range` span, each citation is re-checked against
-the file on disk, and a grounding score is printed. If the code can't answer, RepoLens says so
+the file on disk, and a grounding score is printed. If the code can't answer, Glowfin says so
 rather than guessing.
 
 ## 5. Check for documentation drift
 
 ```bash
-repolens drift --repo <id>          # print a markdown report
-repolens drift --repo <id> --ci     # exit non-zero if docs contradict code
+glowfin drift --repo <id>          # print a markdown report
+glowfin drift --repo <id> --ci     # exit non-zero if docs contradict code
 ```
 
 ## 6. Launch the web UI
 
 ```bash
-repolens serve
+glowfin serve
 # open http://localhost:8000
 ```
 

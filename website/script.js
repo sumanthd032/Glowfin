@@ -1,4 +1,4 @@
-// RepoLens landing page: tiny vanilla interactions, no dependencies.
+// Glowfin landing page: tiny vanilla interactions, no dependencies.
 
 (() => {
   "use strict";

@@ -9,12 +9,12 @@ from pathlib import Path
 
 import numpy as np
 
-from repolens.api.engine import AppState, build_state
-from repolens.config import Config
-from repolens.generation.llm.base import BaseLLMClient, Message
-from repolens.generation.scorer import GroundingScorer
-from repolens.ingestion.embedder import CodeEmbedder
-from repolens.retrieval.reranker import CrossEncoderReranker
+from glowfin.api.engine import AppState, build_state
+from glowfin.config import Config
+from glowfin.generation.llm.base import BaseLLMClient, Message
+from glowfin.generation.scorer import GroundingScorer
+from glowfin.ingestion.embedder import CodeEmbedder
+from glowfin.retrieval.reranker import CrossEncoderReranker
 
 _DIM = 16
 _WORD = re.compile(r"[A-Za-z_]+")

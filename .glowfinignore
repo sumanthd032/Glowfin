@@ -1,0 +1,46 @@
+# Glowfin ignore file: gitignore-style patterns applied before any file is parsed.
+# Vendored, generated, and build-output files add noise without contributing real source.
+
+# Dependencies / vendored code
+vendor/
+node_modules/
+third_party/
+.venv/
+venv/
+
+# Build & distribution output
+dist/
+build/
+target/
+out/
+*.egg-info/
+
+# Generated code
+*.pb.go
+*.pb.cc
+*.pb.h
+*_pb2.py
+*_pb2_grpc.py
+*.generated.*
+*.gen.go
+
+# Minified / bundled assets
+*.min.js
+*.min.css
+*.map
+
+# Lockfiles & caches
+*.lock
+__pycache__/
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+
+# Version control & IDE
+.git/
+.idea/
+.vscode/
+
+# Self-evaluation data: the retrieval benchmark's questions must not be searchable themselves,
+# or every query finds its own wording instead of the code it's about.
+tests/eval/

@@ -1,10 +1,10 @@
-"""Unit tests for :class:`repolens.utils.cache.DiskCache`."""
+"""Unit tests for :class:`glowfin.utils.cache.DiskCache`."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from repolens.utils.cache import DiskCache
+from glowfin.utils.cache import DiskCache
 
 
 def test_make_key_is_sha256_and_stable() -> None:

@@ -10,10 +10,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from repolens import cli
-from repolens.api.engine import friendly_llm_error
-from repolens.generation.llm.base import Message
-from repolens.server import create_app
+from glowfin import cli
+from glowfin.api.engine import friendly_llm_error
+from glowfin.generation.llm.base import Message
+from glowfin.server import create_app
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
 
 
@@ -61,7 +61,7 @@ def test_cli_drift_prints_friendly_message_when_llm_unavailable(
     repo_id = index_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
     monkeypatch.setattr(cli, "build_state", lambda: state)
-    monkeypatch.setattr(sys, "argv", ["repolens", "drift", "--repo", repo_id])
+    monkeypatch.setattr(sys, "argv", ["glowfin", "drift", "--repo", repo_id])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()
@@ -103,7 +103,7 @@ def test_cli_main_passes_through_typer_exit_cleanly(
     get caught and re-wrapped by the generic crash handler."""
     state = make_state(tmp_path, "unused")
     monkeypatch.setattr(cli, "build_state", lambda: state)
-    monkeypatch.setattr(sys, "argv", ["repolens", "ask", "hello", "--repo", "nope"])
+    monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "hello", "--repo", "nope"])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()
@@ -159,7 +159,7 @@ def test_cli_ask_exits_nonzero_with_actionable_message_for_retired_model(
     repo_id = index_demo(state, tmp_path)
     state.llm_factory = lambda: _RetiredModelLLM("unused")  # type: ignore[assignment]
     monkeypatch.setattr(cli, "build_state", lambda: state)
-    monkeypatch.setattr(sys, "argv", ["repolens", "ask", "how does it work?", "--repo", repo_id])
+    monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "how does it work?", "--repo", repo_id])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()

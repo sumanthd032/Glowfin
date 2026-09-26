@@ -12,13 +12,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from repolens.ingestion.bm25 import BM25Indexer
-from repolens.ingestion.embedder import CodeEmbedder
-from repolens.storage.graph import GraphStore
-from repolens.storage.metadata import MetadataStore
-from repolens.storage.paths import bm25_path, graph_db_path, lancedb_path, metadata_db_path
-from repolens.storage.pipeline import IndexingPipeline, IndexProgress
-from repolens.storage.vector import VectorStore
+from glowfin.ingestion.bm25 import BM25Indexer
+from glowfin.ingestion.embedder import CodeEmbedder
+from glowfin.storage.graph import GraphStore
+from glowfin.storage.metadata import MetadataStore
+from glowfin.storage.paths import bm25_path, graph_db_path, lancedb_path, metadata_db_path
+from glowfin.storage.pipeline import IndexingPipeline, IndexProgress
+from glowfin.storage.vector import VectorStore
 
 _DIM = 16
 

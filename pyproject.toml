@@ -1,7 +1,7 @@
 [project]
-# Distribution (install) name on PyPI. The import package and CLI command remain `repolens`;
-# the plain `repolens` name was rejected by PyPI's similarity guard.
-name = "repolens-rag"
+# Formerly published as `repolens-rag`. The distribution, import package and CLI command are
+# all `glowfin`; the old `repolens` command remains as a deprecated alias (see [project.scripts]).
+name = "glowfin"
 version = "0.1.2"
 description = "A local-first RAG engine that answers questions about any repository, grounded exclusively in the checked-out code with verifiable file:line citations."
 readme = "README.md"
@@ -79,22 +79,24 @@ Issues = "https://github.com/sumanthd032/RepoLens/issues"
 Changelog = "https://github.com/sumanthd032/RepoLens/blob/main/CHANGELOG.md"
 
 [project.scripts]
-repolens = "repolens.cli:main"
+glowfin = "glowfin.cli:main"
+# Deprecated alias kept for users upgrading from RepoLens; prints a rename notice.
+repolens = "glowfin.cli:legacy_main"
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
-# The built SPA in src/repolens/static/ is gitignored, so hatchling would otherwise omit it
-# from the sdist (and thus the wheel), leaving `repolens serve` with no frontend.
+# The built SPA in src/glowfin/static/ is gitignored, so hatchling would otherwise omit it
+# from the sdist (and thus the wheel), leaving `glowfin serve` with no frontend.
 # `artifacts` force-includes it when present but (unlike force-include) does NOT error when
 # it is absent, so editable/dev installs (CI runs `uv sync` without building the frontend) still
 # succeed. The release workflow runs scripts/build.sh first, so static/ exists when publishing.
 [tool.hatch.build]
-artifacts = ["src/repolens/static/**/*"]
+artifacts = ["src/glowfin/static/**/*"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/repolens"]
+packages = ["src/glowfin"]
 
 [tool.uv]
 package = true

@@ -1,4 +1,4 @@
-# Pre-commit hooks for RepoLens.
+# Pre-commit hooks for Glowfin.
 # Install with: pre-commit install --hook-type pre-commit --hook-type commit-msg
 # Run on demand: pre-commit run --all-files
 

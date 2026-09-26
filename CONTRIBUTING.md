@@ -1,6 +1,6 @@
-# Contributing to RepoLens
+# Contributing to Glowfin
 
-Thanks for your interest in improving RepoLens! This guide covers local setup, the commit
+Thanks for your interest in improving Glowfin! This guide covers local setup, the commit
 convention, and how to get a pull request merged.
 
 By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -17,13 +17,13 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-RepoLens is a monorepo with a Python backend (`src/repolens/`) and a React frontend
+Glowfin is a monorepo with a Python backend (`src/glowfin/`) and a React frontend
 (`frontend/`). You need [uv](https://docs.astral.sh/uv/) and Node.js 18+.
 
 ```bash
 # 1. Clone and enter the repo
 git clone https://github.com/sumanthd032/RepoLens.git
-cd RepoLens
+cd Glowfin
 
 # 2. Install Python dependencies (creates a .venv automatically)
 uv sync --extra dev
@@ -33,7 +33,7 @@ cd frontend && npm install && cd ..
 
 # 4. Copy and fill in local configuration
 cp .env.example .env
-cp .repolens.toml.example .repolens.toml
+cp .glowfin.toml.example .glowfin.toml
 
 # 5. Install git hooks
 uv run pre-commit install --hook-type pre-commit --hook-type commit-msg
@@ -94,12 +94,12 @@ chore(scaffold): initialise monorepo structure and dependencies
 
 | Path | What it holds |
 |---|---|
-| `src/repolens/ingestion/` | git walker, tree-sitter parser, chunker, symbol graph, embedder, BM25 |
-| `src/repolens/storage/` | LanceDB vectors, SQLite metadata, graph store, indexing pipeline |
-| `src/repolens/retrieval/` | hybrid search, RRF fusion, reranker, graph expander |
-| `src/repolens/generation/` | prompt, LLM backends, citation validator, grounding scorer |
-| `src/repolens/drift/` | doc-claim extraction, NLI checking, drift reports |
-| `src/repolens/api/` | FastAPI routes and the ask/drift orchestration |
+| `src/glowfin/ingestion/` | git walker, tree-sitter parser, chunker, symbol graph, embedder, BM25 |
+| `src/glowfin/storage/` | LanceDB vectors, SQLite metadata, graph store, indexing pipeline |
+| `src/glowfin/retrieval/` | hybrid search, RRF fusion, reranker, graph expander |
+| `src/glowfin/generation/` | prompt, LLM backends, citation validator, grounding scorer |
+| `src/glowfin/drift/` | doc-claim extraction, NLI checking, drift reports |
+| `src/glowfin/api/` | FastAPI routes and the ask/drift orchestration |
 | `frontend/` | React + Vite web UI |
 | `tests/unit`, `tests/integration`, `tests/e2e` | fast tests, pipeline tests, full-server tests |
 

@@ -15,12 +15,13 @@ build
 # Frontend build artefacts (rebuilt inside the image)
 frontend/node_modules
 frontend/dist
-src/repolens/static
+src/glowfin/static
 
 # Local config / data
 .env
+.glowfin.toml
 .repolens.toml
-~/.repolens
+~/.glowfin
 *.log
 
 # Editor / OS cruft

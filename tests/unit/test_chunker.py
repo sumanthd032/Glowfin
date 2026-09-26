@@ -1,9 +1,9 @@
-"""Unit tests for :class:`repolens.ingestion.chunker.SemanticChunker`."""
+"""Unit tests for :class:`glowfin.ingestion.chunker.SemanticChunker`."""
 
 from __future__ import annotations
 
-from repolens.ingestion.chunker import IndexChunk, SemanticChunker, count_tokens
-from repolens.ingestion.parser import ParsedChunk
+from glowfin.ingestion.chunker import IndexChunk, SemanticChunker, count_tokens
+from glowfin.ingestion.parser import ParsedChunk
 
 
 def _parsed(body: str, start_line: int = 1, symbol: str = "big") -> ParsedChunk:

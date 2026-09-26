@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from repolens.drift.extractor import iter_doc_files
-from repolens.ingestion.walker import GitWalker
+from glowfin.drift.extractor import iter_doc_files
+from glowfin.ingestion.walker import GitWalker
 
 _MINIFIED = "var a=1;" * 400  # one 3,200-character line, like a bundled JS asset
 

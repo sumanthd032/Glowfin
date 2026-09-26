@@ -1,4 +1,4 @@
-"""Unit tests for :class:`repolens.ingestion.parser.TreeSitterParser`."""
+"""Unit tests for :class:`glowfin.ingestion.parser.TreeSitterParser`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from repolens.ingestion.parser import ParsedChunk, TreeSitterParser
+from glowfin.ingestion.parser import ParsedChunk, TreeSitterParser
 
 FIXTURES = Path(__file__).parent.parent / "fixtures"
 

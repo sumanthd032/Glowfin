@@ -5,7 +5,7 @@ the average grounding score over the cases. Uses the real embedding/reranker mod
 first run downloads them.
 
 Usage:
-    python -m tests.eval.run_eval [REPO_PATH]   # default: the RepoLens repo itself
+    python -m tests.eval.run_eval [REPO_PATH]   # default: the Glowfin repo itself
 """
 
 from __future__ import annotations
@@ -15,12 +15,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from repolens.ingestion.bm25 import BM25Indexer
-from repolens.retrieval.hybrid import HybridRetriever
-from repolens.retrieval.reranker import CrossEncoderReranker
-from repolens.storage.paths import bm25_path
-from repolens.storage.pipeline import IndexingPipeline
-from repolens.storage.vector import VectorStore
+from glowfin.ingestion.bm25 import BM25Indexer
+from glowfin.retrieval.hybrid import HybridRetriever
+from glowfin.retrieval.reranker import CrossEncoderReranker
+from glowfin.storage.paths import bm25_path
+from glowfin.storage.pipeline import IndexingPipeline
+from glowfin.storage.vector import VectorStore
 from tests.eval.cases import CASES, EvalCase
 
 TOP_K = 5
@@ -37,7 +37,7 @@ def _rank(chunks: list, case: EvalCase) -> int | None:
 
 
 async def main(repo_path: Path) -> int:
-    data_dir = Path(tempfile.mkdtemp(prefix="repolens-eval-"))
+    data_dir = Path(tempfile.mkdtemp(prefix="glowfin-eval-"))
     print(f"Indexing {repo_path} into {data_dir} (loads real models) ...")
     pipeline = IndexingPipeline(data_dir=data_dir)
     result = pipeline.index(repo_path, name="eval-target")

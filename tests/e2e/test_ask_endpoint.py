@@ -6,9 +6,9 @@ from pathlib import Path
 
 import httpx
 
-from repolens.generation.llm.base import BaseLLMClient
-from repolens.server import create_app
-from repolens.generation.llm.base import Message
+from glowfin.generation.llm.base import BaseLLMClient
+from glowfin.server import create_app
+from glowfin.generation.llm.base import Message
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
 
 _GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."

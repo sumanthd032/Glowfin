@@ -1,19 +1,19 @@
-# RepoLens: single service, single port. Mounts a named volume for index persistence
+# Glowfin: single service, single port. Mounts a named volume for index persistence
 # (vectors, BM25, symbol graph, metadata, and the local model cache) across restarts.
 
 services:
-  repolens:
+  glowfin:
     build:
       context: .
       dockerfile: Dockerfile
-    image: repolens:latest
+    image: glowfin:latest
     ports:
       - "8000:8000"
     volumes:
-      - repolens-data:/data
+      - glowfin-data:/data
     environment:
-      - REPOLENS_DATA_DIR=/data
-      - REPOLENS_LOG_LEVEL=INFO
+      - GLOWFIN_DATA_DIR=/data
+      - GLOWFIN_LOG_LEVEL=INFO
       # Default backend is Groq (free). Provide a key via .env or the host environment.
       - GROQ_API_KEY=${GROQ_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
@@ -21,4 +21,4 @@ services:
     restart: unless-stopped
 
 volumes:
-  repolens-data:
+  glowfin-data:

@@ -1,14 +1,19 @@
 # Changelog
 
-All notable changes to RepoLens are documented in this file.
+All notable changes to Glowfin (called RepoLens before 0.2) are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+**RepoLens is now Glowfin.** The package is published as `glowfin` (formerly `repolens-rag`)
+and the command is `glowfin`. Existing setups keep working: `repolens` remains as a deprecated
+alias, and `.repolens.toml`, `.repolensignore`, `~/.repolens` and `REPOLENS_*` variables are
+still read when the new names are absent.
+
 ### Added
-- The package ships a `py.typed` marker, so type checkers pick up RepoLens' inline annotations.
+- The package ships a `py.typed` marker, so type checkers pick up Glowfin's inline annotations.
 - Code of conduct, security policy, and issue / pull-request templates.
 
 ### Changed
@@ -50,13 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Indexing ignored `.gitignore`, so build output in a working checkout (such as a 900 KB bundled
   JavaScript file) was indexed. Files now come from `git ls-files` in a git checkout, and
   minified files are skipped.
-- `repolens ask` and drift detection failed on a fresh install with "The language model is
+- `glowfin ask` and drift detection failed on a fresh install with "The language model is
   currently unavailable": Groq retired the default model `llama-3.3-70b-versatile`. The default
   is now `openai/gpt-oss-120b`.
 - A retired or unknown model now produces a message telling you to set `llm_model` (new
   `llm_model_unavailable` error type) instead of a generic "please try again", and a rejected
   API key is reported as such.
-- `repolens ask` exits with status 1 when no answer could be produced.
+- `glowfin ask` exits with status 1 when no answer could be produced.
 - A failed HyDE expansion no longer prints a full traceback; use `--verbose` to see it.
 - CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
 

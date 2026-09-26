@@ -1,4 +1,4 @@
-"""Unit tests for :class:`repolens.utils.ignore.IgnoreFilter`."""
+"""Unit tests for :class:`glowfin.utils.ignore.IgnoreFilter`."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from repolens.utils.ignore import DEFAULT_PATTERNS, IgnoreFilter
+from glowfin.utils.ignore import DEFAULT_PATTERNS, IgnoreFilter
 
 
 @pytest.mark.parametrize(
@@ -83,7 +83,7 @@ def test_from_file_missing_falls_back_to_defaults(tmp_path: Path) -> None:
 
 
 def test_from_file_reads_patterns(tmp_path: Path) -> None:
-    ignore = tmp_path / ".repolensignore"
+    ignore = tmp_path / ".glowfinignore"
     ignore.write_text("*.csv\ndata/\n", encoding="utf-8")
     flt = IgnoreFilter.from_file(ignore)
     assert flt.is_ignored("rows.csv") is True
@@ -92,11 +92,24 @@ def test_from_file_reads_patterns(tmp_path: Path) -> None:
 
 
 def test_for_repo_loads_repo_ignore_file(temp_repo: Path) -> None:
-    (temp_repo / ".repolensignore").write_text("*.md\n", encoding="utf-8")
+    (temp_repo / ".glowfinignore").write_text("*.md\n", encoding="utf-8")
     flt = IgnoreFilter.for_repo(temp_repo)
     assert flt.is_ignored("README.md") is True
     assert flt.is_ignored("vendor/lib/dep.go") is True
     assert flt.is_ignored("src/main.py") is False
+
+
+def test_for_repo_falls_back_to_pre_rename_ignore_file(temp_repo: Path) -> None:
+    (temp_repo / ".repolensignore").write_text("*.md\n", encoding="utf-8")
+    assert IgnoreFilter.for_repo(temp_repo).is_ignored("README.md") is True
+
+
+def test_for_repo_prefers_new_ignore_file_over_legacy(temp_repo: Path) -> None:
+    (temp_repo / ".glowfinignore").write_text("*.txt\n", encoding="utf-8")
+    (temp_repo / ".repolensignore").write_text("*.md\n", encoding="utf-8")
+    flt = IgnoreFilter.for_repo(temp_repo)
+    assert flt.is_ignored("notes.txt") is True
+    assert flt.is_ignored("README.md") is False
 
 
 def test_filter_returns_only_kept_paths() -> None:

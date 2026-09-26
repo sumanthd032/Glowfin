@@ -13,7 +13,7 @@ def temp_repo(tmp_path: Path) -> Path:
     """Create a tiny fake repository tree on disk and return its root.
 
     The layout mixes source files that should be indexed with directories and generated
-    files that a ``.repolensignore`` is expected to exclude, so it doubles as a fixture for
+    files that a ``.glowfinignore`` is expected to exclude, so it doubles as a fixture for
     walker/ignore tests in later steps.
     """
     files = {
@@ -35,6 +35,6 @@ def temp_repo(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def cache_dir(tmp_path: Path) -> Iterator[Path]:
-    """A clean directory for :class:`~repolens.utils.cache.DiskCache` tests."""
+    """A clean directory for :class:`~glowfin.utils.cache.DiskCache` tests."""
     target = tmp_path / "cache"
     yield target

@@ -1,4 +1,4 @@
-"""Unit tests for :class:`repolens.ingestion.embedder.CodeEmbedder`.
+"""Unit tests for :class:`glowfin.ingestion.embedder.CodeEmbedder`.
 
 These use an injected fake encoder so the suite never downloads the real model. A gated
 integration test that exercises the actual jina model lives in
@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 
-from repolens.ingestion.chunker import IndexChunk, count_tokens
-from repolens.ingestion.embedder import CodeEmbedder
-from repolens.utils.cache import DiskCache
+from glowfin.ingestion.chunker import IndexChunk, count_tokens
+from glowfin.ingestion.embedder import CodeEmbedder
+from glowfin.utils.cache import DiskCache
 
 _DIM = 8
 

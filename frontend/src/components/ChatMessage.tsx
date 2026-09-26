@@ -3,11 +3,12 @@
 // grounding ring once the answer completes.
 
 import { useState, type ReactNode } from "react";
-import { AlertCircle, Telescope, User } from "lucide-react";
+import { AlertCircle, User } from "lucide-react";
 
 import type { ChatMessage as ChatMessageModel } from "../lib/types";
 import { cn, languageColor, languageForFile } from "../lib/utils";
 import { CitationCard } from "./CitationCard";
+import { GlowfinMark } from "./GlowfinMark";
 import { GroundingBadge } from "./GroundingBadge";
 
 const CITATION_RE = /\[([^[\]\s:]+):(\d+)(?:-(\d+))?\]/g;
@@ -114,11 +115,11 @@ function AssistantMessage({ message }: { message: ChatMessageModel }) {
 
   return (
     <div className="flex items-start gap-3">
-      <div className="mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-accent-grad">
-        <Telescope size={15} className="text-white" />
+      <div className="mt-1 flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-elevated ring-1 ring-border-subtle">
+        <GlowfinMark size={24} />
       </div>
       <div className="max-w-full flex-1 rounded-2xl rounded-tl-sm border border-border-subtle bg-elevated p-4">
-        <div className="mb-2 text-xs font-medium text-text-secondary">RepoLens</div>
+        <div className="mb-2 text-xs font-medium text-text-secondary">Glowfin</div>
 
         {message.error ? (
           <div className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/10 px-3 py-2 text-sm text-danger">

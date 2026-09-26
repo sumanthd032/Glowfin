@@ -13,16 +13,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from repolens.ingestion.bm25 import BM25Indexer
-from repolens.ingestion.chunker import IndexChunk
-from repolens.ingestion.embedder import CodeEmbedder
-from repolens.retrieval.expander import GraphExpander
-from repolens.retrieval.hybrid import HybridRetriever
-from repolens.retrieval.reranker import CrossEncoderReranker, chunk_preview
-from repolens.storage.graph import GraphStore
-from repolens.storage.paths import bm25_path
-from repolens.storage.pipeline import IndexingPipeline
-from repolens.storage.vector import VectorStore
+from glowfin.ingestion.bm25 import BM25Indexer
+from glowfin.ingestion.chunker import IndexChunk
+from glowfin.ingestion.embedder import CodeEmbedder
+from glowfin.retrieval.expander import GraphExpander
+from glowfin.retrieval.hybrid import HybridRetriever
+from glowfin.retrieval.reranker import CrossEncoderReranker, chunk_preview
+from glowfin.storage.graph import GraphStore
+from glowfin.storage.paths import bm25_path
+from glowfin.storage.pipeline import IndexingPipeline
+from glowfin.storage.vector import VectorStore
 
 _DIM = 16
 

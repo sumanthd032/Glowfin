@@ -1,4 +1,4 @@
-# RepoLens multi-stage build.
+# Glowfin multi-stage build.
 #   1. frontend : build the React SPA
 #   2. builder  : bake the SPA into the package and build the wheel
 #   3. runtime  : slim image with only the installed wheel + its deps
@@ -16,8 +16,8 @@ FROM python:3.12-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 WORKDIR /app
 COPY . .
-# Drop the built SPA into the package so it ships inside the wheel for `repolens serve`.
-COPY --from=frontend /app/frontend/dist ./src/repolens/static
+# Drop the built SPA into the package so it ships inside the wheel for `glowfin serve`.
+COPY --from=frontend /app/frontend/dist ./src/glowfin/static
 RUN uv build --wheel --out-dir /dist
 
 # --- Stage 3: slim runtime image -------------------------------------------
@@ -28,12 +28,12 @@ WORKDIR /home/app
 COPY --from=builder /dist/*.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl && rm -rf /tmp/*.whl
 
-ENV REPOLENS_DATA_DIR=/data \
-    REPOLENS_LOG_LEVEL=INFO \
+ENV GLOWFIN_DATA_DIR=/data \
+    GLOWFIN_LOG_LEVEL=INFO \
     HF_HOME=/data/.cache/huggingface
 RUN mkdir -p /data && chown -R app:app /data
 USER app
 VOLUME ["/data"]
 EXPOSE 8000
 
-CMD ["repolens", "serve", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["glowfin", "serve", "--host", "0.0.0.0", "--port", "8000"]

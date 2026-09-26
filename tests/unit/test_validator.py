@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from repolens.generation.validator import (
+from glowfin.generation.validator import (
     Citation,
     CitationValidator,
     drop_uncited,
@@ -179,7 +179,7 @@ def test_drop_uncited_keeps_cited_sentences() -> None:
     ],
 )
 def test_normalize_citations(raw: str, expected: str) -> None:
-    from repolens.generation.validator import normalize_citations
+    from glowfin.generation.validator import normalize_citations
 
     assert normalize_citations(raw) == expected
 

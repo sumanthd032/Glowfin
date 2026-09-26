@@ -30,7 +30,7 @@ def find_config(start: str) -> Optional[str]:
     # Walk upward looking for a config file.
     current = start
     while current:
-        candidate = os.path.join(current, ".repolens.toml")
+        candidate = os.path.join(current, ".glowfin.toml")
         if os.path.exists(candidate):
             return candidate
         parent = os.path.dirname(current)

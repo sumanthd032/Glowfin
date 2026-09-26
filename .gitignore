@@ -39,14 +39,16 @@ npm-debug.log*
 yarn-error.log*
 
 # Built frontend copied into the package
-src/repolens/static/
+src/glowfin/static/
 
-# --- RepoLens runtime data --------------------------------------------------
+# --- Glowfin runtime data --------------------------------------------------
+.glowfin/
 .repolens/
 *.lancedb/
 
 # --- Secrets / local config -------------------------------------------------
 .env
+.glowfin.toml
 .repolens.toml
 
 # --- Docs build -------------------------------------------------------------

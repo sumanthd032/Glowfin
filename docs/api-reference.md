@@ -1,6 +1,6 @@
 # API Reference
 
-The `repolens serve` process exposes a JSON + SSE API under `/api` and serves the web UI from `/`.
+The `glowfin serve` process exposes a JSON + SSE API under `/api` and serves the web UI from `/`.
 Base URL in development: `http://localhost:8000`.
 
 ## Repositories

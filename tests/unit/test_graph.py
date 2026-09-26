@@ -1,10 +1,10 @@
-"""Unit tests for :class:`repolens.ingestion.graph.SymbolGraphBuilder`."""
+"""Unit tests for :class:`glowfin.ingestion.graph.SymbolGraphBuilder`."""
 
 from __future__ import annotations
 
-from repolens.ingestion.chunker import SemanticChunker
-from repolens.ingestion.graph import SymbolGraphBuilder
-from repolens.ingestion.parser import TreeSitterParser
+from glowfin.ingestion.chunker import SemanticChunker
+from glowfin.ingestion.graph import SymbolGraphBuilder
+from glowfin.ingestion.parser import TreeSitterParser
 
 PY_SOURCE = '''\
 def helper(x):

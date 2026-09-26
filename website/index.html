@@ -3,15 +3,15 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>RepoLens: ask any repository how it actually works</title>
+    <title>Glowfin: ask any repository how it actually works</title>
     <meta
       name="description"
-      content="RepoLens is a local-first RAG engine that answers questions about any repository, grounded only in the checked-out code, with file:line citations, an NLI grounding score, and automatic doc-drift detection."
+      content="Glowfin is a local-first RAG engine that answers questions about any repository, grounded only in the checked-out code, with file:line citations, an NLI grounding score, and automatic doc-drift detection."
     />
     <meta name="theme-color" content="#221833" />
 
     <!-- Open Graph -->
-    <meta property="og:title" content="RepoLens: grounded answers about any codebase" />
+    <meta property="og:title" content="Glowfin: grounded answers about any codebase" />
     <meta
       property="og:description"
       content="Answers grounded only in the real code, with verifiable file:line citations and doc-drift detection. Local-first. Open source."
@@ -40,7 +40,7 @@
     <!-- ───────────────────────── Header ───────────────────────── -->
     <header class="site-header" id="top">
       <div class="wrap header-inner">
-        <a class="brand" href="#top" aria-label="RepoLens home">
+        <a class="brand" href="#top" aria-label="Glowfin home">
           <span class="brand-mark" aria-hidden="true">
             <svg viewBox="0 0 32 32" width="30" height="30">
               <circle cx="14" cy="14" r="8" fill="none" stroke="var(--marigold)" stroke-width="2.4" />
@@ -48,7 +48,7 @@
             </svg>
           </span>
           <span class="brand-text">
-            RepoLens
+            Glowfin
             <em class="brand-sub" lang="kn"> ರೆಪೊಲೆನ್ಸ್ </em>
           </span>
         </a>
@@ -63,7 +63,7 @@
         </nav>
 
         <div class="header-cta">
-          <a class="btn btn-ghost" href="https://pypi.org/project/repolens-rag/" target="_blank" rel="noopener">PyPI</a>
+          <a class="btn btn-ghost" href="https://pypi.org/project/glowfin/" target="_blank" rel="noopener">PyPI</a>
           <a class="btn btn-solid" href="https://github.com/sumanthd032/RepoLens" target="_blank" rel="noopener">
             <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8a8 8 0 0 0 5.47 7.59c.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.6 7.6 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8 8 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>
             Star on GitHub
@@ -108,7 +108,7 @@
               <span class="ul">actually works</span>, and trust the answer.
             </h1>
             <p class="lede">
-              RepoLens reads a codebase the way a careful contributor does: it parses the real
+              Glowfin reads a codebase the way a careful contributor does: it parses the real
               source, retrieves the relevant functions, and answers <strong>only</strong> from
               what's on disk, with every sentence carrying a <code>file:line</code> citation you can
               open and check. No training-data guesses. No confident hallucinations.
@@ -120,12 +120,12 @@
             </div>
 
             <div class="install" data-copy>
-              <code><span class="prompt">$</span> pip install repolens-rag</code>
-              <button class="copy" data-copy-text="pip install repolens-rag" aria-label="Copy install command">Copy</button>
+              <code><span class="prompt">$</span> pip install glowfin</code>
+              <button class="copy" data-copy-text="pip install glowfin" aria-label="Copy install command">Copy</button>
             </div>
 
             <ul class="badges" aria-label="Project badges">
-              <li><img alt="PyPI version" src="https://img.shields.io/pypi/v/repolens-rag?color=c0286a&label=pypi" /></li>
+              <li><img alt="PyPI version" src="https://img.shields.io/pypi/v/glowfin?color=c0286a&label=pypi" /></li>
               <li><img alt="Python 3.11+" src="https://img.shields.io/badge/python-3.11%2B-0e7c7b" /></li>
               <li><img alt="License MIT" src="https://img.shields.io/badge/license-MIT-f2a83c" /></li>
             </ul>
@@ -134,7 +134,7 @@
           <!-- A mock of a grounded answer: the product's whole promise in one glance -->
           <div class="hero-demo" aria-hidden="true">
             <div class="term">
-              <div class="term-bar"><span></span><span></span><span></span><i>repolens · chat</i></div>
+              <div class="term-bar"><span></span><span></span><span></span><i>glowfin · chat</i></div>
               <div class="term-body">
                 <p class="q">how does routing work in this repo?</p>
                 <p class="a">
@@ -211,7 +211,7 @@
                 Every answer sentence must cite a <code>file:line</code> span. A citation validator
                 re-opens the file and verifies the range exists and is relevant; a bad citation
                 forces a regeneration (up to two retries) rather than slipping through. If retrieval
-                finds nothing, RepoLens says <em>"not found in this codebase"</em> instead of
+                finds nothing, Glowfin says <em>"not found in this codebase"</em> instead of
                 inventing one.
               </p>
             </article>
@@ -254,11 +254,11 @@
             <article class="feature"><h3>NLI grounding score</h3><p>Every answer gets an entailment score (0 to 1) from <code>nli-deberta</code> and a high/medium/low verdict shown in the UI.</p></article>
             <article class="feature"><h3>Citation validation</h3><p>Cited ranges are re-opened on disk and verified before the answer is allowed out. Invalid citations trigger a regenerate.</p></article>
             <article class="feature"><h3>Doc-drift report</h3><p>Claim extraction + NLI produce a CI-friendly Markdown report; <code>--ci</code> exits non-zero on new stale-doc findings.</p></article>
-            <article class="feature"><h3>Local-first storage</h3><p>LanceDB vectors, BM25 index, symbol graph and SQLite metadata all live under <code>~/.repolens</code>. Nothing leaves your machine but the LLM call.</p></article>
+            <article class="feature"><h3>Local-first storage</h3><p>LanceDB vectors, BM25 index, symbol graph and SQLite metadata all live under <code>~/.glowfin</code>. Nothing leaves your machine but the LLM call.</p></article>
             <article class="feature"><h3>Four LLM backends</h3><p>Groq (free, default), OpenAI, Anthropic, or <b>Ollama</b> for fully offline inference with no rate limits.</p></article>
             <article class="feature"><h3>Streaming web UI + CLI</h3><p>A FastAPI server streams tokens, citations and grounding over SSE to a React "Observatory" UI; a typer CLI does the same headless.</p></article>
-            <article class="feature"><h3>.repolensignore</h3><p>Gitignore-style excludes (vendored code, virtualenvs, generated files) are applied before a single file is parsed.</p></article>
-            <article class="feature"><h3>Pip-installable</h3><p>One <code>pip install repolens-rag</code> ships the CLI, the API, and the prebuilt web UI as a single process on one port.</p></article>
+            <article class="feature"><h3>.glowfinignore</h3><p>Gitignore-style excludes (vendored code, virtualenvs, generated files) are applied before a single file is parsed.</p></article>
+            <article class="feature"><h3>Pip-installable</h3><p>One <code>pip install glowfin</code> ships the CLI, the API, and the prebuilt web UI as a single process on one port.</p></article>
           </div>
         </div>
       </section>
@@ -273,7 +273,7 @@
             <li>
               <span class="flow-n">01</span>
               <h3>Index</h3>
-              <p>Walk the repo (honouring <code>.repolensignore</code>) → parse with tree-sitter → chunk semantically → build the symbol graph → embed + BM25 → persist to <code>~/.repolens</code>.</p>
+              <p>Walk the repo (honouring <code>.glowfinignore</code>) → parse with tree-sitter → chunk semantically → build the symbol graph → embed + BM25 → persist to <code>~/.glowfin</code>.</p>
             </li>
             <li>
               <span class="flow-n">02</span>
@@ -305,8 +305,8 @@
               <li>
                 <h3>Install</h3>
                 <div class="install dark" data-copy>
-                  <code><span class="prompt">$</span> pip install repolens-rag</code>
-                  <button class="copy" data-copy-text="pip install repolens-rag" aria-label="Copy">Copy</button>
+                  <code><span class="prompt">$</span> pip install glowfin</code>
+                  <button class="copy" data-copy-text="pip install glowfin" aria-label="Copy">Copy</button>
                 </div>
               </li>
               <li>
@@ -320,8 +320,8 @@
               <li>
                 <h3>Index &amp; serve</h3>
                 <div class="install dark" data-copy>
-                  <code><span class="prompt">$</span> repolens serve</code>
-                  <button class="copy" data-copy-text="repolens serve" aria-label="Copy">Copy</button>
+                  <code><span class="prompt">$</span> glowfin serve</code>
+                  <button class="copy" data-copy-text="glowfin serve" aria-label="Copy">Copy</button>
                 </div>
                 <p class="hint">Opens the Observatory UI at <code>localhost:8000</code>. Add a repo and ask away.</p>
               </li>
@@ -335,7 +335,7 @@
                 <li><b>Anthropic</b><span>Claude via <code>ANTHROPIC_API_KEY</code>.</span></li>
                 <li><b>Ollama</b><span>Fully local &amp; offline, no limits.</span></li>
               </ul>
-              <p class="hint">Set <code>llm_backend</code> in <code>.repolens.toml</code>.</p>
+              <p class="hint">Set <code>llm_backend</code> in <code>.glowfin.toml</code>.</p>
             </aside>
           </div>
         </div>
@@ -378,7 +378,7 @@
           <div class="faq">
             <details>
               <summary>Does it work offline?</summary>
-              <p>The embedder, reranker and grounding models all run locally. With the <b>Ollama</b> backend, generation is local too, so RepoLens makes zero network calls.</p>
+              <p>The embedder, reranker and grounding models all run locally. With the <b>Ollama</b> backend, generation is local too, so Glowfin makes zero network calls.</p>
             </details>
             <details>
               <summary>What stops it from hallucinating?</summary>
@@ -390,11 +390,11 @@
             </details>
             <details>
               <summary>How does drift detection fit into CI?</summary>
-              <p>Run <code>repolens drift --ci</code>; it exits non-zero when new stale-doc findings appear, so a pull request that lets docs drift from code fails the check.</p>
+              <p>Run <code>glowfin drift --ci</code>; it exits non-zero when new stale-doc findings appear, so a pull request that lets docs drift from code fails the check.</p>
             </details>
             <details>
               <summary>Is my code uploaded anywhere?</summary>
-              <p>No. Vectors, the BM25 index, the symbol graph and metadata all live under <code>~/.repolens</code>. The only outbound traffic is the LLM API call, and only for the cloud backends.</p>
+              <p>No. Vectors, the BM25 index, the symbol graph and metadata all live under <code>~/.glowfin</code>. The only outbound traffic is the LLM API call, and only for the cloud backends.</p>
             </details>
             <details>
               <summary>Does it run on Windows?</summary>
@@ -410,7 +410,7 @@
           <h2>Stop guessing what the code does.</h2>
           <p>Index a repository in minutes and get answers you can actually open and verify.</p>
           <div class="hero-actions">
-            <a class="btn btn-solid btn-lg" href="https://pypi.org/project/repolens-rag/" target="_blank" rel="noopener">Install from PyPI</a>
+            <a class="btn btn-solid btn-lg" href="https://pypi.org/project/glowfin/" target="_blank" rel="noopener">Install from PyPI</a>
             <a class="btn btn-ghost btn-lg on-ink" href="https://github.com/sumanthd032/RepoLens" target="_blank" rel="noopener">View on GitHub</a>
           </div>
         </div>
@@ -421,13 +421,13 @@
     <footer class="site-footer">
       <div class="wrap footer-grid">
         <div class="foot-brand">
-          <span class="brand-text">RepoLens <em class="brand-sub" lang="hi">रेपोलेन्स</em></span>
+          <span class="brand-text">Glowfin <em class="brand-sub" lang="hi">रेपोलेन्स</em></span>
           <p>Grounded answers about any codebase. Built with care in India. 🇮🇳</p>
         </div>
         <nav aria-label="Footer">
           <h4>Project</h4>
           <a href="https://github.com/sumanthd032/RepoLens" target="_blank" rel="noopener">GitHub</a>
-          <a href="https://pypi.org/project/repolens-rag/" target="_blank" rel="noopener">PyPI</a>
+          <a href="https://pypi.org/project/glowfin/" target="_blank" rel="noopener">PyPI</a>
           <a href="https://github.com/sumanthd032/RepoLens/blob/main/CHANGELOG.md" target="_blank" rel="noopener">Changelog</a>
         </nav>
         <nav aria-label="Learn">
@@ -438,7 +438,7 @@
         </nav>
       </div>
       <div class="wrap foot-base">
-        <span>MIT Licensed · © <span id="year">2026</span> RepoLens</span>
+        <span>MIT Licensed · © <span id="year">2026</span> Glowfin</span>
         <span>Made with conviction, not autocomplete.</span>
       </div>
     </footer>

@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import json
 
-from repolens.drift.checker import DriftChecker
-from repolens.drift.extractor import DocClaim, claim_budget, is_behaviour_doc
-from repolens.generation.llm.base import BaseLLMClient, Message
-from repolens.ingestion.chunker import IndexChunk
+from glowfin.drift.checker import DriftChecker
+from glowfin.drift.extractor import DocClaim, claim_budget, is_behaviour_doc
+from glowfin.generation.llm.base import BaseLLMClient, Message
+from glowfin.ingestion.chunker import IndexChunk
 
 _CLAIM = DocClaim(claim="The default timeout is 30 seconds.", doc_file="README.md", doc_line=4)
 

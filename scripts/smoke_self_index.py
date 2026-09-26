@@ -1,6 +1,6 @@
 """Self-index smoke test (used by .github/workflows/self-index.yml).
 
-Indexes the RepoLens repository itself, asks a known question, and asserts the answer's grounding
+Indexes the Glowfin repository itself, asks a known question, and asserts the answer's grounding
 score clears a threshold: a nightly end-to-end check that ingestion, retrieval, generation, and
 grounding still work together. Exits non-zero if grounding is too low or no answer is produced.
 
@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from repolens.api.engine import answer_events, build_state
+from glowfin.api.engine import answer_events, build_state
 
 QUESTION = "What does the citation validator do?"
 MIN_GROUNDING = 0.6
@@ -32,7 +32,7 @@ async def main() -> int:
     state = build_state()
 
     print(f"Indexing {repo_root} ...")
-    result = state.pipeline.index(repo_root, name="repolens")
+    result = state.pipeline.index(repo_root, name="glowfin")
     print(f"Indexed {result.num_files} files, {result.num_chunks} chunks.")
 
     repo = state.metadata.get_repo(result.repo_id)

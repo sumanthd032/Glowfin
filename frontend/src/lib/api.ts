@@ -1,4 +1,4 @@
-// Typed fetch wrappers for the RepoLens API. Same-origin in production; the Vite dev server
+// Typed fetch wrappers for the Glowfin API. Same-origin in production; the Vite dev server
 // proxies /api to the FastAPI backend (see vite.config.ts).
 
 import type { AddRepoRequest, DriftReport, Repo } from "./types";

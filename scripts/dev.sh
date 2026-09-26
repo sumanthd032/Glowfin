@@ -14,7 +14,7 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 echo "Starting FastAPI backend on http://localhost:8000 ..."
-uv run uvicorn repolens.server:create_app --factory --reload --host 0.0.0.0 --port 8000 &
+uv run uvicorn glowfin.server:create_app --factory --reload --host 0.0.0.0 --port 8000 &
 
 echo "Starting Vite frontend on http://localhost:5173 ..."
 (cd frontend && npm run dev) &

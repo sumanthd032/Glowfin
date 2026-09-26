@@ -2,13 +2,13 @@
 
 ## System Overview
 
-RepoLens has three distinct operational modes sharing the same storage layer:
+Glowfin has three distinct operational modes sharing the same storage layer:
 
 | Mode | Trigger | Flow |
 |---|---|---|
-| **Index** | `repolens index <path>` or UI "Add Repo" | walk → parse → embed → store |
-| **Ask** | `repolens ask "..."` or UI chat | retrieve → generate → verify → stream |
-| **Drift** | `repolens drift` or UI "Run Drift Check" | compare docs vs code → entailment → report |
+| **Index** | `glowfin index <path>` or UI "Add Repo" | walk → parse → embed → store |
+| **Ask** | `glowfin ask "..."` or UI chat | retrieve → generate → verify → stream |
+| **Drift** | `glowfin drift` or UI "Run Drift Check" | compare docs vs code → entailment → report |
 
 ```mermaid
 flowchart TB
@@ -39,7 +39,7 @@ flowchart TB
         end
     end
 
-    subgraph Storage["💾 Local storage: ~/.repolens/&lt;repo_id&gt;/"]
+    subgraph Storage["💾 Local storage: ~/.glowfin/&lt;repo_id&gt;/"]
         direction LR
         Lance[("LanceDB<br/>vectors")]
         BM[("BM25 index<br/>pickle")]
@@ -57,7 +57,7 @@ flowchart TB
     Retrieve --> Gen
 ```
 
-> Both the web endpoints and the CLI construct the same `AppState` (`src/repolens/api/engine.py`)
+> Both the web endpoints and the CLI construct the same `AppState` (`src/glowfin/api/engine.py`)
 > and call the same orchestration functions, so the CLI and server behave identically.
 
 ---
@@ -73,7 +73,7 @@ Three pages served as a single-page application:
 - **Drift Report**: view the latest drift report for a repo, filter by severity
   (supported / contradicted / not found).
 
-### FastAPI server (`src/repolens/server.py`)
+### FastAPI server (`src/glowfin/server.py`)
 - Mounts all API routers under `/api/`
 - Serves the React build (`frontend/dist/`) as static files at `/`
 - Handles CORS for local dev (`localhost:5173` ↔ `localhost:8000`)
@@ -89,14 +89,14 @@ All long-running operations use Server-Sent Events (SSE) via `sse-starlette`:
 
 ## Layer 2: Ingestion Pipeline
 
-All ingestion is managed through `src/repolens/ingestion/`. The pipeline is run in a background
+All ingestion is managed through `src/glowfin/ingestion/`. The pipeline is run in a background
 task; progress is streamed to the frontend via SSE.
 
 ### walker.py: Git walker
 - In a git checkout, lists candidate files with `git ls-files --cached --others
   --exclude-standard`, so `.gitignore`, nested ignore files and `.git/info/exclude` apply;
   outside git it walks the filesystem
-- Applies `.repolensignore` patterns (plus built-in defaults) via `utils/ignore.py` before any
+- Applies `.glowfinignore` patterns (plus built-in defaults) via `utils/ignore.py` before any
   file is read
 - Skips binary files, files over 1 MB, and minified or generated files (any line over 2,000
   characters)
@@ -144,7 +144,7 @@ task; progress is streamed to the frontend via SSE.
 
 ## Layer 3: Storage
 
-All data is stored in `~/.repolens/<repo_id>/` by default.
+All data is stored in `~/.glowfin/<repo_id>/` by default.
 
 ### vector.py: LanceDB
 - One LanceDB table per repo: `chunks`
@@ -251,7 +251,7 @@ After the LLM produces an answer:
 
 ```mermaid
 flowchart LR
-    D(["repolens drift --repo &lt;id&gt; [--ci]"]) --> Ext["extractor.py<br/>LLM extracts DocClaims<br/>from README / docs / docstrings"]
+    D(["glowfin drift --repo &lt;id&gt; [--ci]"]) --> Ext["extractor.py<br/>LLM extracts DocClaims<br/>from README / docs / docstrings"]
     Ext -->|"per claim"| Ret["hybrid retriever + reranker<br/>find related code"]
     Ret -->|"nothing relevant"| NF["not_found"]
     Ret --> Judge{"checker.py<br/>LLM verdict + evidence lines"}
@@ -306,7 +306,7 @@ For each extracted claim:
 
 ```mermaid
 flowchart LR
-    Start(["repolens index ./myrepo"]) --> Walker["walker.py<br/>git walk + .repolensignore"]
+    Start(["glowfin index ./myrepo"]) --> Walker["walker.py<br/>git walk + .glowfinignore"]
     Walker -->|"(file, lang, content)"| Parser["parser.py<br/>tree-sitter AST"]
     Parser -->|"ParsedChunk"| Chunker["chunker.py<br/>semantic + safe sub-chunking"]
     Chunker -->|"IndexChunk"| Embedder["embedder.py<br/>jina-v2-code (cached)"]

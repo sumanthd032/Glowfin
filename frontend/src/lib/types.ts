@@ -1,4 +1,4 @@
-// Shared TypeScript types mirroring the FastAPI backend contracts (see src/repolens/api).
+// Shared TypeScript types mirroring the FastAPI backend contracts (see src/glowfin/api).
 
 export type RepoStatus = "pending" | "indexing" | "ready" | "error";
 

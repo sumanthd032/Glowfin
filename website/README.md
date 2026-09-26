@@ -1,6 +1,6 @@
-# RepoLens landing page
+# Glowfin landing page
 
-A self-contained static marketing site for RepoLens. No build step, no dependencies:
+A self-contained static marketing site for Glowfin. No build step, no dependencies:
 just `index.html`, `styles.css`, and `script.js`.
 
 Design: an Indian-manuscript palette (parchment + ink + jewel tones), Indian-foundry

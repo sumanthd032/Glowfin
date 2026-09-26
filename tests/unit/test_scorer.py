@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from repolens.generation.scorer import GroundingScorer, split_sentences
+from glowfin.generation.scorer import GroundingScorer, split_sentences
 
 _WORD = re.compile(r"[A-Za-z_]+")
 
@@ -147,7 +147,7 @@ def test_classify_returns_probabilities() -> None:
 
 
 def test_identifiers_come_from_backticks_and_code_style_names() -> None:
-    from repolens.generation.scorer import identifiers
+    from glowfin.generation.scorer import identifiers
 
     sentence = "`handle_route` calls resolveRoute and uses max_total [router.py:1-2]."
     assert identifiers(sentence) == {"handle_route", "resolveRoute", "max_total"}
@@ -155,7 +155,7 @@ def test_identifiers_come_from_backticks_and_code_style_names() -> None:
 
 
 def test_identifier_evidence_is_blended_with_nli() -> None:
-    from repolens.generation.scorer import identifier_coverage
+    from glowfin.generation.scorer import identifier_coverage
 
     premise = "def handle_route(path):\n    return resolve(path)"
     assert identifier_coverage("`handle_route` calls `resolve`", [premise]) == 1.0

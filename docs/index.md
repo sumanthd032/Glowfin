@@ -1,8 +1,8 @@
-# RepoLens
+# Glowfin
 
 **Ask any repository how it actually works, and get answers grounded in the real code.**
 
-RepoLens is a local-first RAG engine for OSS contributors. It answers questions about any
+Glowfin is a local-first RAG engine for OSS contributors. It answers questions about any
 repository using only the checked-out code: every answer sentence cites a `file:line-range`
 span, every citation is re-verified against the file on disk, and a per-answer **grounding
 score** tells you how well the answer is supported. A dedicated mode detects where
@@ -22,6 +22,6 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 ## Where to next
 
 - [Quickstart](quickstart.md): install, index a repo, ask a question, run a drift check.
-- [Configuration](configuration.md): every `.repolens.toml` option and environment variable.
+- [Configuration](configuration.md): every `.glowfin.toml` option and environment variable.
 - [API reference](api-reference.md): REST endpoints and the SSE event stream.
 - [Architecture](ARCHITECTURE.md): how ingestion, retrieval, generation and drift fit together.
