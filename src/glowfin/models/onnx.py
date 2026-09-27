@@ -1,0 +1,156 @@
+"""ONNX Runtime inference for the embedder and cross-encoders.
+
+These classes replace sentence-transformers' ``SentenceTransformer`` and ``CrossEncoder`` with
+the same call shapes (``encode`` and ``predict``), so callers and their test doubles are
+unchanged. Tokenization uses the model's own ``tokenizer.json`` through the ``tokenizers``
+library; nothing here imports PyTorch.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from tokenizers import Encoding, Tokenizer
+
+
+class _Session(Protocol):
+    """The slice of ``onnxruntime.InferenceSession`` used here (fakeable in tests)."""
+
+    def get_inputs(self) -> Sequence[Any]: ...
+
+    def get_outputs(self) -> Sequence[Any]: ...
+
+    def run(self, output_names: list[str] | None, input_feed: dict[str, Any]) -> list[Any]: ...
+
+
+def create_session(model_path: Path, threads: int | None = None) -> _Session:
+    """Open an ONNX model on the CPU with full graph optimisations and quiet logging."""
+    import onnxruntime as ort
+
+    options = ort.SessionOptions()
+    options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    options.log_severity_level = 3  # errors only; ORT's warnings are not actionable for users
+    if threads:
+        options.intra_op_num_threads = threads
+    session: _Session = ort.InferenceSession(
+        str(model_path), sess_options=options, providers=["CPUExecutionProvider"]
+    )
+    return session
+
+
+def load_tokenizer(files: dict[str, Path], max_length: int) -> Tokenizer:
+    """Load ``tokenizer.json`` with truncation at ``max_length`` and padding to the batch."""
+    from tokenizers import Tokenizer
+
+    tokenizer = Tokenizer.from_file(str(files["tokenizer.json"]))
+    pad_token = _pad_token(files)
+    pad_id = tokenizer.token_to_id(pad_token)
+    tokenizer.enable_truncation(max_length=max_length)
+    tokenizer.enable_padding(pad_id=pad_id if pad_id is not None else 0, pad_token=pad_token)
+    return tokenizer
+
+
+def _pad_token(files: dict[str, Path]) -> str:
+    """Read the padding token from the tokenizer config files, defaulting to ``[PAD]``."""
+    for name in ("tokenizer_config.json", "special_tokens_map.json"):
+        path = files.get(name)
+        if path is None:
+            continue
+        value = json.loads(path.read_text(encoding="utf-8")).get("pad_token")
+        if isinstance(value, dict):
+            value = value.get("content")
+        if isinstance(value, str) and value:
+            return value
+    return "[PAD]"
+
+
+class _OnnxModel:
+    """Shared plumbing: tokenize, build the feed the graph expects, run it."""
+
+    def __init__(self, session: _Session, tokenizer: Tokenizer) -> None:
+        self.session = session
+        self.tokenizer = tokenizer
+        self._input_names = {i.name for i in session.get_inputs()}
+
+    def _run(self, encodings: list[Encoding]) -> tuple[np.ndarray, np.ndarray]:
+        """Return the graph's first output and the attention mask used."""
+        ids = np.asarray([e.ids for e in encodings], dtype=np.int64)
+        mask = np.asarray([e.attention_mask for e in encodings], dtype=np.int64)
+        feed: dict[str, np.ndarray] = {"input_ids": ids, "attention_mask": mask}
+        if "token_type_ids" in self._input_names:
+            feed["token_type_ids"] = np.asarray([e.type_ids for e in encodings], dtype=np.int64)
+        output = self.session.run(None, feed)[0]
+        return np.asarray(output, dtype=np.float32), mask
+
+
+class OnnxEmbedder(_OnnxModel):
+    """Mean-pooled, L2-normalised sentence embeddings (``SentenceTransformer.encode``)."""
+
+    def __init__(self, session: _Session, tokenizer: Tokenizer, dimension: int) -> None:
+        super().__init__(session, tokenizer)
+        self.dimension = dimension
+
+    def encode(
+        self,
+        sentences: list[str],
+        *,
+        batch_size: int = 8,
+        normalize_embeddings: bool = True,
+    ) -> np.ndarray:
+        """Embed ``sentences`` into a ``(len(sentences), dimension)`` float32 array.
+
+        Inputs are processed longest first so each batch pads to similar lengths (the same
+        trick sentence-transformers uses), then returned in the caller's order.
+        """
+        if not sentences:
+            return np.empty((0, self.dimension), dtype=np.float32)
+        order = sorted(range(len(sentences)), key=lambda i: -len(sentences[i]))
+        result = np.empty((len(sentences), self.dimension), dtype=np.float32)
+        for start in range(0, len(order), batch_size):
+            batch = order[start : start + batch_size]
+            hidden, mask = self._run(self.tokenizer.encode_batch([sentences[i] for i in batch]))
+            weights = mask[:, :, None].astype(np.float32)
+            pooled = (hidden * weights).sum(axis=1) / np.clip(weights.sum(axis=1), 1e-9, None)
+            if normalize_embeddings:
+                norms = np.linalg.norm(pooled, axis=1, keepdims=True)
+                pooled = pooled / np.clip(norms, 1e-12, None)
+            result[batch] = pooled
+        return result
+
+
+class OnnxCrossEncoder(_OnnxModel):
+    """Scores text pairs (``CrossEncoder.predict``).
+
+    Single-output models (rerankers) return raw logits; multi-label models (NLI) return
+    logits, or probabilities with ``apply_softmax=True``.
+    """
+
+    def predict(
+        self,
+        sentences: list[list[str]] | list[tuple[str, str]],
+        *,
+        batch_size: int = 32,
+        apply_softmax: bool = False,
+    ) -> np.ndarray:
+        if not sentences:
+            return np.empty((0,), dtype=np.float32)
+        chunks: list[np.ndarray] = []
+        for start in range(0, len(sentences), batch_size):
+            pairs = [(str(a), str(b)) for a, b in sentences[start : start + batch_size]]
+            logits, _mask = self._run(self.tokenizer.encode_batch(pairs))
+            chunks.append(logits)
+        logits = np.vstack(chunks)
+        if logits.shape[1] == 1:
+            flat: np.ndarray = logits[:, 0]
+            return flat
+        if apply_softmax:
+            shifted = np.exp(logits - logits.max(axis=1, keepdims=True))
+            probs: np.ndarray = shifted / shifted.sum(axis=1, keepdims=True)
+            return probs
+        return logits

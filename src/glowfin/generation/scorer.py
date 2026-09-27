@@ -72,8 +72,8 @@ class _NLIModel(Protocol):
     """Minimal interface the scorer needs from an NLI cross-encoder."""
 
     def predict(
-        self, sentences: list[list[str]], **kwargs: object
-    ) -> Sequence[Sequence[float]]: ...
+        self, sentences: list[list[str]], *, apply_softmax: bool = False
+    ) -> Sequence[Sequence[float]] | np.ndarray: ...
 
 
 @dataclass
@@ -104,8 +104,7 @@ class GroundingScorer:
     """Scores how well an answer's sentences are entailed by their cited code.
 
     Args:
-        model_name: HuggingFace NLI cross-encoder id.
-        device: Torch device string; ``None`` lets the model decide.
+        model_name: NLI cross-encoder id (see :mod:`glowfin.models.registry`).
         model: Pre-built NLI model (injected in tests to avoid the download).
         entailment_index: Column of the model output holding the entailment probability.
     """
@@ -113,23 +112,20 @@ class GroundingScorer:
     def __init__(
         self,
         model_name: str = DEFAULT_MODEL,
-        device: str | None = None,
         model: _NLIModel | None = None,
         entailment_index: int = _ENTAILMENT_INDEX,
     ) -> None:
         self.model_name = model_name
-        self.device = device
         self.entailment_index = entailment_index
         self._model = model
 
     @property
     def model(self) -> _NLIModel:
-        """Lazily load and cache the NLI cross-encoder."""
+        """Load the NLI cross-encoder on first use (downloading it once if needed)."""
         if self._model is None:
-            from sentence_transformers import CrossEncoder
+            from glowfin.models import load_cross_encoder
 
-            logger.info("Loading NLI model %s", self.model_name)
-            self._model = CrossEncoder(self.model_name, device=self.device)
+            self._model = load_cross_encoder(self.model_name)
         return self._model
 
     def score(self, answer_text: str, cited_chunks: list[str]) -> GroundingResult:

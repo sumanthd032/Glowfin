@@ -18,6 +18,8 @@ from glowfin.utils.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    import numpy as np
+
     from glowfin.ingestion.chunker import IndexChunk
 
 logger = get_logger("retrieval.reranker")
@@ -31,7 +33,7 @@ _MAX_CHARS = 2000
 class _CrossEncoderModel(Protocol):
     """Minimal interface the reranker needs from a CrossEncoder-like model."""
 
-    def predict(self, sentences: list[list[str]], **kwargs: object) -> Sequence[float]: ...
+    def predict(self, sentences: list[list[str]]) -> Sequence[float] | np.ndarray: ...
 
 
 def chunk_preview(chunk: IndexChunk, max_chars: int = _MAX_CHARS) -> str:
@@ -45,8 +47,7 @@ class CrossEncoderReranker:
     """Reorders candidate chunks by cross-encoder relevance to the query.
 
     Args:
-        model_name: HuggingFace cross-encoder id loaded via sentence-transformers.
-        device: Torch device string; ``None`` lets the model decide.
+        model_name: Cross-encoder id (see :mod:`glowfin.models.registry`).
         model: Pre-built cross-encoder (injected in tests to avoid the model download).
         max_chars: Max characters of chunk text scored per pair.
     """
@@ -54,23 +55,20 @@ class CrossEncoderReranker:
     def __init__(
         self,
         model_name: str = DEFAULT_MODEL,
-        device: str | None = None,
         model: _CrossEncoderModel | None = None,
         max_chars: int = _MAX_CHARS,
     ) -> None:
         self.model_name = model_name
-        self.device = device
         self.max_chars = max_chars
         self._model = model
 
     @property
     def model(self) -> _CrossEncoderModel:
-        """Lazily load and cache the CrossEncoder model."""
+        """Load the cross-encoder on first use (downloading it once if needed)."""
         if self._model is None:
-            from sentence_transformers import CrossEncoder
+            from glowfin.models import load_cross_encoder
 
-            logger.info("Loading reranker model %s", self.model_name)
-            self._model = CrossEncoder(self.model_name, device=self.device)
+            self._model = load_cross_encoder(self.model_name)
         return self._model
 
     def rerank(self, query: str, chunks: list[IndexChunk], top_k: int = 8) -> list[IndexChunk]:
