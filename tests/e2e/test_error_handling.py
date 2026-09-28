@@ -22,7 +22,7 @@ def _boom_llm() -> None:
 
 
 def client_for(app: object) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
 
 
 async def test_drift_post_reports_friendly_message_when_llm_unavailable(tmp_path: Path) -> None:
@@ -60,7 +60,9 @@ def test_cli_drift_prints_friendly_message_when_llm_unavailable(
     state = make_state(tmp_path, "unused")
     repo_id = index_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
-    monkeypatch.setattr(cli, "build_state", lambda: state)
+    monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
+    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
+    monkeypatch.setattr(cli, "_preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "drift", "--repo", repo_id])
 
     with pytest.raises(SystemExit) as exc_info:
@@ -102,7 +104,9 @@ def test_cli_main_passes_through_typer_exit_cleanly(
     """Expected control flow (e.g. 'repo not found') must stay a single clean line, not
     get caught and re-wrapped by the generic crash handler."""
     state = make_state(tmp_path, "unused")
-    monkeypatch.setattr(cli, "build_state", lambda: state)
+    monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
+    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
+    monkeypatch.setattr(cli, "_preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "hello", "--repo", "nope"])
 
     with pytest.raises(SystemExit) as exc_info:
@@ -158,7 +162,9 @@ def test_cli_ask_exits_nonzero_with_actionable_message_for_retired_model(
     state = make_state(tmp_path, "unused")
     repo_id = index_demo(state, tmp_path)
     state.llm_factory = lambda: _RetiredModelLLM("unused")  # type: ignore[assignment]
-    monkeypatch.setattr(cli, "build_state", lambda: state)
+    monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
+    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
+    monkeypatch.setattr(cli, "_preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "how does it work?", "--repo", repo_id])
 
     with pytest.raises(SystemExit) as exc_info:

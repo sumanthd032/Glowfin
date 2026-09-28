@@ -16,7 +16,7 @@ _BAD_CITATION = "Routing happens somewhere [router.py:999]."
 
 
 def client_for(app: object) -> httpx.AsyncClient:
-    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
 
 
 async def test_list_repos_empty(tmp_path: Path) -> None:

@@ -26,6 +26,7 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 from glowfin.generation.prompt import ContextExcerpt, format_excerpt, select_context
+from glowfin.generation.redact import redact_excerpts
 from glowfin.generation.validator import normalize_citations, parse_citations
 from glowfin.utils.logger import get_logger
 
@@ -138,6 +139,7 @@ class DriftChecker:
         relevance_threshold: float = DEFAULT_RELEVANCE_THRESHOLD,
         judge_excerpts: int = 3,
         judge_tokens: int = 1500,
+        redact_secrets: bool = False,
     ) -> None:
         self.retriever = retriever
         self.scorer = nli_scorer
@@ -149,6 +151,7 @@ class DriftChecker:
         self.relevance_threshold = relevance_threshold
         self.judge_excerpts = judge_excerpts
         self.judge_tokens = judge_tokens
+        self.redact_secrets = redact_secrets
 
     async def check(self, claim: DocClaim) -> DriftFinding:
         """Retrieve code for ``claim`` and classify the relationship between them."""
@@ -188,6 +191,8 @@ class DriftChecker:
         assert self.llm is not None
         chunks = [chunk for chunk, _ in relevant[: self.judge_excerpts]]
         excerpts = select_context(chunks, max_tokens=self.judge_tokens, max_lines=60)
+        if self.redact_secrets:
+            excerpts, _ = redact_excerpts(excerpts)
         user = _JUDGE_USER.format(
             doc=claim.doc_file,
             line=claim.doc_line,

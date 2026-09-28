@@ -17,9 +17,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from glowfin import __version__
-from glowfin.api import ask, drift, repos
+from glowfin.api import ask, conversations, drift, repos
 from glowfin.api.engine import AppState, build_state
-from glowfin.config import Config
+from glowfin.api.security import AccessGuard, is_loopback
+from glowfin.config import Config, get_config
 
 if TYPE_CHECKING:
     from typing import Any
@@ -27,22 +28,46 @@ if TYPE_CHECKING:
 STATIC_DIR = Path(__file__).parent / "static"
 
 
-def create_app(config: Config | None = None, state: AppState | None = None) -> FastAPI:
-    """Build the Glowfin FastAPI app, optionally with a pre-built :class:`AppState`."""
+def create_app(
+    config: Config | None = None,
+    state: AppState | None = None,
+    bind_host: str | None = None,
+) -> FastAPI:
+    """Build the Glowfin FastAPI app, optionally with a pre-built :class:`AppState`.
+
+    ``bind_host`` is the address ``glowfin serve`` listens on; a specific non-loopback address
+    is accepted as a ``Host`` header in addition to ``localhost`` and ``[server] allowed_hosts``.
+    """
+    config = config or get_config()
     state = state or build_state(config)
     app = FastAPI(title="Glowfin", version=__version__)
     app.state.engine = state
 
+    extra_hosts = set(config.server.allowed_hosts)
+    if bind_host and not is_loopback(bind_host) and bind_host not in {"0.0.0.0", "::"}:  # noqa: S104
+        extra_hosts.add(bind_host)
+    # The bundled UI is same-origin and needs no CORS. Only origins the user configured get
+    # CORS headers (never a wildcard), so other web pages cannot read API responses.
+    if config.server.allowed_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=config.server.allowed_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "DELETE"],
+            allow_headers=["Content-Type", "Authorization", "Accept"],
+        )
+    token = config.api_token.get_secret_value() if config.api_token else None
     app.add_middleware(
-        CORSMiddleware,
-        allow_origins=["*"],
-        allow_methods=["*"],
-        allow_headers=["*"],
+        AccessGuard,
+        extra_hosts=frozenset(extra_hosts),
+        extra_origins=frozenset(config.server.allowed_origins),
+        token=token,
     )
 
     app.include_router(repos.router)
     app.include_router(ask.router)
     app.include_router(drift.router)
+    app.include_router(conversations.router)
 
     _mount_frontend(app)
     return app

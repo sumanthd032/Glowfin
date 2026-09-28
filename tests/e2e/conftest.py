@@ -118,3 +118,13 @@ async def collect_sse(
             elif line.startswith("data:"):
                 events.append((event, json.loads(line[len("data:") :].strip())))
     return events
+
+
+async def wait_until_indexed(client: object, repo_id: str) -> dict:
+    """Follow a repo's indexing progress stream until it settles; return the final event.
+
+    Tests that add a repo through the API must wait for the background indexing to finish:
+    a process that exits while that thread is still writing the index aborts.
+    """
+    events = await collect_sse(client, "GET", f"/api/repos/{repo_id}/index")
+    return events[-1][1]

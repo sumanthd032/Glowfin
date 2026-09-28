@@ -8,7 +8,13 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sse_starlette.sse import EventSourceResponse
 
 from glowfin.api.deps import get_repo, get_state
-from glowfin.api.engine import AppState, LLMUnavailableError, drift_events, run_drift
+from glowfin.api.engine import (
+    AppState,
+    IndexOutdatedError,
+    LLMUnavailableError,
+    drift_events,
+    run_drift,
+)
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -32,6 +38,8 @@ async def run_drift_check(
     _require_ready(repo)
     try:
         reporter = await run_drift(state, repo)
+    except IndexOutdatedError as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(exc)) from exc
     except LLMUnavailableError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
     return reporter.to_json()
@@ -42,7 +50,7 @@ async def latest_drift(
     repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
 ) -> dict[str, Any]:
     """Return the most recent drift report for a repo."""
-    report = state.drift_reports.get(repo.id)
+    report = state.metadata.latest_drift_report(repo.id)
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No drift report yet; run a check first")
     return report

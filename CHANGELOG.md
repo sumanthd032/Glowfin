@@ -13,10 +13,32 @@ alias, and `.repolens.toml`, `.repolensignore`, `~/.repolens` and `REPOLENS_*` v
 still read when the new names are absent.
 
 ### Added
+- `glowfin models pull` downloads the local models once (also done automatically, with a
+  message, on first use) and `glowfin models list` shows what is cached. After that Glowfin
+  runs offline apart from calls to the LLM provider.
+- Conversations are saved: every question and answer (with citations and grounding) is
+  stored, the `/ask` stream opens with a `conversation` event, and
+  `GET`/`DELETE /api/repos/{id}/conversations[/{conversation_id}]` list, read and delete them.
+  Drift reports are saved too and survive restarts.
+- API keys, tokens and private keys in retrieved code are masked before it is sent to a
+  hosted LLM (`[generation] redact_secrets`, on by default; never applied to Ollama).
+- `GLOWFIN_API_TOKEN` and `[server] allowed_hosts` / `allowed_origins` for exposing
+  `glowfin serve` beyond this machine.
 - The package ships a `py.typed` marker, so type checkers pick up Glowfin's inline annotations.
 - Code of conduct, security policy, and issue / pull-request templates.
 
 ### Changed
+- The local models (embedder, reranker, NLI checker) run on ONNX Runtime from their
+  official ONNX exports, pinned to exact revisions, with identical results. PyTorch,
+  transformers and sentence-transformers are gone: a fresh install is 650 MB instead of
+  5.3 GB, `glowfin --help` answers in 0.25 s instead of 2.3 s, and a question reaches the
+  LLM about 3 s after a cold start instead of about 25 s (models no longer contact
+  Hugging Face on every run, load in the background, and LLM SDKs load only when used).
+- Indexing a path that is already indexed rebuilds that repository in place (same id,
+  conversations and drift history kept) instead of registering a duplicate.
+- Every index records its format version and the exact embedding model that built it. An
+  index that no longer matches is reported with the command to rebuild it, instead of
+  silently returning poor results.
 - The nightly self-index check reports a skip instead of failing when the LLM provider is
   unreachable or rejects the API key; indexing and retrieval are still verified.
 - The release workflow refuses to publish when the git tag and `pyproject.toml` version differ.
@@ -66,6 +88,12 @@ still read when the new names are absent.
 - CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
 
 ### Security
+- The local server only answers its own web app: requests with a foreign `Origin`,
+  `Sec-Fetch-Site: cross-site` or an unknown `Host` (DNS rebinding) are refused, and CORS no
+  longer allows every origin. Previously any web page could list, index or delete
+  repositories through `localhost:8000`.
+- Repositories can only be cloned from `https://`, `ssh://` and `git@host:path` URLs.
+- `docker-compose.yml` publishes the port on 127.0.0.1 only.
 - A citation such as `[../../etc/passwd:1]` could make the validator read files outside the
   repository.
 

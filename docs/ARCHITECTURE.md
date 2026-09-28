@@ -76,7 +76,7 @@ Three pages served as a single-page application:
 ### FastAPI server (`src/glowfin/server.py`)
 - Mounts all API routers under `/api/`
 - Serves the React build (`frontend/dist/`) as static files at `/`
-- Handles CORS for local dev (`localhost:5173` ↔ `localhost:8000`)
+- Refuses cross-site requests and unknown `Host` headers (`api/security.py`); optional API token
 - Background tasks for indexing and drift detection (FastAPI `BackgroundTasks`)
 
 ### Streaming (SSE)
@@ -129,8 +129,8 @@ task; progress is streamed to the frontend via SSE.
 - The graph is built once per file during indexing and merged into the global graph in storage
 
 ### embedder.py: Dense embedder
-- Loads `jinaai/jina-embeddings-v2-base-code` via `sentence-transformers`
-- Embeds each chunk's `signature + docstring + body` (truncated at 8192 tokens)
+- Runs `jinaai/jina-embeddings-v2-base-code` on ONNX Runtime (`glowfin/models/`)
+- Embeds each chunk's `signature + docstring + body` (truncated at 1024 tokens)
 - Maintains a disk cache keyed by `sha256(content + model_name)`, so unchanged chunks are never
   re-embedded
 - Returns `np.ndarray` of shape `(n_chunks, 768)`
@@ -185,7 +185,7 @@ files (id, repo_id, path, language, last_modified, chunk_count)
   against code.
 
 ### reranker.py: Cross-encoder
-- Loads `cross-encoder/ms-marco-MiniLM-L-6-v2` via `sentence-transformers`
+- Runs `cross-encoder/ms-marco-MiniLM-L-6-v2` on ONNX Runtime (`glowfin/models/`)
 - Scores each (query, chunk) pair with the cross-encoder
 - Returns top-K=8 re-ranked candidates
 

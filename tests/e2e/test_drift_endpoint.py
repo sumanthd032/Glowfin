@@ -11,15 +11,11 @@ from glowfin.server import create_app
 from tests.e2e.conftest import collect_sse, index_demo, make_state
 
 # The fake LLM returns this verbatim as the claim-extraction response (a JSON array).
-_CLAIMS = json.dumps(
-    [{"claim": "handle_route returns resolve of the path", "line": 3}]
-)
+_CLAIMS = json.dumps([{"claim": "handle_route returns resolve of the path", "line": 3}])
 
 
 def client_for(app: object) -> httpx.AsyncClient:
-    return httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="http://test"
-    )
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
 
 
 async def test_drift_post_returns_findings(tmp_path: Path) -> None:

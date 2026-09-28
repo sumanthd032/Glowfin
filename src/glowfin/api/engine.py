@@ -10,6 +10,7 @@ injected fake models instead of downloading the real ones.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import re
 from collections.abc import Callable
@@ -27,6 +28,7 @@ from glowfin.generation.prompt import (
     build_user_message,
     select_context,
 )
+from glowfin.generation.redact import redact_excerpts
 from glowfin.generation.scorer import GroundingScorer
 from glowfin.generation.validator import (
     CitationValidator,
@@ -37,11 +39,12 @@ from glowfin.generation.validator import (
 )
 from glowfin.ingestion.bm25 import BM25Indexer
 from glowfin.ingestion.embedder import CodeEmbedder
+from glowfin.models import EMBEDDER, embedder_fingerprint, fingerprint
 from glowfin.retrieval.expander import GraphExpander
 from glowfin.retrieval.hybrid import HybridRetriever
 from glowfin.retrieval.reranker import CrossEncoderReranker
 from glowfin.storage.graph import GraphStore
-from glowfin.storage.metadata import MetadataStore, RepoRecord
+from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRecord
 from glowfin.storage.paths import bm25_path, embedding_cache_dir
 from glowfin.storage.pipeline import IndexingPipeline
 from glowfin.storage.vector import VectorStore
@@ -77,7 +80,6 @@ class AppState:
     reranker: CrossEncoderReranker
     scorer: GroundingScorer
     llm_factory: LLMFactory
-    drift_reports: dict[str, dict[str, Any]] = field(default_factory=dict)
     index_queues: dict[str, asyncio.Queue[dict[str, Any]]] = field(default_factory=dict)
 
     @property
@@ -148,6 +150,37 @@ def _sentence_premises(answer: str, validator: CitationValidator) -> list[tuple[
     return pairs
 
 
+class IndexOutdatedError(RuntimeError):
+    """The repository's index must be rebuilt before it can answer (message is user-facing)."""
+
+
+# Indexes built before index versioning existed (RepoLens 0.1) used the PyTorch export of the
+# default embedder. Its ONNX fp32 export produces the same vectors, so those indexes remain valid
+# exactly when that export is the configured embedder.
+LEGACY_EMBEDDER = fingerprint(EMBEDDER)
+
+
+def _model_label(model_fingerprint: str) -> str:
+    name, _, rest = model_fingerprint.partition("@")
+    return f"{name} (8-bit)" if "quant" in rest or "int8" in rest else name
+
+
+def index_problem(state: AppState, repo: RepoRecord) -> str | None:
+    """Why ``repo``'s index can't serve questions as it is, or ``None`` when it is current."""
+    rebuild = f"Rebuild it with: glowfin index {repo.source}"
+    if repo.index_version > INDEX_FORMAT_VERSION:
+        return f"{repo.name} was indexed by a newer Glowfin release. Upgrade Glowfin, or {rebuild[0].lower()}{rebuild[1:]}"
+    built_with = repo.embedder or LEGACY_EMBEDDER
+    current = embedder_fingerprint(state.config.index.embedding_model)
+    if built_with != current:
+        return (
+            f"{repo.name} was indexed with a different embedding model "
+            f"({_model_label(built_with)}, now {_model_label(current)}), so its vectors can't be "
+            f"compared with new questions. {rebuild}"
+        )
+    return None
+
+
 class LLMUnavailableError(RuntimeError):
     """Raised when the LLM backend can't be used. The message is already user-facing."""
 
@@ -192,6 +225,10 @@ async def answer_events(
     Generation is buffered and validated *before* any token is emitted, so an answer with a bad
     citation is regenerated (up to ``max_retries``) rather than shown.
     """
+    problem = index_problem(state, repo)
+    if problem:
+        yield sse("error", {"message": problem, "type": "reindex_required"})
+        return
     try:
         llm = state.llm_factory()
     except Exception as exc:
@@ -216,6 +253,10 @@ async def answer_events(
         return
 
     excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens)
+    if redacts_secrets(state):
+        excerpts, masked = redact_excerpts(excerpts)
+        if masked:
+            logger.info("Masked %d secret(s) in the excerpts sent to the LLM", masked)
     allowed_spans = [e.span for e in excerpts]
     system = build_system_prompt()
     user = build_user_message(query, excerpts)
@@ -226,6 +267,8 @@ async def answer_events(
     reason = "validation failed"
     messages: list[dict[str, str]] = [{"role": "user", "content": user}]
     attempts = state.config.generation.max_retries + 1
+    # The NLI checker is needed right after the answer; load it while the LLM is writing.
+    nli_ready = asyncio.ensure_future(asyncio.to_thread(_warm_up, state.scorer))
     for attempt in range(attempts):
         try:
             answer = normalize_citations((await llm.complete(messages, system)).strip())
@@ -273,6 +316,7 @@ async def answer_events(
                 "symbol": _match_symbol(cit.file, cit.start, chunks),
             },
         )
+    await nli_ready
     grounding = await asyncio.to_thread(
         state.scorer.score_claims, _sentence_premises(answer, validator)
     )
@@ -286,6 +330,18 @@ async def answer_events(
         },
     )
     yield sse("done", {"total_citations": len(citations)})
+
+
+def _warm_up(scorer: GroundingScorer) -> None:
+    """Load the NLI model ahead of use; a failure is reported by the real call instead."""
+    with contextlib.suppress(Exception):
+        _ = scorer.model
+
+
+def redacts_secrets(state: AppState) -> bool:
+    """Secrets are masked for hosted LLM backends; a local Ollama model sees code as is."""
+    generation = state.config.generation
+    return generation.redact_secrets and generation.llm_backend != "ollama"
 
 
 def _drift_llm(state: AppState) -> BaseLLMClient:
@@ -303,6 +359,7 @@ def _drift_checker(state: AppState, repo: RepoRecord, llm: BaseLLMClient) -> Dri
         top_k=state.config.retrieval.top_k_rerank,
         reranker=state.reranker,
         llm=llm,
+        redact_secrets=redacts_secrets(state),
     )
 
 
@@ -310,9 +367,13 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
     """Run the full drift detection for ``repo`` and cache the report on ``state``.
 
     Raises:
+        IndexOutdatedError: the index must be rebuilt first (user-facing message).
         LLMUnavailableError: with an already user-facing message if the LLM backend can't
             be reached (missing key, rate limit, outage), never the raw provider exception.
     """
+    problem = index_problem(state, repo)
+    if problem:
+        raise IndexOutdatedError(problem)
     try:
         llm = _drift_llm(state)
         claims = await ClaimExtractor(llm).extract_repo(repo.source)
@@ -322,12 +383,16 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
         logger.warning("Drift check failed for %s: %s", repo.id, exc)
         raise LLMUnavailableError(message) from exc
     reporter = DriftReporter(findings, repo_name=repo.name)
-    state.drift_reports[repo.id] = reporter.to_json()
+    state.metadata.save_drift_report(repo.id, reporter.to_json())
     return reporter
 
 
 async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[str, str]]:
     """Yield SSE progress events while detecting drift, ending with the full report."""
+    problem = index_problem(state, repo)
+    if problem:
+        yield sse("error", {"message": problem, "type": "reindex_required"})
+        return
     try:
         llm = _drift_llm(state)
         yield sse("progress", {"stage": "extract", "message": "Extracting documentation claims"})
@@ -352,5 +417,6 @@ async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[
         yield sse("progress", {"stage": "check", "current": i, "total": len(claims)})
 
     reporter = DriftReporter(findings, repo_name=repo.name)
-    state.drift_reports[repo.id] = reporter.to_json()
-    yield sse("done", reporter.to_json())
+    report = reporter.to_json()
+    state.metadata.save_drift_report(repo.id, report)
+    yield sse("done", report)

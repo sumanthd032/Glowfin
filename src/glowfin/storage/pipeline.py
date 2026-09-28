@@ -99,9 +99,16 @@ class IndexingPipeline:
         name: str | None = None,
         on_progress: ProgressCallback | None = None,
     ) -> IndexResult:
-        """Index ``repo_path`` end to end, persisting all artefacts to disk."""
+        """Index ``repo_path`` end to end, persisting all artefacts to disk.
+
+        Indexing a path that is already indexed rebuilds that repo in place (same id, same
+        conversations and drift history) instead of registering a duplicate.
+        """
         root = Path(repo_path).expanduser().resolve()
-        repo_id = repo_id or str(uuid.uuid4())
+        if repo_id is None:
+            existing = self.metadata.find_repo_by_source(str(root))
+            repo_id = existing.id if existing else str(uuid.uuid4())
+            name = name or (existing.name if existing else None)
         name = name or root.name
         progress = on_progress or (lambda _e: None)
 
@@ -133,16 +140,17 @@ class IndexingPipeline:
             progress(IndexProgress(stage="walk", message=walked.path, current=len(file_stats)))
 
         if not all_chunks:
+            # Still run every step below: a rebuild must clear what the previous build stored.
             logger.warning("No indexable chunks found in %s", root)
-            self.metadata.update_stats(repo_id, len(file_stats), 0, sorted(seen_languages))
-            self.metadata.update_status(repo_id, "ready")
-            return IndexResult(repo_id, name, len(file_stats), 0, sorted(seen_languages), None)
 
-        # Embed + persist vectors.
+        # Embed + persist vectors. A rebuild starts from an empty table so chunks of deleted or
+        # changed code don't linger next to the new ones.
         progress(IndexProgress(stage="embed", message="Embedding chunks", total=len(all_chunks)))
         embeddings = self.embedder.embed(all_chunks)
         progress(IndexProgress(stage="store", message="Writing vector store"))
-        VectorStore(repo_id, self.data_dir).upsert(all_chunks, embeddings)
+        vectors = VectorStore(repo_id, self.data_dir)
+        vectors.reset()
+        vectors.upsert(all_chunks, embeddings)
 
         # BM25 index.
         bm25 = BM25Indexer()
@@ -155,6 +163,7 @@ class IndexingPipeline:
         GraphStore(repo_id, self.data_dir).save(graph)
 
         # File-level metadata.
+        self.metadata.clear_files(repo_id)
         for path, language, n_chunks, content_hash in file_stats:
             self.metadata.upsert_file(repo_id, path, language, n_chunks, content_hash)
 
@@ -164,6 +173,7 @@ class IndexingPipeline:
             repo_id, len(file_stats), len(all_chunks), languages_sorted, head_sha
         )
         self.metadata.update_status(repo_id, "ready")
+        self._mark_indexed(repo_id)
 
         progress(IndexProgress(stage="done", message="Indexing complete", total=len(all_chunks)))
         logger.info(
@@ -176,6 +186,11 @@ class IndexingPipeline:
         return IndexResult(
             repo_id, name, len(file_stats), len(all_chunks), languages_sorted, head_sha
         )
+
+    def _mark_indexed(self, repo_id: str) -> None:
+        from glowfin.models import embedder_fingerprint
+
+        self.metadata.mark_indexed(repo_id, embedder_fingerprint(self.config.index.embedding_model))
 
     @staticmethod
     def _head_sha(root: Path) -> str | None:

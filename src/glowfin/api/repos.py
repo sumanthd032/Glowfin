@@ -15,6 +15,7 @@ from sse_starlette.sse import EventSourceResponse
 
 from glowfin.api.deps import get_repo, get_state
 from glowfin.api.engine import AppState, sse
+from glowfin.api.security import is_safe_clone_url
 from glowfin.storage.paths import repo_dir
 from glowfin.storage.pipeline import IndexProgress
 
@@ -55,6 +56,11 @@ async def _resolve_source(state: AppState, req: AddRepoRequest, repo_id: str) ->
     from git import GitError, Repo  # local import: only needed for URL clones
 
     assert req.url is not None  # guaranteed by AddRepoRequest validator
+    if not is_safe_clone_url(req.url):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Only https://, ssh:// and git@host:path URLs can be cloned.",
+        )
     target = _clone_dir(state, repo_id)
     try:
         await asyncio.to_thread(Repo.clone_from, req.url, target)
@@ -81,9 +87,16 @@ async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> N
 
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def add_repo(req: AddRepoRequest, state: AppState = Depends(get_state)) -> dict[str, Any]:
-    """Register a repo and kick off background indexing."""
+    """Register a repo and kick off background indexing.
+
+    Adding a local path that is already registered re-indexes that repo in place (same id, so
+    its conversations and drift history are kept) rather than creating a duplicate.
+    """
     repo_id = str(uuid.uuid4())
     source, name = await _resolve_source(state, req, repo_id)
+    existing = state.metadata.find_repo_by_source(source) if req.path else None
+    if existing is not None:
+        repo_id, name = existing.id, req.name or existing.name
     record = state.metadata.upsert_repo(repo_id, name, source, status="pending")
     state.index_queues[repo_id] = asyncio.Queue()
     asyncio.create_task(_run_index(state, repo_id, source, name))  # noqa: RUF006
@@ -106,7 +119,6 @@ async def delete_repo(
 ) -> None:
     state.metadata.delete_repo(repo.id)
     state.index_queues.pop(repo.id, None)
-    state.drift_reports.pop(repo.id, None)
     shutil.rmtree(repo_dir(state.data_dir, repo.id), ignore_errors=True)
     shutil.rmtree(_clone_dir(state, repo.id), ignore_errors=True)
 

@@ -51,6 +51,11 @@ class VectorStore:
         names = getattr(listing, "tables", listing)
         return list(names)
 
+    def reset(self) -> None:
+        """Drop all of this repo's vectors (used before a full rebuild)."""
+        if self.table_name in self._table_names():
+            self._db.drop_table(self.table_name)
+
     def upsert(self, chunks: list[IndexChunk], embeddings: np.ndarray) -> int:
         """Insert or update ``chunks`` with their ``embeddings`` (row-aligned). Returns count."""
         if len(chunks) != len(embeddings):

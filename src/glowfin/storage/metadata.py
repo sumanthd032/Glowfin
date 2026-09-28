@@ -1,9 +1,12 @@
 """SQLite metadata store.
 
-:class:`MetadataStore` tracks every indexed repository and its files in a single SQLite
-database (``<data_dir>/metadata.db``). This is the source of truth behind the ``/api/repos``
-endpoints: repo identity, indexing status, and per-file statistics. A fresh connection is
+:class:`MetadataStore` keeps everything Glowfin needs to remember between runs in one SQLite
+database (``<data_dir>/metadata.db``): repositories and their files, which index format and
+embedding model built each index, saved drift reports, and conversations. A fresh connection is
 opened per operation so the store is safe to use from the server's worker threads.
+
+Schema changes are numbered migrations tracked in SQLite's ``user_version``, so a database
+created by an older release is upgraded in place on first open.
 """
 
 from __future__ import annotations
@@ -15,11 +18,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from glowfin.storage.paths import metadata_db_path
 
 RepoStatus = Literal["pending", "indexing", "ready", "error"]
+MessageRole = Literal["user", "assistant"]
+
+# Bump when the on-disk index layout changes; indexes built with an older format need a rebuild.
+INDEX_FORMAT_VERSION = 1
+# Saved drift reports kept per repository (older ones are pruned).
+_DRIFT_REPORTS_KEPT = 20
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS repos (
@@ -47,6 +56,45 @@ CREATE TABLE IF NOT EXISTS files (
 );
 """
 
+# Applied in order to databases whose user_version is lower than the migration's position + 1.
+_MIGRATIONS: tuple[str, ...] = (
+    # 1: index versioning, saved drift reports, conversations.
+    """
+    ALTER TABLE repos ADD COLUMN index_version INTEGER NOT NULL DEFAULT 0;
+    ALTER TABLE repos ADD COLUMN embedder TEXT;
+
+    CREATE TABLE IF NOT EXISTS drift_reports (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        repo_id     TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        report      TEXT NOT NULL,
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS drift_reports_by_repo ON drift_reports (repo_id, id);
+
+    CREATE TABLE IF NOT EXISTS conversations (
+        id          TEXT PRIMARY KEY,
+        repo_id     TEXT NOT NULL,
+        title       TEXT NOT NULL,
+        created_at  TEXT NOT NULL,
+        updated_at  TEXT NOT NULL,
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS conversations_by_repo ON conversations (repo_id, updated_at);
+
+    CREATE TABLE IF NOT EXISTS messages (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        conversation_id  TEXT NOT NULL,
+        role             TEXT NOT NULL,
+        content          TEXT NOT NULL,
+        meta             TEXT NOT NULL DEFAULT '{}',
+        created_at       TEXT NOT NULL,
+        FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_id, id);
+    """,
+)
+
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
@@ -65,6 +113,27 @@ class RepoRecord:
     error: str | None = None
     created_at: str = ""
     updated_at: str = ""
+    index_version: int = 0
+    embedder: str | None = None
+
+
+@dataclass
+class Conversation:
+    id: str
+    repo_id: str
+    title: str
+    created_at: str = ""
+    updated_at: str = ""
+
+
+@dataclass
+class Message:
+    id: int
+    conversation_id: str
+    role: MessageRole
+    content: str
+    meta: dict[str, Any] = field(default_factory=dict)
+    created_at: str = ""
 
 
 @dataclass
@@ -84,6 +153,11 @@ class MetadataStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)
+            version = int(conn.execute("PRAGMA user_version").fetchone()[0])
+            for number, script in enumerate(_MIGRATIONS, start=1):
+                if version < number:
+                    conn.executescript(script)
+                    conn.execute(f"PRAGMA user_version = {number}")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -171,9 +245,25 @@ class MetadataStore:
                 (num_files, num_chunks, json.dumps(languages), head_sha, _now(), repo_id),
             )
 
+    def mark_indexed(self, repo_id: str, embedder: str) -> None:
+        """Record that the repo's index is current: built with this format and embedder."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE repos SET index_version=?, embedder=?, updated_at=? WHERE id=?",
+                (INDEX_FORMAT_VERSION, embedder, _now(), repo_id),
+            )
+
     def get_repo(self, repo_id: str) -> RepoRecord | None:
         with self._connect() as conn:
             row = conn.execute("SELECT * FROM repos WHERE id=?", (repo_id,)).fetchone()
+        return self._to_repo(row) if row else None
+
+    def find_repo_by_source(self, source: str) -> RepoRecord | None:
+        """The repo indexed from ``source`` (an absolute path), if any."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM repos WHERE source=? ORDER BY created_at LIMIT 1", (source,)
+            ).fetchone()
         return self._to_repo(row) if row else None
 
     def list_repos(self) -> list[RepoRecord]:
@@ -185,6 +275,93 @@ class MetadataStore:
         with self._connect() as conn:
             cur = conn.execute("DELETE FROM repos WHERE id=?", (repo_id,))
         return cur.rowcount > 0
+
+    # --- drift reports -------------------------------------------------------
+    def save_drift_report(self, repo_id: str, report: dict[str, Any]) -> None:
+        """Store a drift report, keeping the most recent few per repository."""
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO drift_reports (repo_id, created_at, report) VALUES (?, ?, ?)",
+                (repo_id, _now(), json.dumps(report)),
+            )
+            conn.execute(
+                """DELETE FROM drift_reports WHERE repo_id=? AND id NOT IN (
+                       SELECT id FROM drift_reports WHERE repo_id=? ORDER BY id DESC LIMIT ?)""",
+                (repo_id, repo_id, _DRIFT_REPORTS_KEPT),
+            )
+
+    def latest_drift_report(self, repo_id: str) -> dict[str, Any] | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT report FROM drift_reports WHERE repo_id=? ORDER BY id DESC LIMIT 1",
+                (repo_id,),
+            ).fetchone()
+        return json.loads(row["report"]) if row else None
+
+    # --- conversations -------------------------------------------------------
+    def create_conversation(self, conversation_id: str, repo_id: str, title: str) -> Conversation:
+        now = _now()
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO conversations (id, repo_id, title, created_at, updated_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (conversation_id, repo_id, title, now, now),
+            )
+        return Conversation(conversation_id, repo_id, title, now, now)
+
+    def get_conversation(self, conversation_id: str) -> Conversation | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM conversations WHERE id=?", (conversation_id,)
+            ).fetchone()
+        return self._to_conversation(row) if row else None
+
+    def list_conversations(self, repo_id: str) -> list[Conversation]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM conversations WHERE repo_id=? ORDER BY updated_at DESC", (repo_id,)
+            ).fetchall()
+        return [self._to_conversation(row) for row in rows]
+
+    def delete_conversation(self, conversation_id: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM conversations WHERE id=?", (conversation_id,))
+        return cur.rowcount > 0
+
+    def add_message(
+        self,
+        conversation_id: str,
+        role: MessageRole,
+        content: str,
+        meta: dict[str, Any] | None = None,
+    ) -> Message:
+        now = _now()
+        payload = meta or {}
+        with self._connect() as conn:
+            cur = conn.execute(
+                "INSERT INTO messages (conversation_id, role, content, meta, created_at) "
+                "VALUES (?, ?, ?, ?, ?)",
+                (conversation_id, role, content, json.dumps(payload), now),
+            )
+            conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (now, conversation_id))
+        return Message(int(cur.lastrowid or 0), conversation_id, role, content, payload, now)
+
+    def list_messages(self, conversation_id: str) -> list[Message]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE conversation_id=? ORDER BY id", (conversation_id,)
+            ).fetchall()
+        return [
+            Message(
+                id=row["id"],
+                conversation_id=row["conversation_id"],
+                role=row["role"],
+                content=row["content"],
+                meta=json.loads(row["meta"]),
+                created_at=row["created_at"],
+            )
+            for row in rows
+        ]
 
     # --- files ---------------------------------------------------------------
     def upsert_file(
@@ -202,6 +379,10 @@ class MetadataStore:
                 """,
                 (repo_id, path, language, num_chunks, content_hash),
             )
+
+    def clear_files(self, repo_id: str) -> None:
+        with self._connect() as conn:
+            conn.execute("DELETE FROM files WHERE repo_id=?", (repo_id,))
 
     def list_files(self, repo_id: str) -> list[FileRecord]:
         with self._connect() as conn:
@@ -231,6 +412,18 @@ class MetadataStore:
             num_chunks=row["num_chunks"],
             languages=json.loads(row["languages"]),
             error=row["error"],
+            created_at=row["created_at"],
+            updated_at=row["updated_at"],
+            index_version=row["index_version"],
+            embedder=row["embedder"],
+        )
+
+    @staticmethod
+    def _to_conversation(row: sqlite3.Row) -> Conversation:
+        return Conversation(
+            id=row["id"],
+            repo_id=row["repo_id"],
+            title=row["title"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
         )

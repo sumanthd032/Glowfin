@@ -5,7 +5,9 @@
 [index]
 # Languages parsed by tree-sitter. Files in other languages are skipped silently.
 languages = ["python", "go", "javascript", "typescript", "rust", "c", "cpp", "java"]
-# Code-aware embedding model (loaded locally via sentence-transformers).
+# Code-aware embedding model, run locally with ONNX Runtime. Any Hugging Face repo that publishes
+# onnx/model.onnx and tokenizer.json works; pin a revision with "org/model@<commit>".
+# Changing it means re-indexing (`glowfin index <path>`), since old vectors aren't comparable.
 embedding_model = "jinaai/jina-embeddings-v2-base-code"
 # Maximum tokens per chunk before the semantic chunker sub-splits with a sliding window.
 max_chunk_tokens = 512
@@ -38,9 +40,19 @@ max_answer_tokens = 2048
 max_retries = 2
 # Answers whose grounding score (0.0 to 1.0) falls below this are flagged as low grounding.
 grounding_threshold = 0.5
+# Mask API keys, tokens and private keys in code before it is sent to a hosted LLM.
+# (Never applied to Ollama, which runs locally.)
+redact_secrets = true
 
 [drift]
 # When true, `glowfin drift --ci` exits non-zero if contradictions are found.
 ci_mode = false
 # Minimum severity reported: low | medium | high
 severity_threshold = "low"
+
+[server]
+# `glowfin serve` accepts requests from this machine's browser only. List extra Host names
+# here (a LAN address, a reverse proxy) and set GLOWFIN_API_TOKEN when exposing it.
+allowed_hosts = []
+# Browser origins allowed to call the API from a separately hosted frontend.
+allowed_origins = []

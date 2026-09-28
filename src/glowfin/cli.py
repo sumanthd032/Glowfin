@@ -2,7 +2,11 @@
 
 Thin typer wrapper over the same engine the server uses: ``index`` runs the ingestion pipeline,
 ``ask`` runs the grounded answer flow and prints it with citations, ``drift`` prints the drift
-report (and powers CI via ``--ci``), and ``serve`` starts the FastAPI server.
+report (and powers CI via ``--ci``), ``serve`` starts the FastAPI server, and ``models`` manages
+the local model files.
+
+Heavy modules (the engine, storage, model runtime, LLM SDKs) are imported inside the commands
+that need them, so ``glowfin --help`` and typos answer instantly.
 """
 
 from __future__ import annotations
@@ -10,17 +14,20 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from typing import TYPE_CHECKING
 
 import click
 import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.panel import Panel
+from rich.table import Table
 from rich.text import Text
 
-from glowfin.api.engine import LLMUnavailableError, answer_events, build_state, run_drift
-from glowfin.generation.validator import CITATION_RE
 from glowfin.utils.logger import configure_logging, get_logger
+
+if TYPE_CHECKING:
+    from glowfin.models import ModelSpec
 
 logger = get_logger("cli")
 # Rich's own "pretty exception" boxes still dump every internal frame (file paths,
@@ -32,6 +39,10 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 console = Console()
+models_app = typer.Typer(
+    help="Download and inspect the local models Glowfin runs.", no_args_is_help=True
+)
+app.add_typer(models_app, name="models")
 
 
 @app.callback()
@@ -50,6 +61,9 @@ def index(
     name: str = typer.Option(None, "--name", "-n", help="Display name for the repo."),
 ) -> None:
     """Index a repository on disk."""
+    from glowfin.api.engine import build_state
+
+    _ensure_models()
     state = build_state()
     with console.status(f"Indexing {path} ..."):
         result = state.pipeline.index(path, name=name)
@@ -70,6 +84,11 @@ def ask(
     repo: str = typer.Option(..., "--repo", "-r", help="Repo id to query."),
 ) -> None:
     """Ask a grounded question about an indexed repository."""
+    _ensure_models()
+    _preload_models()
+    from glowfin.api.engine import answer_events, build_state
+    from glowfin.generation.validator import CITATION_RE
+
     state = build_state()
     record = state.metadata.get_repo(repo)
     if record is None:
@@ -117,6 +136,15 @@ def drift(
     ci: bool = typer.Option(False, "--ci", help="Exit non-zero if drift is contradicted."),
 ) -> None:
     """Detect documentation drift for an indexed repository."""
+    _ensure_models()
+    _preload_models()
+    from glowfin.api.engine import (
+        IndexOutdatedError,
+        LLMUnavailableError,
+        build_state,
+        run_drift,
+    )
+
     state = build_state()
     record = state.metadata.get_repo(repo)
     if record is None:
@@ -125,7 +153,7 @@ def drift(
 
     try:
         reporter = asyncio.run(run_drift(state, record))
-    except LLMUnavailableError as exc:
+    except (IndexOutdatedError, LLMUnavailableError) as exc:
         console.print(f"[red]{escape(str(exc))}[/red]")
         raise typer.Exit(1) from None
     console.print(reporter.to_markdown())
@@ -142,7 +170,93 @@ def serve(
     """Start the Glowfin API + UI server."""
     import uvicorn
 
-    uvicorn.run("glowfin.server:create_app", host=host, port=port, factory=True)
+    from glowfin.api.security import is_loopback
+    from glowfin.config import get_config
+    from glowfin.server import create_app
+
+    config = get_config()
+    if not is_loopback(host) and config.api_token is None:
+        console.print(
+            f"[yellow]Glowfin is listening on {escape(host)} without an API token, so anyone who "
+            "can reach this port can use it. Set GLOWFIN_API_TOKEN to require one, or publish the "
+            "port on 127.0.0.1 only (the bundled docker-compose.yml does).[/yellow]"
+        )
+    _ensure_models()
+    _preload_models()  # so the first question doesn't wait for model loading
+    uvicorn.run(create_app(config, bind_host=host), host=host, port=port)
+
+
+def _configured_models() -> list[ModelSpec]:
+    """The models the current configuration uses: embedder, reranker, NLI checker."""
+    from glowfin.config import get_config
+    from glowfin.models import NLI, RERANKER, resolve
+
+    return [resolve(get_config().index.embedding_model, "embedder"), RERANKER, NLI]
+
+
+def _ensure_models() -> None:
+    """Download any missing model once, up front, with a clear message instead of a surprise."""
+    from glowfin.models import ModelNotAvailableError, download, is_cached
+
+    missing = [spec for spec in _configured_models() if not is_cached(spec)]
+    if not missing:
+        return
+    console.print(
+        "[bold]First run:[/bold] downloading the local models Glowfin needs. This happens once; "
+        "after that Glowfin works offline (apart from your LLM provider)."
+    )
+    for spec in missing:
+        console.print(f"  • {spec.name} ({spec.role})")
+        try:
+            download(spec)
+        except ModelNotAvailableError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+
+
+def _preload_models() -> None:
+    """Load the search models in the background while the rest of the command starts up.
+
+    The NLI checker is left out on purpose: loading it now would compete with reranking for
+    the CPU, and the engine loads it while the LLM writes the answer instead.
+    """
+    from glowfin.config import get_config
+    from glowfin.models import RERANKER, preload
+
+    preload(get_config().index.embedding_model, [RERANKER.name])
+
+
+@models_app.command("pull")
+def models_pull() -> None:
+    """Download the models now (for example before going offline, or in a CI cache step)."""
+    from glowfin.models import is_cached
+
+    _ensure_models()
+    for spec in _configured_models():
+        state = "[green]ready[/green]" if is_cached(spec) else "[red]missing[/red]"
+        console.print(f"{spec.name}: {state}")
+
+
+@models_app.command("list")
+def models_list() -> None:
+    """Show the models Glowfin uses, their pinned revisions, and whether they are downloaded."""
+    from glowfin.models.store import cached_files
+
+    table = Table(show_edge=False, header_style="bold")
+    for column in ("Role", "Model", "Revision", "Status", "On disk"):
+        table.add_column(column)
+    for spec in _configured_models():
+        files = cached_files(spec)
+        ready = all(name in files for name in spec.required_files)
+        size = sum(path.stat().st_size for path in files.values()) / 1e6
+        table.add_row(
+            spec.role,
+            spec.name,
+            spec.revision[:10],
+            "[green]downloaded[/green]" if ready else "[yellow]not downloaded[/yellow]",
+            f"{size:,.0f} MB" if ready else "-",
+        )
+    console.print(table)
 
 
 def main() -> None:

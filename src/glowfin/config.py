@@ -106,6 +106,9 @@ class GenerationConfig(BaseModel):
     max_answer_tokens: int = Field(default=2048, gt=0)
     max_retries: int = Field(default=2, ge=0)
     grounding_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
+    # Mask API keys, tokens and private keys in code excerpts before they reach a hosted LLM
+    # (Groq, Anthropic, OpenAI). Ollama runs locally, so nothing is masked for it.
+    redact_secrets: bool = True
 
 
 class DriftConfig(BaseModel):
@@ -113,6 +116,18 @@ class DriftConfig(BaseModel):
 
     ci_mode: bool = False
     severity_threshold: Severity = "low"
+
+
+class ServerConfig(BaseModel):
+    """``[server]``: who may use ``glowfin serve`` besides a browser on this machine.
+
+    By default only ``localhost`` requests from the bundled web app are accepted. Add host names
+    (for a LAN address or reverse proxy) or browser origins (for a separately hosted frontend)
+    here, and set ``GLOWFIN_API_TOKEN`` whenever the server is reachable from the network.
+    """
+
+    allowed_hosts: list[str] = Field(default_factory=list)
+    allowed_origins: list[str] = Field(default_factory=list)
 
 
 class Config(BaseSettings):
@@ -150,17 +165,29 @@ class Config(BaseSettings):
         validation_alias=AliasChoices("OLLAMA_BASE_URL", "ollama_base_url"),
     )
 
+    # --- Server access --------------------------------------------------------
+    api_token: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GLOWFIN_API_TOKEN", "api_token")
+    )
+
     # --- Nested sections (populated from the TOML tables) --------------------
     index: IndexConfig = Field(default_factory=IndexConfig)
     retrieval: RetrievalConfig = Field(default_factory=RetrievalConfig)
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
     drift: DriftConfig = Field(default_factory=DriftConfig)
+    server: ServerConfig = Field(default_factory=ServerConfig)
 
     @field_validator("data_dir", mode="after")
     @classmethod
     def _expand_data_dir(cls, value: Path) -> Path:
         """Expand ``~`` and make the data directory absolute."""
         return value.expanduser()
+
+    @field_validator("api_token", mode="after")
+    @classmethod
+    def _blank_token_is_none(cls, value: SecretStr | None) -> SecretStr | None:
+        """An empty ``GLOWFIN_API_TOKEN=`` (as docker-compose passes when unset) means no token."""
+        return value if value is not None and value.get_secret_value().strip() else None
 
     @field_validator("log_level", mode="after")
     @classmethod
