@@ -39,8 +39,10 @@ To use another backend, set `llm_backend` in `.glowfin.toml` to `anthropic`, `op
 glowfin index ./path/to/repo
 ```
 
-This walks the repo, parses it with tree-sitter, embeds the chunks, and builds the BM25 index and
-symbol graph under `~/.glowfin/`. The command prints the repo **id** you'll use to query it.
+This walks the repo (code plus docs and config files), parses it with tree-sitter, embeds the
+chunks, and builds the full-text index, symbol table and repo map under `~/.glowfin/`. The command
+prints the repo **id** you'll use to query it. Run it again after editing code: only the files that
+changed are processed (`--full` rebuilds everything).
 
 The first command that needs the local models downloads them once (`glowfin models pull` does it
 up front, `glowfin models list` shows what is cached). After that Glowfin runs without network

@@ -26,7 +26,9 @@ RepoStatus = Literal["pending", "indexing", "ready", "error"]
 MessageRole = Literal["user", "assistant"]
 
 # Bump when the on-disk index layout changes; indexes built with an older format need a rebuild.
-INDEX_FORMAT_VERSION = 1
+# 2: syntax-tree chunks with context headers, docs/config files, full-text index in LanceDB,
+#    symbol table instead of the call graph and BM25 pickle.
+INDEX_FORMAT_VERSION = 2
 # Saved drift reports kept per repository (older ones are pruned).
 _DRIFT_REPORTS_KEPT = 20
 
@@ -93,6 +95,10 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX IF NOT EXISTS messages_by_conversation ON messages (conversation_id, id);
     """,
+    # 2: the chunking settings an index was built with (a change means a full rebuild).
+    """
+    ALTER TABLE repos ADD COLUMN index_settings TEXT;
+    """,
 )
 
 
@@ -115,6 +121,7 @@ class RepoRecord:
     updated_at: str = ""
     index_version: int = 0
     embedder: str | None = None
+    index_settings: str | None = None
 
 
 @dataclass
@@ -245,12 +252,14 @@ class MetadataStore:
                 (num_files, num_chunks, json.dumps(languages), head_sha, _now(), repo_id),
             )
 
-    def mark_indexed(self, repo_id: str, embedder: str) -> None:
-        """Record that the repo's index is current: built with this format and embedder."""
+    def mark_indexed(self, repo_id: str, embedder: str, settings: str | None = None) -> None:
+        """Record that the repo's index is current: built with this format, embedder and
+        chunking ``settings``."""
         with self._connect() as conn:
             conn.execute(
-                "UPDATE repos SET index_version=?, embedder=?, updated_at=? WHERE id=?",
-                (INDEX_FORMAT_VERSION, embedder, _now(), repo_id),
+                "UPDATE repos SET index_version=?, embedder=?, index_settings=?, updated_at=? "
+                "WHERE id=?",
+                (INDEX_FORMAT_VERSION, embedder, settings, _now(), repo_id),
             )
 
     def get_repo(self, repo_id: str) -> RepoRecord | None:
@@ -380,6 +389,27 @@ class MetadataStore:
                 (repo_id, path, language, num_chunks, content_hash),
             )
 
+    def upsert_files(self, repo_id: str, files: list[tuple[str, str, int, str]]) -> None:
+        """Record many ``(path, language, num_chunks, content_hash)`` rows at once."""
+        with self._connect() as conn:
+            conn.executemany(
+                """
+                INSERT INTO files (repo_id, path, language, num_chunks, content_hash)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(repo_id, path) DO UPDATE SET
+                    language=excluded.language,
+                    num_chunks=excluded.num_chunks,
+                    content_hash=excluded.content_hash
+                """,
+                [(repo_id, *f) for f in files],
+            )
+
+    def delete_files(self, repo_id: str, paths: list[str]) -> None:
+        with self._connect() as conn:
+            conn.executemany(
+                "DELETE FROM files WHERE repo_id=? AND path=?", [(repo_id, p) for p in paths]
+            )
+
     def clear_files(self, repo_id: str) -> None:
         with self._connect() as conn:
             conn.execute("DELETE FROM files WHERE repo_id=?", (repo_id,))
@@ -416,6 +446,7 @@ class MetadataStore:
             updated_at=row["updated_at"],
             index_version=row["index_version"],
             embedder=row["embedder"],
+            index_settings=row["index_settings"],
         )
 
     @staticmethod

@@ -1,21 +1,25 @@
 """Tree-sitter source parser.
 
-:class:`TreeSitterParser` turns a source file into a list of :class:`ParsedChunk` objects,
-one per semantic unit (function, method, class, struct, interface, …). Each chunk carries the
-metadata downstream stages need: file path, symbol name, symbol kind, signature, docstring,
-body, 1-based line range, and language.
+:class:`TreeSitterParser` parses a source file once and returns a :class:`ParsedFile`:
 
-Top-level code outside every symbol (module docstrings, constants, configuration tables,
-prompt templates) becomes ``module`` chunks, so a question about a default value or an ignore
-list can find it. Grammars are loaded lazily and cached. A file in an unsupported language (or
-one where no semantic node is found) falls back to a single whole-file chunk so nothing is
-silently dropped from the index.
+* the **definitions** (functions, methods, classes, structs, interfaces, …) as a tree, each with
+  its name, kind, 1-based line span, signature and doc comment. A definition's span includes its
+  decorators and the doc comment directly above it, so a chunk carries both;
+* the **references**: every call site, with the called name and what it was called on
+  (``self.store.get`` → name ``get``, qualifier ``self.store``);
+* the **imports**: which local names a file binds to which modules.
+
+The chunker turns definitions into index chunks; references and imports feed the symbol table
+(:mod:`glowfin.storage.symbols`), which links callers to callees and ranks files for the repo map.
+
+Grammars are loaded lazily and cached. A file whose language has no grammar comes back with no
+definitions, and the chunker then splits it as plain text, so nothing is dropped from the index.
 """
 
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache
 from typing import TYPE_CHECKING
 
@@ -28,96 +32,231 @@ if TYPE_CHECKING:
 
 logger = get_logger("ingestion.parser")
 
-# language name → (importable module name, attribute returning the grammar pointer)
+# Grammar name -> (importable module, attribute returning the grammar pointer).
 _GRAMMAR_MODULES: dict[str, tuple[str, str]] = {
     "python": ("tree_sitter_python", "language"),
     "go": ("tree_sitter_go", "language"),
     "javascript": ("tree_sitter_javascript", "language"),
     "typescript": ("tree_sitter_typescript", "language_typescript"),
+    "tsx": ("tree_sitter_typescript", "language_tsx"),
     "rust": ("tree_sitter_rust", "language"),
     "c": ("tree_sitter_c", "language"),
     "cpp": ("tree_sitter_cpp", "language"),
     "java": ("tree_sitter_java", "language"),
+    "ruby": ("tree_sitter_ruby", "language"),
+    "php": ("tree_sitter_php", "language_php"),
+    "csharp": ("tree_sitter_c_sharp", "language"),
+    "kotlin": ("tree_sitter_kotlin", "language"),
+    "swift": ("tree_sitter_swift", "language"),
+    "bash": ("tree_sitter_bash", "language"),
 }
 
-# Per-language map of definition node type → symbol kind. Only these node types are emitted
-# as their own chunk; everything else is traversed through to reach nested definitions.
+_JS_DEFINITIONS = {
+    "function_declaration": "function",
+    "generator_function_declaration": "function",
+    "class_declaration": "class",
+    "abstract_class_declaration": "class",
+    "method_definition": "method",
+    "abstract_method_signature": "method",
+    "interface_declaration": "interface",
+    "type_alias_declaration": "type",
+    "enum_declaration": "enum",
+    "internal_module": "namespace",
+}
+
+# Per grammar: definition node type -> symbol kind. Other nodes are traversed to reach nested
+# definitions.
 _DEFINITION_TYPES: dict[str, dict[str, str]] = {
-    "python": {
-        "function_definition": "function",
-        "class_definition": "class",
-    },
+    "python": {"function_definition": "function", "class_definition": "class"},
     "go": {
         "function_declaration": "function",
         "method_declaration": "method",
         "type_declaration": "type",
     },
-    "javascript": {
-        "function_declaration": "function",
-        "generator_function_declaration": "function",
-        "class_declaration": "class",
-        "method_definition": "method",
-    },
-    "typescript": {
-        "function_declaration": "function",
-        "class_declaration": "class",
-        "interface_declaration": "interface",
-        "type_alias_declaration": "type",
-        "method_definition": "method",
-        "abstract_method_signature": "method",
-    },
+    "javascript": _JS_DEFINITIONS,
+    "typescript": _JS_DEFINITIONS,
+    "tsx": _JS_DEFINITIONS,
     "rust": {
         "function_item": "function",
+        "function_signature_item": "function",
         "struct_item": "struct",
+        "union_item": "struct",
         "enum_item": "enum",
         "trait_item": "trait",
         "impl_item": "impl",
+        "mod_item": "module",
+        "macro_definition": "macro",
     },
     "c": {
         "function_definition": "function",
         "struct_specifier": "struct",
+        "union_specifier": "struct",
+        "enum_specifier": "enum",
     },
     "cpp": {
         "function_definition": "function",
         "class_specifier": "class",
         "struct_specifier": "struct",
+        "union_specifier": "struct",
+        "enum_specifier": "enum",
+        "namespace_definition": "namespace",
     },
     "java": {
         "class_declaration": "class",
         "interface_declaration": "interface",
         "enum_declaration": "enum",
+        "record_declaration": "class",
+        "annotation_type_declaration": "interface",
         "method_declaration": "method",
         "constructor_declaration": "constructor",
     },
+    "ruby": {
+        "method": "function",
+        "singleton_method": "method",
+        "class": "class",
+        "module": "module",
+    },
+    "php": {
+        "function_definition": "function",
+        "class_declaration": "class",
+        "interface_declaration": "interface",
+        "trait_declaration": "trait",
+        "enum_declaration": "enum",
+        "method_declaration": "method",
+    },
+    "csharp": {
+        "class_declaration": "class",
+        "interface_declaration": "interface",
+        "struct_declaration": "struct",
+        "record_declaration": "class",
+        "enum_declaration": "enum",
+        "method_declaration": "method",
+        "constructor_declaration": "constructor",
+        "namespace_declaration": "namespace",
+    },
+    "kotlin": {
+        "class_declaration": "class",
+        "object_declaration": "class",
+        "function_declaration": "function",
+    },
+    "swift": {
+        "class_declaration": "class",
+        "protocol_declaration": "interface",
+        "function_declaration": "function",
+        "protocol_function_declaration": "method",
+        "init_declaration": "constructor",
+    },
+    "bash": {"function_definition": "function"},
 }
 
-# Symbol kinds that act as containers: we recurse into them to extract nested methods, and
-# methods found inside a "class" container are re-labelled accordingly.
-_CONTAINER_KINDS = {"class", "struct", "interface", "impl", "trait", "type", "enum"}
-_CLASS_LIKE_KINDS = {"class", "struct", "interface"}
+# Call-site node types per grammar.
+_CALL_TYPES: dict[str, set[str]] = {
+    "python": {"call"},
+    "go": {"call_expression"},
+    "javascript": {"call_expression", "new_expression"},
+    "typescript": {"call_expression", "new_expression"},
+    "tsx": {"call_expression", "new_expression"},
+    "rust": {"call_expression", "macro_invocation"},
+    "c": {"call_expression"},
+    "cpp": {"call_expression"},
+    "java": {"method_invocation", "object_creation_expression"},
+    "ruby": {"call"},
+    "php": {
+        "function_call_expression",
+        "member_call_expression",
+        "scoped_call_expression",
+        "object_creation_expression",
+    },
+    "csharp": {"invocation_expression", "object_creation_expression"},
+    "kotlin": {"call_expression"},
+    "swift": {"call_expression"},
+    "bash": {"command"},
+}
+
+# Kinds that hold other definitions; a function directly inside a class-like one is a method.
+CONTAINER_KINDS = frozenset(
+    {"class", "struct", "interface", "impl", "trait", "type", "enum", "module", "namespace"}
+)
+_CLASS_LIKE_KINDS = {"class", "struct", "interface", "impl", "trait"}
+# Siblings directly above a definition that belong to it (doc comments, attributes).
+_ATTACHED_TYPES = {"comment", "line_comment", "block_comment", "attribute_item", "decorator"}
 
 _WS_RE = re.compile(r"\s+")
+_IDENT_RE = re.compile(r"[A-Za-z_$][\w$]*")
+_SIGNATURE_CHARS = 240
+_DOC_CHARS = 600
 
 
 @dataclass
-class ParsedChunk:
-    """A semantic unit extracted from a source file (pre-tokenisation)."""
+class Definition:
+    """A named definition in a source file (or a section of a document)."""
 
-    file_path: str
-    symbol_name: str
-    symbol_type: str
-    signature: str
-    docstring: str
-    body: str
-    start_line: int  # 1-based, inclusive
+    name: str
+    kind: str
+    start_line: int  # 1-based, inclusive; includes decorators and the doc comment above
     end_line: int  # 1-based, inclusive
+    signature: str = ""
+    docstring: str = ""
+    parent: str = ""  # qualified name of the enclosing definition, "" at the top level
+    children: list[Definition] = field(default_factory=list)
+
+    @property
+    def qualified_name(self) -> str:
+        return f"{self.parent}.{self.name}" if self.parent else self.name
+
+
+@dataclass(frozen=True)
+class Reference:
+    """A call site: ``qualifier.name(...)`` on ``line``."""
+
+    name: str
+    qualifier: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Import:
+    """A name bound by an import: ``from module import original as name``."""
+
+    name: str
+    module: str
+    original: str = ""
+
+
+@dataclass
+class ParsedFile:
+    """Everything the indexer needs from one file."""
+
+    path: str
     language: str
+    lines: list[str]
+    definitions: list[Definition] = field(default_factory=list)
+    references: list[Reference] = field(default_factory=list)
+    imports: list[Import] = field(default_factory=list)
+    # Index the lines between definitions too (module code, text before the first heading).
+    # Off for notebooks, where those lines are cell outputs and JSON metadata.
+    index_gaps: bool = True
+
+    def walk(self) -> Iterator[Definition]:
+        """Every definition, depth first, in source order."""
+        stack = list(reversed(self.definitions))
+        while stack:
+            definition = stack.pop()
+            yield definition
+            stack.extend(reversed(definition.children))
+
+
+def grammar_for(language: str, path: str = "") -> str:
+    """The grammar to parse ``path`` with: TSX files need the TSX flavour of TypeScript."""
+    if language == "typescript" and path.endswith(".tsx"):
+        return "tsx"
+    return language
 
 
 @cache
-def load_language(language: str) -> Language | None:
-    """Import and cache the tree-sitter grammar for ``language`` (``None`` if unavailable)."""
-    spec = _GRAMMAR_MODULES.get(language)
+def load_language(grammar: str) -> Language | None:
+    """Import and cache the tree-sitter grammar ``grammar`` (``None`` if unavailable)."""
+    spec = _GRAMMAR_MODULES.get(grammar)
     if spec is None:
         return None
     module_name, attr = spec
@@ -125,215 +264,306 @@ def load_language(language: str) -> Language | None:
         module = __import__(module_name)
         return Language(getattr(module, attr)())
     except Exception as exc:  # pragma: no cover - missing optional grammar
-        logger.warning("Could not load grammar for %s: %s", language, exc)
+        logger.warning("Could not load grammar for %s: %s", grammar, exc)
         return None
 
 
 class TreeSitterParser:
-    """Parses source files into :class:`ParsedChunk` objects."""
+    """Parses source files into :class:`ParsedFile` objects."""
 
-    def parse(self, file_path: str, content: str, language: str) -> list[ParsedChunk]:
-        """Parse ``content`` and return its semantic chunks.
-
-        Falls back to a single whole-file chunk when the language is unsupported or no
-        definition nodes are found.
-        """
-        ts_language = load_language(language)
+    def parse_file(self, path: str, content: str, language: str) -> ParsedFile:
+        lines = content.splitlines()
+        grammar = grammar_for(language, path)
+        ts_language = load_language(grammar)
         if ts_language is None:
-            return [self._whole_file_chunk(file_path, content, language)]
-
+            return ParsedFile(path, language, lines)
         source = content.encode("utf-8")
-        parser = Parser(ts_language)
-        tree = parser.parse(source)
+        root = Parser(ts_language).parse(source).root_node
+        return _Extractor(path, language, grammar, source, lines).run(root)
 
-        definitions = _DEFINITION_TYPES[language]
-        chunks: list[ParsedChunk] = []
-        for node, container_kind in self._descend(tree.root_node, definitions, None):
-            chunk = self._build_chunk(node, file_path, source, language, container_kind)
-            if chunk is not None:
-                chunks.append(chunk)
 
-        if not chunks:
-            return [self._whole_file_chunk(file_path, content, language)]
-        return chunks + self._module_chunks(file_path, content, language, chunks)
+class _Extractor:
+    def __init__(
+        self, path: str, language: str, grammar: str, source: bytes, lines: list[str]
+    ) -> None:
+        self.path = path
+        self.language = language
+        self.grammar = grammar
+        self.source = source
+        self.lines = lines
+        self.definition_types = _DEFINITION_TYPES.get(grammar, {})
+        self.call_types = _CALL_TYPES.get(grammar, set())
+        self.references: list[Reference] = []
+        self.imports: list[Import] = []
 
-    def _descend(
-        self, node: Node, definitions: dict[str, str], container: str | None
-    ) -> Iterator[tuple[Node, str | None]]:
-        for child in node.named_children:
-            kind = definitions.get(child.type)
-            if kind is not None:
-                yield child, container
-                next_container = kind if kind in _CONTAINER_KINDS else container
-                yield from self._descend(child, definitions, next_container)
-            else:
-                yield from self._descend(child, definitions, container)
-
-    def _build_chunk(
-        self,
-        node: Node,
-        file_path: str,
-        source: bytes,
-        language: str,
-        container_kind: str | None,
-    ) -> ParsedChunk | None:
-        kind = _DEFINITION_TYPES[language][node.type]
-        # A bare function/method living directly inside a class-like container is a method.
-        if kind in {"function", "method"} and container_kind in _CLASS_LIKE_KINDS:
-            kind = "method"
-
-        name = self._extract_name(node, language, source)
-        if name is None:
-            name = "<anonymous>"
-
-        body = _text(source, node)
-        signature = self._extract_signature(node, source)
-        docstring = self._extract_docstring(node, language, source)
-
-        return ParsedChunk(
-            file_path=file_path,
-            symbol_name=name,
-            symbol_type=kind,
-            signature=signature,
-            docstring=docstring,
-            body=body,
-            start_line=node.start_point[0] + 1,
-            end_line=node.end_point[0] + 1,
-            language=language,
+    def run(self, root: Node) -> ParsedFile:
+        definitions = self._collect(root, parent=None)
+        return ParsedFile(
+            self.path, self.language, self.lines, definitions, self.references, self.imports
         )
 
-    def _extract_name(self, node: Node, language: str, source: bytes) -> str | None:
-        """Best-effort symbol name extraction, with language-specific fallbacks."""
-        # Go wraps the real name inside a type_spec child.
-        if language == "go" and node.type == "type_declaration":
-            spec = _first_child_of_type(node, "type_spec")
-            if spec is not None:
-                name_node = spec.child_by_field_name("name")
-                return _text(source, name_node) if name_node else None
+    # --- traversal ------------------------------------------------------------------------
 
-        # C/C++ functions hold the name inside the declarator subtree.
-        if node.type == "function_definition":
+    def _collect(self, node: Node, parent: Definition | None) -> list[Definition]:
+        found: list[Definition] = []
+        for child in node.named_children:
+            match = self._definition(child, parent)
+            if match is not None:
+                definition, body = match
+                definition.children = self._collect(body, definition)
+                found.append(definition)
+                continue
+            if child.type in self.call_types:
+                self._reference(child)
+            elif self._is_import(child):
+                self._import(child)
+            found.extend(self._collect(child, parent))
+        return found
+
+    def _definition(self, node: Node, parent: Definition | None) -> tuple[Definition, Node] | None:
+        """The definition ``node`` starts, with the node holding its nested code."""
+        kind = self.definition_types.get(node.type)
+        if kind is None:
+            return self._function_variable(node, parent)
+        if node.type in {"struct_specifier", "union_specifier", "enum_specifier"}:
+            if node.child_by_field_name("body") is None:
+                return None  # a use of the type (struct foo x;), not its definition
+        name = self._name(node)
+        if kind == "function" and parent is not None and parent.kind in _CLASS_LIKE_KINDS:
+            kind = "method"
+        if node.type == "method" and parent is None:
+            kind = "function"  # a Ruby method outside any class
+        return self._make(node, node, name or "<anonymous>", kind, parent), node
+
+    def _function_variable(
+        self, node: Node, parent: Definition | None
+    ) -> tuple[Definition, Node] | None:
+        """``const handler = (req) => {...}``: a JS/TS function bound to a single variable."""
+        if self.grammar not in {"javascript", "typescript", "tsx"}:
+            return None
+        if node.type not in {"lexical_declaration", "variable_declaration"}:
+            return None
+        declarators = [c for c in node.named_children if c.type == "variable_declarator"]
+        if len(declarators) != 1:
+            return None
+        value = declarators[0].child_by_field_name("value")
+        if value is None or value.type not in {
+            "arrow_function",
+            "function_expression",
+            "function",
+            "generator_function",
+            "class",
+        }:
+            return None
+        name_node = declarators[0].child_by_field_name("name")
+        name = self._text(name_node) if name_node is not None else "<anonymous>"
+        kind = "class" if value.type == "class" else "function"
+        return self._make(node, value, name, kind, parent), value
+
+    def _make(
+        self, node: Node, inner: Node, name: str, kind: str, parent: Definition | None
+    ) -> Definition:
+        outer = node
+        # Decorators and export keywords wrap the definition; its span starts with them.
+        while outer.parent is not None and outer.parent.type in {
+            "decorated_definition",
+            "export_statement",
+            "template_declaration",
+        }:
+            outer = outer.parent
+        start = outer.start_point[0]
+        doc_lines: list[str] = []
+        sibling = outer.prev_named_sibling
+        expected = start - 1
+        while sibling is not None and sibling.type in _ATTACHED_TYPES:
+            if sibling.end_point[0] != expected:
+                break  # a blank line separates it from the definition
+            doc_lines.insert(0, self._text(sibling))
+            start = sibling.start_point[0]
+            expected = start - 1
+            sibling = sibling.prev_named_sibling
+        docstring = self._python_docstring(inner) if self.grammar == "python" else ""
+        if not docstring:
+            docstring = "\n".join(line for line in doc_lines if not line.startswith("#["))
+        return Definition(
+            name=name,
+            kind=kind,
+            start_line=start + 1,
+            end_line=outer.end_point[0] + 1,
+            signature=self._signature(node, inner),
+            docstring=docstring.strip()[:_DOC_CHARS],
+            parent=parent.qualified_name if parent else "",
+        )
+
+    # --- names, signatures, docs ----------------------------------------------------------
+
+    def _name(self, node: Node) -> str | None:
+        if node.type == "type_declaration":  # Go: the name lives in the type_spec
+            for spec in node.named_children:
+                if spec.type in {"type_spec", "type_alias"}:
+                    name_node = spec.child_by_field_name("name")
+                    return self._text(name_node) if name_node else None
+        if node.type == "function_definition" and self.grammar in {"c", "cpp"}:
             ident = _find_declarator_identifier(node)
             if ident is not None:
-                return _text(source, ident)
-
+                return self._text(ident)
+        if node.type in {"struct_specifier", "union_specifier", "enum_specifier"}:
+            name_node = node.child_by_field_name("name")
+            if name_node is None and node.parent is not None:
+                # typedef struct { ... } Name;
+                declarator = node.parent.child_by_field_name("declarator")
+                return self._text(declarator) if declarator is not None else None
+            return self._text(name_node) if name_node is not None else None
         name_node = node.child_by_field_name("name")
         if name_node is not None:
-            return _text(source, name_node)
-
-        # Generic fallback: first identifier-ish named child.
-        for child in node.named_children:
-            if child.type.endswith("identifier"):
-                return _text(source, child)
+            return self._text(name_node)
+        for child in node.named_children:  # Kotlin, Swift extensions, …
+            if child.type.endswith("identifier") or child.type in {"constant", "user_type"}:
+                return self._text(child)
         return None
 
-    def _extract_signature(self, node: Node, source: bytes) -> str:
-        """Return the declaration line(s): node start up to the body, whitespace-collapsed."""
-        body_node = node.child_by_field_name("body")
-        if body_node is not None:
-            raw = source[node.start_byte : body_node.start_byte]
+    def _signature(self, node: Node, inner: Node) -> str:
+        body = inner.child_by_field_name("body")
+        if body is not None and body.start_byte > node.start_byte:
+            raw = self.source[node.start_byte : body.start_byte]
         else:
-            # No body field (e.g. interface signatures): use the first physical line.
-            raw = source[node.start_byte : node.end_byte].split(b"\n", 1)[0]
-        text = raw.decode("utf-8", errors="replace").strip().rstrip("{(:").strip()
-        return _WS_RE.sub(" ", text)
+            raw = self.source[node.start_byte : node.end_byte].split(b"\n", 1)[0]
+        text = raw.decode("utf-8", errors="replace").strip().rstrip("{(:=>").strip()
+        return _WS_RE.sub(" ", text)[:_SIGNATURE_CHARS]
 
-    def _extract_docstring(self, node: Node, language: str, source: bytes) -> str:
-        """Extract a Python docstring or the leading comment block of other languages."""
-        if language == "python":
-            body = node.child_by_field_name("body")
-            if body is not None and body.named_children:
-                first = body.named_children[0]
-                if first.type == "expression_statement" and first.named_children:
-                    string_node = first.named_children[0]
-                    if string_node.type == "string":
-                        return _clean_python_docstring(_text(source, string_node))
+    def _python_docstring(self, node: Node) -> str:
+        body = node.child_by_field_name("body")
+        if body is None or not body.named_children:
             return ""
-        return self._leading_comments(node, source)
-
-    @staticmethod
-    def _leading_comments(node: Node, source: bytes) -> str:
-        """Collect contiguous comment siblings immediately preceding ``node``."""
-        comments: list[str] = []
-        sibling = node.prev_named_sibling
-        while sibling is not None and "comment" in sibling.type:
-            # Only adjacent comments (no blank-line gap) count as documentation.
-            if sibling.end_point[0] < node.start_point[0] - len(comments) - 1:
-                break
-            comments.append(_text(source, sibling))
-            sibling = sibling.prev_named_sibling
-        return "\n".join(reversed(comments)).strip()
-
-    @staticmethod
-    def _module_chunks(
-        file_path: str, content: str, language: str, symbols: list[ParsedChunk]
-    ) -> list[ParsedChunk]:
-        """Chunks for top-level code outside every symbol: module docstrings, constants,
-        configuration tables, prompts. Without these, a third of a typical file is unsearchable.
-        """
-        lines = content.splitlines()
-        covered = [False] * (len(lines) + 2)
-        for chunk in symbols:
-            for line_no in range(chunk.start_line, min(chunk.end_line, len(lines)) + 1):
-                covered[line_no] = True
-
-        chunks: list[ParsedChunk] = []
-        start: int | None = None
-        for line_no in range(1, len(lines) + 2):
-            inside = line_no <= len(lines) and not covered[line_no]
-            if inside and start is None:
-                start = line_no
-            elif not inside and start is not None:
-                block = lines[start - 1 : line_no - 1]
-                # Trim blank edges so the chunk's span is exactly the code it shows.
-                while block and not block[0].strip():
-                    block, start = block[1:], start + 1
-                while block and not block[-1].strip():
-                    block = block[:-1]
-                if block:
-                    chunks.append(
-                        ParsedChunk(
-                            file_path=file_path,
-                            symbol_name="",
-                            symbol_type="module",
-                            signature="",
-                            docstring="",
-                            body="\n".join(block),
-                            start_line=start,
-                            end_line=start + len(block) - 1,
-                            language=language,
-                        )
-                    )
-                start = None
-        return chunks
-
-    @staticmethod
-    def _whole_file_chunk(file_path: str, content: str, language: str) -> ParsedChunk:
-        line_count = content.count("\n") + 1 if content else 1
-        return ParsedChunk(
-            file_path=file_path,
-            symbol_name=file_path,
-            symbol_type="file",
-            signature="",
-            docstring="",
-            body=content,
-            start_line=1,
-            end_line=line_count,
-            language=language,
-        )
-
-
-def _text(source: bytes, node: Node | None) -> str:
-    if node is None:
+        first = body.named_children[0]
+        if first.type == "expression_statement" and first.named_children:
+            string_node = first.named_children[0]
+            if string_node.type == "string":
+                return _clean_python_docstring(self._text(string_node))
         return ""
-    return source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
+    # --- references and imports -----------------------------------------------------------
 
-def _first_child_of_type(node: Node, type_name: str) -> Node | None:
-    for child in node.named_children:
-        if child.type == type_name:
-            return child
-    return None
+    def _reference(self, node: Node) -> None:
+        callee: Node | None
+        if node.type == "command":  # bash: `name args`
+            callee = node.child_by_field_name("name")
+        elif node.type in {"member_call_expression", "scoped_call_expression"}:
+            callee = node  # PHP: name and object are fields of the call itself
+        elif node.type in {"new_expression", "object_creation_expression"}:
+            callee = node.child_by_field_name("constructor") or node.child_by_field_name("type")
+        elif node.type == "method_invocation":  # Java: object.name(...)
+            callee = node
+        elif node.type == "call" and self.grammar == "ruby":
+            callee = node
+        else:
+            callee = node.child_by_field_name("function") or node.child_by_field_name("macro")
+            if callee is None and node.named_children:  # Kotlin, Swift: callee is the first child
+                callee = node.named_children[0]
+        if callee is None:
+            return
+        name, qualifier = self._callee_parts(callee, node)
+        if name:
+            self.references.append(Reference(name, qualifier, node.start_point[0] + 1))
+
+    def _callee_parts(self, callee: Node, call: Node) -> tuple[str, str]:
+        if callee is call:  # name/object stored as fields on the call (Java, PHP, Ruby)
+            name_node = call.child_by_field_name("name") or call.child_by_field_name("method")
+            obj = (
+                call.child_by_field_name("object")
+                or call.child_by_field_name("scope")
+                or call.child_by_field_name("receiver")
+            )
+            name = self._text(name_node) if name_node is not None else ""
+            qualifier = self._text(obj) if obj is not None else ""
+        else:
+            text = self._text(callee)
+            for separator in ("?.", "::", "->", "!."):
+                text = text.replace(separator, ".")
+            qualifier, _, name = text.rpartition(".")
+        name = name.strip().lstrip("$")
+        match = _IDENT_RE.fullmatch(name)
+        if match is None:
+            return "", ""
+        qualifier = _WS_RE.sub("", qualifier).lstrip("$")[:80]
+        return name, qualifier
+
+    def _is_import(self, node: Node) -> bool:
+        return node.type in {
+            "import_statement",
+            "import_from_statement",
+            "import_spec",
+            "import_declaration",
+        }
+
+    def _import(self, node: Node) -> None:
+        if self.grammar == "python":
+            self._python_import(node)
+        elif self.grammar in {"javascript", "typescript", "tsx"}:
+            self._js_import(node)
+        elif node.type == "import_spec":  # Go
+            path = node.child_by_field_name("path")
+            alias = node.child_by_field_name("name")
+            module = self._text(path).strip('"`') if path is not None else ""
+            name = self._text(alias) if alias is not None else module.rsplit("/", 1)[-1]
+            if module:
+                self.imports.append(Import(name, module))
+        elif node.type == "import_declaration" and self.grammar == "java":
+            text = self._text(node).removeprefix("import").removesuffix(";").strip()
+            text = text.removeprefix("static ").strip()
+            module, _, name = text.rpartition(".")
+            if name and name != "*":
+                self.imports.append(Import(name, module, name))
+
+    def _python_import(self, node: Node) -> None:
+        if node.type == "import_statement":
+            for item in node.named_children:
+                if item.type == "aliased_import":
+                    module = self._text(item.child_by_field_name("name"))
+                    alias = self._text(item.child_by_field_name("alias"))
+                    self.imports.append(Import(alias, module))
+                elif item.type == "dotted_name":
+                    module = self._text(item)
+                    self.imports.append(Import(module.split(".")[0], module))
+            return
+        module_node = node.child_by_field_name("module_name")
+        module = self._text(module_node) if module_node is not None else ""
+        for item in node.children_by_field_name("name"):
+            if item.type == "aliased_import":
+                original = self._text(item.child_by_field_name("name"))
+                alias = self._text(item.child_by_field_name("alias"))
+                self.imports.append(Import(alias, module, original))
+            else:
+                original = self._text(item)
+                self.imports.append(Import(original.split(".")[-1], module, original))
+
+    def _js_import(self, node: Node) -> None:
+        source = node.child_by_field_name("source")
+        if source is None:
+            return
+        module = self._text(source).strip("'\"`")
+        for clause in node.named_children:
+            if clause.type != "import_clause":
+                continue
+            for item in clause.named_children:
+                if item.type == "identifier":
+                    self.imports.append(Import(self._text(item), module, "default"))
+                elif item.type == "namespace_import":
+                    for ident in item.named_children:
+                        self.imports.append(Import(self._text(ident), module))
+                elif item.type == "named_imports":
+                    for spec in item.named_children:
+                        if spec.type != "import_specifier":
+                            continue
+                        original = self._text(spec.child_by_field_name("name"))
+                        alias_node = spec.child_by_field_name("alias")
+                        alias = self._text(alias_node) if alias_node is not None else original
+                        self.imports.append(Import(alias, module, original))
+
+    def _text(self, node: Node | None) -> str:
+        if node is None:
+            return ""
+        return self.source[node.start_byte : node.end_byte].decode("utf-8", errors="replace")
 
 
 def _find_declarator_identifier(node: Node) -> Node | None:
@@ -341,7 +571,7 @@ def _find_declarator_identifier(node: Node) -> Node | None:
     declarator = node.child_by_field_name("declarator")
     seen = 0
     while declarator is not None and seen < 8:
-        if declarator.type in {"identifier", "field_identifier"}:
+        if declarator.type in {"identifier", "field_identifier", "operator_name"}:
             return declarator
         nested = declarator.child_by_field_name("declarator")
         if nested is None:

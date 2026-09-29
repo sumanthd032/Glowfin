@@ -12,9 +12,9 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 
 1. **Grounding enforcement**: verifiable citations, citation validation, and an NLI-based
    grounding score on every answer. No answers from model memory.
-2. **Code-native retrieval**: tree-sitter semantic chunking, a code-aware embedding model,
-   hybrid dense + BM25 search with RRF fusion, cross-encoder reranking, and caller/callee
-   graph expansion.
+2. **Code-native retrieval**: tree-sitter chunking along the syntax tree, a code-aware embedding
+   model, dense + BM25 + exact-symbol search fused with RRF, cross-encoder reranking, and
+   callers/callees resolved through imports. Docs and config files are indexed too.
 3. **Doc-drift detection**: extracts factual claims from docs, finds the related code, and
    judges each claim against it: supported, contradicted (with the exact lines that disagree),
    or not found.

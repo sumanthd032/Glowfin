@@ -25,9 +25,57 @@ still read when the new names are absent.
 - `GLOWFIN_API_TOKEN` and `[server] allowed_hosts` / `allowed_origins` for exposing
   `glowfin serve` beyond this machine.
 - The package ships a `py.typed` marker, so type checkers pick up Glowfin's inline annotations.
+- Docs, configuration and build files are indexed alongside code (README, `docs/`,
+  `pyproject.toml`, `package.json`, Dockerfiles, Makefiles, CI workflows, `.env.example`,
+  notebooks), split into sections by heading, table, key, target or stage, so questions like
+  "how do I run the tests?" can be answered. Code still comes first for questions about
+  behaviour. Turn it off with `[index] include_docs = false`.
+- Ruby, PHP, C#, Kotlin, Swift, Bash and SQL are indexed, and TypeScript/JavaScript functions
+  written as `const f = () => {}` and React components in `.tsx` files are now recognised.
+- A repo map: files ranked by how much the rest of the code depends on them, with their key
+  definitions. Questions about how a project is organised start from its most central files.
+- `glowfin index` shows a progress bar with the time left, and `--full` forces a rebuild; the
+  web app shows the time left too.
+- A retrieval benchmark (`scripts/eval.sh`): 105 questions over Glowfin and three well-known
+  projects in Python, Go and TypeScript (requests, cobra, ky), pinned to exact commits, scored
+  without spending LLM tokens. With the changes below, the code that answers a question reaches
+  the LLM for 91% of questions (was 76%) and ranks in the top 3 for 86% (was 59%); docs and setup
+  questions went from 0 of 11 to 10 of 11.
+- Two-stage reranking: the fast reranker scores every candidate, then
+  `Alibaba-NLP/gte-reranker-modernbert-base` (trained on code) re-scores the best 10
+  (`[retrieval] reranker`, `precise_reranker`, `precise_rerank_top`). It adds about 2 s per
+  question; set `precise_reranker = ""` to skip it.
+- Any ONNX file in a model repository can be selected with `#<path>`, for example
+  `jinaai/jina-embeddings-v2-base-code#onnx/model.onnx` for full precision.
 - Code of conduct, security policy, and issue / pull-request templates.
 
 ### Changed
+- Re-indexing is incremental: only files whose content changed are parsed and embedded, and
+  the chunks of changed and deleted files are replaced. Unchanged repositories re-index in
+  seconds. Indexes built by earlier versions are rebuilt once (`glowfin index <path>`).
+- Search is rebuilt around three channels fused by rank: meaning (embeddings), exact words
+  (BM25 full-text search inside LanceDB, with identifiers split and kept whole, names boosted)
+  and exact symbol names from a symbol table. The pickled BM25 index, `rank-bm25` and `networkx`
+  are gone.
+- Chunks follow the syntax tree: a definition that fits is one chunk, a bigger class is split
+  into its header and methods, small neighbours are merged, and no line is indexed twice (code
+  used to be embedded once in its class chunk and again in each method chunk). Each chunk is
+  embedded and searched with a header naming its file and enclosing definition.
+- Graph expansion follows calls resolved through imports and the same file instead of bare
+  names (a call to `get` no longer pulls in every function called `get`), and a caller or callee
+  reaches the prompt only if the reranker finds it relevant to the question.
+- Citations name the exact definition they point into.
+- The embedder runs its 8-bit export by default: on the retrieval benchmark it finds the same
+  answers as full precision while indexing 1.4x faster in 0.6 GB less memory. Indexing a
+  repository from scratch is about 1.65x faster overall (Glowfin: 166 s to 100 s), re-indexing
+  after a one-file change takes about 2 s, and the models to download shrink from 1.3 GB to 1 GB.
+- Questions no longer spend an extra LLM call on query expansion (HyDE): the three search
+  channels find the code without it.
+- Tests and docs no longer crowd code out of the context for questions about behaviour: they
+  count less when ranking, and at most two of each reach the prompt unless the question is about
+  tests or setup.
+- Caller/callee graph expansion is off by default (`graph_expansion_hops = 0`): it found no
+  extra answers on the benchmark and cost about 0.4 s per question.
 - The local models (embedder, reranker, NLI checker) run on ONNX Runtime from their
   official ONNX exports, pinned to exact revisions, with identical results. PyTorch,
   transformers and sentence-transformers are gone: a fresh install is 650 MB instead of
@@ -68,6 +116,7 @@ still read when the new names are absent.
   support it, to stay within free-tier daily token limits.
 
 ### Fixed
+- `[index] ignore_file` was never read; a custom ignore file name now takes effect.
 - About a third of all source lines were never indexed: only functions, classes and methods
   became chunks, so module docstrings, constants, configuration tables and prompt templates
   (such as the default ignore patterns) could not be retrieved. Top-level code is now indexed

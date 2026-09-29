@@ -1,0 +1,65 @@
+"""Unit tests for question routing."""
+
+from __future__ import annotations
+
+import pytest
+
+from glowfin.retrieval.router import identifiers_in, plan_query
+
+
+def test_identifiers_in_questions() -> None:
+    assert identifiers_in("what does select_context do") == ["select_context"]
+    assert identifiers_in("How does CaseInsensitiveDict keep keys?") == ["CaseInsensitiveDict"]
+    assert identifiers_in("What does NonError.wrap do?") == ["NonError.wrap"]
+    assert identifiers_in("why does `run` fail and what does load() return") == ["run", "load"]
+    assert identifiers_in("How are redirects followed? It works.") == []
+
+
+@pytest.mark.parametrize(
+    ("question", "kind"),
+    [
+        ("how is this project structured?", "overview"),
+        ("where should I start reading the code", "overview"),
+        ("how do I run the tests before opening a pull request", "setup"),
+        ("which environment variable sets the data directory", "setup"),
+        ("what does is_loopback check", "lookup"),
+        ("how are citations validated", "code"),
+    ],
+)
+def test_question_kinds(question: str, kind: str) -> None:
+    assert plan_query(question).kind == kind
+
+
+def test_docs_count_less_for_code_questions() -> None:
+    code, setup = plan_query("how are citations validated"), plan_query("how do I install it")
+    assert code.category_weight("docs") < code.category_weight("code")
+    assert setup.category_weight("docs") == setup.category_weight("config") == 1.0
+
+
+@pytest.mark.parametrize(
+    ("path", "is_test"),
+    [
+        ("tests/test_api.py", True),
+        ("src/pkg/api_test.go", True),
+        ("test/retry.ts", True),
+        ("source/core/Ky.spec.ts", True),
+        ("src/testing_utils.py", False),
+        ("src/requests/models.py", False),
+    ],
+)
+def test_test_paths(path: str, is_test: bool) -> None:
+    from glowfin.retrieval.router import is_test_path
+
+    assert is_test_path(path) is is_test
+
+
+def test_tests_count_less_unless_the_question_is_about_tests() -> None:
+    from glowfin.ingestion.chunker import IndexChunk
+
+    def chunk(path: str) -> IndexChunk:
+        return IndexChunk(path, "f", "function", "", "", "", 1, 2, "python", 3)
+
+    behaviour = plan_query("how are retries scheduled")
+    assert behaviour.weight(chunk("tests/test_retry.py")) < behaviour.weight(chunk("src/retry.py"))
+    about_tests = plan_query("how do the retry tests fake the clock")
+    assert about_tests.weight(chunk("tests/test_retry.py")) == 1.0

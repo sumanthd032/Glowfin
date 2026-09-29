@@ -56,10 +56,11 @@ export type AskEvent =
 // --- Index SSE events --------------------------------------------------------
 
 export interface IndexProgressEvent {
-  stage: string; // "walk" | "embed" | "store" | "graph" | "done" | "error"
+  stage: string; // "scan" | "parse" | "embed" | "store" | "done" | "error"
   message: string;
   current?: number;
   total?: number;
+  eta_seconds?: number | null; // while embedding: estimated seconds left
 }
 
 // --- Drift -------------------------------------------------------------------

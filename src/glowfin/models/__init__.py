@@ -17,6 +17,7 @@ from glowfin.models.registry import (
     DEFAULT_MODELS,
     EMBEDDER,
     NLI,
+    PRECISE_RERANKER,
     RERANKER,
     ModelSpec,
     fingerprint,
@@ -31,6 +32,7 @@ __all__ = [
     "DEFAULT_MODELS",
     "EMBEDDER",
     "NLI",
+    "PRECISE_RERANKER",
     "RERANKER",
     "ModelNotAvailableError",
     "ModelSpec",
@@ -107,7 +109,9 @@ def _load_embedder(name: str, dimension: int) -> OnnxEmbedder:
     files = locate(spec)
     logger.info("Loading embedding model %s", spec.name)
     tokenizer = load_tokenizer(files, spec.max_length)
-    return OnnxEmbedder(create_session(files[spec.onnx_file]), tokenizer, dimension)
+    return OnnxEmbedder(
+        create_session(files[spec.onnx_file]), tokenizer, dimension, pooling=spec.pooling
+    )
 
 
 @lru_cache(maxsize=4)

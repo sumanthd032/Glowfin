@@ -125,6 +125,24 @@ def test_resolve_known_and_custom_models() -> None:
     assert registry.resolve("org/model", "embedder").revision == "main"
 
 
+def test_resolve_alternative_onnx_file() -> None:
+    full = registry.resolve(f"{registry.EMBEDDER.name}#onnx/model.onnx", "embedder")
+    assert full.repo_id == registry.EMBEDDER.repo_id
+    assert full.revision == registry.EMBEDDER.revision
+    assert full.max_length == registry.EMBEDDER.max_length
+    assert full.onnx_file == "onnx/model.onnx"
+    assert registry.fingerprint(full) != registry.fingerprint(registry.EMBEDDER)
+
+
+def test_embedder_cls_pooling_takes_the_first_token(tokenizer_files: dict[str, Path]) -> None:
+    tok = load_tokenizer(tokenizer_files, max_length=16)
+    model = OnnxEmbedder(
+        FakeSession(("input_ids", "attention_mask")), tok, dimension=4, pooling="cls"
+    )
+    out = model.encode(["beta gamma delta"], normalize_embeddings=False)
+    assert out[0] == pytest.approx([3.0] * 4)  # id of "beta", not the mean of 3, 4, 5
+
+
 def test_locate_without_download_reports_missing_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("huggingface_hub.try_to_load_from_cache", lambda *a, **k: None)
     with pytest.raises(store.ModelNotAvailableError, match="glowfin models pull"):

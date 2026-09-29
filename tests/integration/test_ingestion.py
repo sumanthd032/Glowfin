@@ -1,7 +1,7 @@
-"""Integration test for the full indexing pipeline.
+"""Integration tests for the indexing pipeline: artefacts, incremental updates, rebuilds.
 
-Builds a tiny fake repo, runs ``IndexingPipeline`` with a fake embedder (so no model is
-downloaded), and asserts every storage artefact was created and is queryable.
+Builds a tiny repo, runs ``IndexingPipeline`` with a fake embedder (no model download), and checks
+what lands on disk and how a re-index after edits behaves.
 """
 
 from __future__ import annotations
@@ -12,160 +12,151 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from glowfin.ingestion.bm25 import BM25Indexer
+from glowfin.config import Config
 from glowfin.ingestion.embedder import CodeEmbedder
-from glowfin.storage.graph import GraphStore
+from glowfin.ingestion.keywords import query_tokens
+from glowfin.retrieval.repomap import RepoMap
+from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import MetadataStore
-from glowfin.storage.paths import bm25_path, graph_db_path, lancedb_path, metadata_db_path
+from glowfin.storage.paths import lancedb_path, repomap_path, symbols_db_path
 from glowfin.storage.pipeline import IndexingPipeline, IndexProgress
-from glowfin.storage.vector import VectorStore
+from glowfin.storage.symbols import SymbolStore
 
 _DIM = 16
 
 
-class FakeEncoder:
-    """Deterministic encoder mapping text → a fixed-size vector via its hash."""
+class CountingEncoder:
+    """Deterministic encoder mapping text to a vector via its hash; counts what it encodes."""
+
+    def __init__(self) -> None:
+        self.encoded: list[str] = []
 
     def encode(self, sentences: list[str], **kwargs: object) -> np.ndarray:
+        self.encoded.extend(sentences)
         rows = []
         for text in sentences:
             digest = hashlib.sha256(text.encode()).digest()
-            vec = np.frombuffer(digest[:_DIM], dtype=np.uint8).astype(np.float32)
-            rows.append(vec / 255.0)
+            rows.append(np.frombuffer(digest[:_DIM], dtype=np.uint8).astype(np.float32) / 255.0)
         return np.vstack(rows)
 
 
+FILES = {
+    "auth.py": "def hash_password(pw):\n    return _digest(pw)\n\n\ndef _digest(value):\n"
+    "    return value[::-1]\n",
+    "router.py": 'def handle_route(path):\n    """Dispatch an incoming route."""\n'
+    "    return resolve(path)\n\n\ndef resolve(path):\n    return path.strip('/')\n",
+    "models.py": "class User:\n    def __init__(self, name):\n        self.name = name\n\n"
+    "    def greet(self):\n        return hash_password(self.name)\n",
+    "README.md": "# Demo\n\n## Running the tests\n\nRun `pytest` from the repository root.\n",
+}
+
+
 @pytest.fixture
-def fake_repo(tmp_path: Path) -> Path:
-    repo = tmp_path / "demo"
-    files = {
-        "auth.py": (
-            "def hash_password(pw):\n"
-            "    return _digest(pw)\n\n\n"
-            "def _digest(value):\n"
-            "    return value[::-1]\n"
-        ),
-        "router.py": (
-            "def handle_route(path):\n"
-            '    """Dispatch an incoming route."""\n'
-            "    return resolve(path)\n\n\n"
-            "def resolve(path):\n"
-            "    return path.strip('/')\n"
-        ),
-        "models.py": (
-            "class User:\n"
-            "    def __init__(self, name):\n"
-            "        self.name = name\n\n"
-            "    def greet(self):\n"
-            "        return hash_password(self.name)\n"
-        ),
-    }
-    for rel, content in files.items():
-        path = repo / rel
+def repo(tmp_path: Path) -> Path:
+    root = tmp_path / "demo"
+    for rel, content in FILES.items():
+        path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
-    return repo
+    return root
 
 
 @pytest.fixture
-def pipeline(tmp_path: Path) -> IndexingPipeline:
-    embedder = CodeEmbedder(dimension=_DIM, model=FakeEncoder())
-    return IndexingPipeline(data_dir=tmp_path / "data", embedder=embedder)
+def encoder() -> CountingEncoder:
+    return CountingEncoder()
 
 
-def test_pipeline_runs_and_reports_summary(
-    pipeline: IndexingPipeline, fake_repo: Path
-) -> None:
+@pytest.fixture
+def pipeline(tmp_path: Path, encoder: CountingEncoder) -> IndexingPipeline:
+    embedder = CodeEmbedder(dimension=_DIM, model=encoder)
+    config = Config(data_dir=tmp_path / "data")  # type: ignore[call-arg]
+    return IndexingPipeline(data_dir=tmp_path / "data", config=config, embedder=embedder)
+
+
+def test_first_index_writes_every_artefact(pipeline: IndexingPipeline, repo: Path) -> None:
     events: list[IndexProgress] = []
-    result = pipeline.index(fake_repo, name="demo", on_progress=events.append)
+    result = pipeline.index(repo, name="demo", on_progress=events.append)
+    data = pipeline.data_dir
 
-    assert result.num_files == 3
-    assert result.num_chunks > 0
+    assert result.full_rebuild
+    assert result.num_files == 4
     assert result.languages == ["python"]
-    # Progress callback fired through the expected stages.
-    stages = {e.stage for e in events}
-    assert {"walk", "embed", "store", "graph", "done"} <= stages
+    assert lancedb_path(data, result.repo_id).is_dir()
+    assert symbols_db_path(data, result.repo_id).is_file()
+    assert RepoMap.load(repomap_path(data, result.repo_id)) is not None
+    assert events[0].stage == "scan" and events[-1].stage == "done"
+    assert any(e.stage == "embed" and e.total for e in events)
+
+    record = MetadataStore(data).get_repo(result.repo_id)
+    assert record is not None and record.status == "ready" and record.index_settings
+    assert {f.path for f in MetadataStore(data).list_files(result.repo_id)} == set(FILES)
 
 
-def test_lancedb_created_and_searchable(
-    pipeline: IndexingPipeline, fake_repo: Path, tmp_path: Path
+def test_keyword_search_and_docs_are_indexed(pipeline: IndexingPipeline, repo: Path) -> None:
+    result = pipeline.index(repo, name="demo")
+    store = ChunkStore(result.repo_id, pipeline.data_dir)
+    assert store.has_keyword_index()
+    hits = store.search_keywords(query_tokens("where is hashPassword defined"), top_k=3)
+    assert hits[0].symbol_name.startswith("hash_password")
+    docs = store.search_keywords(query_tokens("running the tests"), top_k=3)
+    assert docs[0].file_path == "README.md" and docs[0].category == "docs"
+
+
+def test_symbols_link_calls_across_files(pipeline: IndexingPipeline, repo: Path) -> None:
+    result = pipeline.index(repo, name="demo")
+    table = SymbolStore(result.repo_id, pipeline.data_dir).load()
+    greet = next(d for d in table.defs if d.name == "greet")
+    hashing = next(d for d in table.defs if d.name == "hash_password")
+    assert hashing.chunk_id in table.callees(greet.chunk_id)  # type: ignore[arg-type]
+
+
+def test_unchanged_reindex_does_no_work(
+    pipeline: IndexingPipeline, repo: Path, encoder: CountingEncoder
 ) -> None:
-    result = pipeline.index(fake_repo, name="demo")
-    data_dir = tmp_path / "data"
-
-    assert lancedb_path(data_dir, result.repo_id).exists()
-    store = VectorStore(result.repo_id, data_dir)
-    assert store.count() == result.num_chunks
-
-    # A query vector returns chunks (order by similarity; just assert we get results back).
-    query = pipeline.embedder.embed_query("handle route")
-    hits = store.search(query, top_k=3)
-    assert hits
-    assert all(h.language == "python" for h in hits)
+    first = pipeline.index(repo, name="demo")
+    encoder.encoded.clear()
+    again = pipeline.index(repo)
+    assert again.repo_id == first.repo_id  # same path, same repo: no duplicate
+    assert not again.full_rebuild
+    assert (again.changed_files, again.removed_files, again.embedded_chunks) == (0, 0, 0)
+    assert encoder.encoded == []
+    assert again.num_chunks == first.num_chunks
+    assert len(MetadataStore(pipeline.data_dir).list_repos()) == 1
 
 
-def test_sqlite_metadata_written(
-    pipeline: IndexingPipeline, fake_repo: Path, tmp_path: Path
+def test_editing_one_file_reindexes_only_that_file(
+    pipeline: IndexingPipeline, repo: Path, encoder: CountingEncoder
 ) -> None:
-    result = pipeline.index(fake_repo, name="demo")
-    data_dir = tmp_path / "data"
+    first = pipeline.index(repo, name="demo")
+    (repo / "router.py").write_text("def handle_route(path):\n    return route_v2(path)\n")
+    (repo / "auth.py").unlink()
+    (repo / "billing.py").write_text("def charge(amount):\n    return amount * 100\n")
+    encoder.encoded.clear()
 
-    assert metadata_db_path(data_dir).is_file()
-    store = MetadataStore(data_dir)
-    repo = store.get_repo(result.repo_id)
-    assert repo is not None
-    assert repo.status == "ready"
-    assert repo.num_files == 3
-    assert repo.num_chunks == result.num_chunks
+    result = pipeline.index(repo)
+    assert not result.full_rebuild
+    assert (result.changed_files, result.removed_files) == (2, 1)
+    assert all("auth.py" not in text for text in encoder.encoded)
 
-    files = store.list_files(result.repo_id)
-    assert {f.path for f in files} == {"auth.py", "router.py", "models.py"}
-    assert all(len(f.content_hash) == 64 for f in files)
+    store = ChunkStore(first.repo_id, pipeline.data_dir)
+    files = {c.file_path for c in store.search_keywords(["route", "charge", "digest"], top_k=20)}
+    assert "auth.py" not in files
+    assert {"router.py", "billing.py"} <= files
+    bodies = [c.body for c in store.search_keywords(["route"], top_k=20)]
+    assert not any("resolve(path)" in body for body in bodies), "old version must be gone"
+    assert not SymbolStore(first.repo_id, pipeline.data_dir).load().lookup("hash_password")
 
 
-def test_bm25_index_persisted_and_searchable(
-    pipeline: IndexingPipeline, fake_repo: Path, tmp_path: Path
+def test_changed_chunk_settings_force_a_rebuild(
+    pipeline: IndexingPipeline, repo: Path, tmp_path: Path, encoder: CountingEncoder
 ) -> None:
-    result = pipeline.index(fake_repo, name="demo")
-    data_dir = tmp_path / "data"
-
-    path = bm25_path(data_dir, result.repo_id)
-    assert path.is_file()
-    bm25 = BM25Indexer.load(path)
-    hits = bm25.search("handle route", top_k=5)
-    assert hits, "BM25 should return results for 'handle route'"
-
-
-def test_symbol_graph_persisted_with_edges(
-    pipeline: IndexingPipeline, fake_repo: Path, tmp_path: Path
-) -> None:
-    result = pipeline.index(fake_repo, name="demo")
-    data_dir = tmp_path / "data"
-
-    assert graph_db_path(data_dir, result.repo_id).is_file()
-    store = GraphStore(result.repo_id, data_dir)
-    graph = store.load()
-    assert graph.number_of_nodes() == result.num_chunks
-    # handle_route calls resolve → there should be at least one "calls" edge.
-    calls = [d for _, _, d in graph.edges(data=True) if d["type"] == "calls"]
-    assert calls
-
-    # get_neighbours returns connected chunks for a node that has edges.
-    connected = next(
-        n
-        for n in graph.nodes
-        if list(graph.successors(n)) or list(graph.predecessors(n))
+    pipeline.index(repo, name="demo")
+    config = Config(data_dir=tmp_path / "data")  # type: ignore[call-arg]
+    config.index.max_chunk_tokens = 256
+    resized = IndexingPipeline(
+        data_dir=tmp_path / "data",
+        config=config,
+        embedder=CodeEmbedder(dimension=_DIM, model=encoder),
     )
-    assert store.get_neighbours(connected, hops=1)
-
-
-def test_reindex_is_idempotent(
-    pipeline: IndexingPipeline, fake_repo: Path, tmp_path: Path
-) -> None:
-    first = pipeline.index(fake_repo, name="demo")
-    second = pipeline.index(fake_repo, repo_id=first.repo_id, name="demo")
-    data_dir = tmp_path / "data"
-
-    # Re-indexing the same repo must not duplicate rows.
-    store = VectorStore(first.repo_id, data_dir)
-    assert store.count() == second.num_chunks == first.num_chunks
+    assert resized.index(repo).full_rebuild
+    assert pipeline.index(repo, full=True).full_rebuild

@@ -78,11 +78,23 @@ class IndexConfig(BaseModel):
             "c",
             "cpp",
             "java",
+            "ruby",
+            "php",
+            "csharp",
+            "kotlin",
+            "swift",
+            "bash",
+            "sql",
         ]
     )
+    # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
+    # Makefile, CI workflows, notebooks) so setup questions can be answered. Code is still
+    # preferred for questions about behaviour.
+    include_docs: bool = True
     embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
     max_chunk_tokens: int = Field(default=512, gt=0)
-    chunk_overlap_tokens: int = Field(default=64, ge=0)
+    # Lines repeated between consecutive windows of a definition too long for one chunk.
+    chunk_overlap_tokens: int = Field(default=0, ge=0)
     ignore_file: str = ".glowfinignore"
 
 
@@ -92,7 +104,15 @@ class RetrievalConfig(BaseModel):
     top_k_dense: int = Field(default=20, gt=0)
     top_k_bm25: int = Field(default=20, gt=0)
     top_k_rerank: int = Field(default=8, gt=0)
-    graph_expansion_hops: int = Field(default=1, ge=0)
+    # Reranking runs in two stages: `reranker` scores every candidate quickly, then
+    # `precise_reranker` (slower, more accurate) re-scores the best `precise_rerank_top`.
+    # Set `precise_reranker = ""` to skip the second stage.
+    reranker: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    precise_reranker: str = "Alibaba-NLP/gte-reranker-modernbert-base"
+    precise_rerank_top: int = Field(default=10, ge=1)
+    # Add the callers and callees of the top candidates before reranking (1) or not (0). Off by
+    # default: it didn't find more answers on the retrieval benchmark and costs ~0.4 s/question.
+    graph_expansion_hops: int = Field(default=0, ge=0)
     # Upper bound on code sent to the LLM per question. Keeps a question (plus a retry) inside
     # free-tier tokens-per-minute limits; raise it for larger-context paid models.
     max_context_tokens: int = Field(default=3000, ge=500)

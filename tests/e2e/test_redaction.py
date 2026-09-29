@@ -51,6 +51,7 @@ async def test_secrets_are_masked_for_hosted_backends_only(
         config,
         embedder=CodeEmbedder(dimension=_DIM, model=FakeEncoder()),
         reranker=CrossEncoderReranker(model=FakeCrossEncoder()),
+        precise_reranker=CrossEncoderReranker(model=FakeCrossEncoder()),
         scorer=GroundingScorer(model=FakeNLI()),
         llm_factory=lambda: llm,
     )

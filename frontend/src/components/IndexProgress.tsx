@@ -8,13 +8,19 @@ import { useEventStream, type SSEFrame } from "../hooks/useSSE";
 import type { IndexProgressEvent } from "../lib/types";
 
 const STAGE_LABEL: Record<string, string> = {
-  walk: "Scanning",
+  scan: "Scanning files",
+  parse: "Reading code",
   embed: "Embedding",
-  store: "Storing vectors",
-  graph: "Building symbol graph",
+  store: "Writing index",
   done: "Complete",
   error: "Failed",
 };
+
+function formatEta(seconds: number): string {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s left`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 60 ? `about ${minutes} min left` : `about ${Math.round(minutes / 60)} h left`;
+}
 
 export function IndexProgress({ repoId, name }: { repoId: string; name: string }) {
   const [event, setEvent] = useState<IndexProgressEvent | null>(null);
@@ -52,6 +58,9 @@ export function IndexProgress({ repoId, name }: { repoId: string; name: string }
         </div>
         {event.message && (
           <p className="mt-1 truncate font-mono text-xs text-text-secondary">{event.message}</p>
+        )}
+        {event.eta_seconds != null && event.eta_seconds > 0 && (
+          <p className="mt-1 text-xs text-text-secondary">{formatEta(event.eta_seconds)}</p>
         )}
       </div>
     </>

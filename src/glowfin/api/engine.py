@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -24,6 +25,7 @@ from glowfin.drift.reporter import DriftReporter
 from glowfin.generation.llm import create_llm_client
 from glowfin.generation.prompt import (
     NOT_FOUND_MARKER,
+    ContextExcerpt,
     build_system_prompt,
     build_user_message,
     select_context,
@@ -37,17 +39,18 @@ from glowfin.generation.validator import (
     parse_citations,
     split_answer,
 )
-from glowfin.ingestion.bm25 import BM25Indexer
 from glowfin.ingestion.embedder import CodeEmbedder
-from glowfin.models import EMBEDDER, embedder_fingerprint, fingerprint
+from glowfin.models import embedder_fingerprint
 from glowfin.retrieval.expander import GraphExpander
 from glowfin.retrieval.hybrid import HybridRetriever
+from glowfin.retrieval.repomap import RepoMap
 from glowfin.retrieval.reranker import CrossEncoderReranker
-from glowfin.storage.graph import GraphStore
+from glowfin.retrieval.router import QueryPlan, is_test_path, plan_query
+from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRecord
-from glowfin.storage.paths import bm25_path, embedding_cache_dir
+from glowfin.storage.paths import embedding_cache_dir, repomap_path, symbols_db_path
 from glowfin.storage.pipeline import IndexingPipeline
-from glowfin.storage.vector import VectorStore
+from glowfin.storage.symbols import SymbolStore, SymbolTable
 from glowfin.utils.cache import DiskCache
 from glowfin.utils.logger import get_logger
 
@@ -80,26 +83,37 @@ class AppState:
     reranker: CrossEncoderReranker
     scorer: GroundingScorer
     llm_factory: LLMFactory
+    precise_reranker: CrossEncoderReranker | None = None
     index_queues: dict[str, asyncio.Queue[dict[str, Any]]] = field(default_factory=dict)
+    # repo id -> (symbols.db modification time, loaded table); reloaded after a re-index.
+    _symbols: dict[str, tuple[float, SymbolTable]] = field(default_factory=dict)
 
     @property
     def data_dir(self) -> Any:
         return self.config.data_dir
 
+    def symbol_table(self, repo_id: str) -> SymbolTable | None:
+        """The repo's symbol table, loaded once per index build."""
+        path = symbols_db_path(self.data_dir, repo_id)
+        try:
+            stamp = path.stat().st_mtime
+        except OSError:
+            return None
+        cached = self._symbols.get(repo_id)
+        if cached is None or cached[0] != stamp:
+            cached = (stamp, SymbolStore(repo_id, self.data_dir).load())
+            self._symbols[repo_id] = cached
+        return cached[1]
+
     def build_retriever(
         self, repo_id: str, llm_client: BaseLLMClient | None = None
     ) -> HybridRetriever:
         return HybridRetriever(
-            vector_store=VectorStore(repo_id, self.data_dir),
-            bm25_indexer=BM25Indexer.load(bm25_path(self.data_dir, repo_id)),
+            store=ChunkStore(repo_id, self.data_dir),
             embedder=self.embedder,
+            symbols=self.symbol_table(repo_id),
             llm_client=llm_client,
             config=self.config,
-        )
-
-    def build_expander(self, repo_id: str) -> GraphExpander:
-        return GraphExpander(
-            GraphStore(repo_id, self.data_dir), VectorStore(repo_id, self.data_dir)
         )
 
 
@@ -110,6 +124,7 @@ def build_state(
     reranker: CrossEncoderReranker | None = None,
     scorer: GroundingScorer | None = None,
     llm_factory: LLMFactory | None = None,
+    precise_reranker: CrossEncoderReranker | None = None,
 ) -> AppState:
     """Construct an :class:`AppState`, defaulting to real (lazily-loaded) models."""
     config = config or get_config()
@@ -117,7 +132,11 @@ def build_state(
         model_name=config.index.embedding_model,
         cache=DiskCache(embedding_cache_dir(config.data_dir), namespace="embeddings"),
     )
-    reranker = reranker or CrossEncoderReranker()
+    reranker = reranker or CrossEncoderReranker(config.retrieval.reranker)
+    if precise_reranker is None and config.retrieval.precise_reranker:
+        precise_reranker = CrossEncoderReranker(
+            config.retrieval.precise_reranker, max_chars=PRECISE_RERANK_CHARS
+        )
     scorer = scorer or GroundingScorer()
     llm_factory = llm_factory or (lambda: create_llm_client(config))
     return AppState(
@@ -128,14 +147,27 @@ def build_state(
         reranker=reranker,
         scorer=scorer,
         llm_factory=llm_factory,
+        precise_reranker=precise_reranker,
     )
 
 
-def _match_symbol(file: str, start: int, chunks: list[IndexChunk]) -> str | None:
-    """Find the symbol of the chunk a citation falls within, for the citation event."""
+def _match_symbol(
+    file: str, start: int, chunks: list[IndexChunk], symbols: SymbolTable | None = None
+) -> str | None:
+    """The definition a citation points into, for the citation event.
+
+    The innermost definition containing the cited line wins (a method rather than its class, one
+    function of a chunk that holds several); without a symbol table, the chunk's own name.
+    """
+    if symbols is not None:
+        enclosing = [
+            d for d in symbols.defs_in(file) if d.start <= start <= d.end and d.kind != "module"
+        ]
+        if enclosing:
+            return min(enclosing, key=lambda d: d.end - d.start).qualified_name
     for chunk in chunks:
         if chunk.file_path == file and chunk.start_line <= start <= chunk.end_line:
-            return chunk.symbol_name or None
+            return chunk.qualified_name or None
     return None
 
 
@@ -154,12 +186,6 @@ class IndexOutdatedError(RuntimeError):
     """The repository's index must be rebuilt before it can answer (message is user-facing)."""
 
 
-# Indexes built before index versioning existed (RepoLens 0.1) used the PyTorch export of the
-# default embedder. Its ONNX fp32 export produces the same vectors, so those indexes remain valid
-# exactly when that export is the configured embedder.
-LEGACY_EMBEDDER = fingerprint(EMBEDDER)
-
-
 def _model_label(model_fingerprint: str) -> str:
     name, _, rest = model_fingerprint.partition("@")
     return f"{name} (8-bit)" if "quant" in rest or "int8" in rest else name
@@ -170,9 +196,14 @@ def index_problem(state: AppState, repo: RepoRecord) -> str | None:
     rebuild = f"Rebuild it with: glowfin index {repo.source}"
     if repo.index_version > INDEX_FORMAT_VERSION:
         return f"{repo.name} was indexed by a newer Glowfin release. Upgrade Glowfin, or {rebuild[0].lower()}{rebuild[1:]}"
-    built_with = repo.embedder or LEGACY_EMBEDDER
+    if repo.index_version < INDEX_FORMAT_VERSION and repo.status == "ready":
+        return (
+            f"{repo.name} was indexed by an older Glowfin release, before search was upgraded. "
+            f"{rebuild}"
+        )
+    built_with = repo.embedder
     current = embedder_fingerprint(state.config.index.embedding_model)
-    if built_with != current:
+    if built_with and built_with != current:
         return (
             f"{repo.name} was indexed with a different embedding model "
             f"({_model_label(built_with)}, now {_model_label(current)}), so its vectors can't be "
@@ -217,6 +248,136 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     return ("The language model is currently unavailable. Please try again.", "llm_error")
 
 
+@dataclass
+class RetrievedContext:
+    """What retrieval found for a question.
+
+    ``candidates`` are the first-stage hits, ``chunks`` the reranked and expanded chunks in
+    rank order, and ``excerpts`` the part of them that fits the prompt budget (what the LLM sees).
+    """
+
+    candidates: list[IndexChunk]
+    chunks: list[IndexChunk]
+    excerpts: list[ContextExcerpt]
+    plan: QueryPlan | None = None
+
+
+async def retrieve_context(
+    state: AppState, repo_id: str, query: str, llm: BaseLLMClient | None = None
+) -> RetrievedContext:
+    """Find the code that answers ``query``: hybrid search, rerank, graph expansion, budget.
+
+    ``ask`` and the retrieval benchmark both go through here, so the benchmark measures exactly
+    what users get. ``llm`` enables query expansion (HyDE); without it no tokens are spent.
+    """
+    retrieval = state.config.retrieval
+    plan = plan_query(query)
+    retriever = state.build_retriever(repo_id, llm_client=llm)
+    candidates = await retriever.retrieve(query, top_k=retrieval.top_k_dense, plan=plan)
+    pool = list(candidates)
+    if candidates and retrieval.graph_expansion_hops > 0 and retriever.symbols is not None:
+        expander = GraphExpander(retriever.symbols, retriever.store)
+        pool += await asyncio.to_thread(expander.neighbours, candidates)
+    if plan.kind == "overview":
+        pool = _merge_unique(await asyncio.to_thread(_overview_chunks, state, repo_id), pool)
+    chunks: list[IndexChunk] = []
+    if pool:
+        chunks = await asyncio.to_thread(_rerank, state, query, pool, plan)
+    excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens) if chunks else []
+    return RetrievedContext(candidates=candidates, chunks=chunks, excerpts=excerpts, plan=plan)
+
+
+# Reranker scores are logits; a chunk's weight for the question (docs and tests count less for
+# questions about behaviour) shifts its score by RERANK_PRIOR * ln(weight): -1.4 at weight 0.5.
+RERANK_PRIOR = 2.0
+# For questions about behaviour, at most this many docs/config chunks and this many test chunks
+# make the final selection, however well they match: the rest of the context is code.
+SUPPORTING_CAP = 2
+
+
+# The precise reranker reads this much of each chunk: its header, signature, doc comment and the
+# start of the body carry the signal, and the cost grows with the length.
+PRECISE_RERANK_CHARS = 1000
+
+
+def _rerank(
+    state: AppState, query: str, pool: list[IndexChunk], plan: QueryPlan
+) -> list[IndexChunk]:
+    """Order ``pool`` for ``query`` and keep the best ``top_k_rerank``.
+
+    The fast reranker scores everything; the precise one, when configured, re-scores the best
+    few. Both scores get the question's prior for each kind of chunk.
+    """
+    retrieval = state.config.retrieval
+    ranked = _by_prior(state.reranker.rerank_with_scores(query, pool, len(pool)), plan)
+    if state.precise_reranker is not None:
+        head, tail = ranked[: retrieval.precise_rerank_top], ranked[retrieval.precise_rerank_top :]
+        rescored = state.precise_reranker.rerank_with_scores(query, head, len(head))
+        ranked = _by_prior(rescored, plan) + tail
+    return _apply_prior([(c, 0.0) for c in ranked], plan, retrieval.top_k_rerank, prior=False)
+
+
+def _by_prior(scored: list[tuple[IndexChunk, float]], plan: QueryPlan) -> list[IndexChunk]:
+    adjusted = [
+        (chunk, score + RERANK_PRIOR * math.log(max(plan.weight(chunk), 1e-3)))
+        for chunk, score in scored
+    ]
+    adjusted.sort(key=lambda pair: pair[1], reverse=True)
+    return [chunk for chunk, _ in adjusted]
+
+
+def _apply_prior(
+    scored: list[tuple[IndexChunk, float]],
+    plan: QueryPlan,
+    top_k: int,
+    *,
+    prior: bool = True,
+) -> list[IndexChunk]:
+    """The ``top_k`` reranked chunks after the question's prior for each kind of chunk.
+
+    With ``prior=False`` the chunks are already in order and only the cap applies.
+    """
+    ranked = _by_prior(scored, plan) if prior else [chunk for chunk, _ in scored]
+    if plan.kind not in {"code", "lookup"} or SUPPORTING_CAP < 0:
+        return ranked[:top_k]
+    chosen: list[IndexChunk] = []
+    held_back: list[IndexChunk] = []
+    docs = tests = 0
+    for chunk in ranked:
+        if chunk.category != "code":
+            docs += 1
+            if docs > SUPPORTING_CAP:
+                held_back.append(chunk)
+                continue
+        elif not plan.about_tests and is_test_path(chunk.file_path):
+            tests += 1
+            if tests > SUPPORTING_CAP:
+                held_back.append(chunk)
+                continue
+        chosen.append(chunk)
+    return (chosen + held_back)[:top_k]
+
+
+def _merge_unique(first: list[IndexChunk], rest: list[IndexChunk]) -> list[IndexChunk]:
+    seen = {c.chunk_id for c in first}
+    return first + [c for c in rest if c.chunk_id not in seen]
+
+
+_OVERVIEW_FILES = 6
+
+
+def _overview_chunks(state: AppState, repo_id: str) -> list[IndexChunk]:
+    """The README's opening and the opening chunks of the repo map's most central files."""
+    repo_map = RepoMap.load(repomap_path(state.data_dir, repo_id))
+    if repo_map is None:
+        return []
+    files = [
+        f.path for f in repo_map.files if "/" not in f.path and f.path.lower().startswith("readme")
+    ][:1]
+    files += repo_map.top_files(_OVERVIEW_FILES)
+    return ChunkStore(repo_id, state.data_dir).first_chunks(files)
+
+
 async def answer_events(
     state: AppState, repo: RepoRecord, query: str
 ) -> AsyncIterator[dict[str, str]]:
@@ -236,15 +397,10 @@ async def answer_events(
         logger.warning("LLM unavailable for ask: %s", exc)
         yield sse("error", {"message": message, "type": etype})
         return
-    retrieval = state.config.retrieval
-    retriever = state.build_retriever(repo.id, llm_client=llm)
-
-    chunks = await retriever.retrieve(query, top_k=retrieval.top_k_dense)
-    if chunks:
-        chunks = await asyncio.to_thread(
-            state.reranker.rerank, query, chunks, retrieval.top_k_rerank
-        )
-        chunks = state.build_expander(repo.id).expand(chunks, hops=retrieval.graph_expansion_hops)
+    # No HyDE: on the retrieval benchmark the three search channels find the code without it,
+    # and it costs an LLM call per question.
+    context = await retrieve_context(state, repo.id, query)
+    chunks, excerpts = context.chunks, context.excerpts
     if not chunks:
         yield sse(
             "error",
@@ -252,7 +408,6 @@ async def answer_events(
         )
         return
 
-    excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens)
     if redacts_secrets(state):
         excerpts, masked = redact_excerpts(excerpts)
         if masked:
@@ -304,6 +459,7 @@ async def answer_events(
         return
 
     citations = parse_citations(answer)
+    symbols = state.symbol_table(repo.id)
     for token in _TOKEN_RE.findall(answer):
         yield sse("token", {"text": token})
     for cit in citations:
@@ -313,7 +469,7 @@ async def answer_events(
                 "file": cit.file,
                 "start": cit.start,
                 "end": cit.end,
-                "symbol": _match_symbol(cit.file, cit.start, chunks),
+                "symbol": _match_symbol(cit.file, cit.start, chunks, symbols),
             },
         )
     await nli_ready
@@ -358,6 +514,7 @@ def _drift_checker(state: AppState, repo: RepoRecord, llm: BaseLLMClient) -> Dri
         state.scorer,
         top_k=state.config.retrieval.top_k_rerank,
         reranker=state.reranker,
+        relevance_threshold=state.reranker.relevance_threshold,
         llm=llm,
         redact_secrets=redacts_secrets(state),
     )

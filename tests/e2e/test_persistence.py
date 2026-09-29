@@ -94,7 +94,7 @@ async def test_index_records_format_and_embedder(tmp_path: Path) -> None:
 
 
 def test_reindexing_a_path_rebuilds_the_same_repo(tmp_path: Path) -> None:
-    from glowfin.storage.vector import VectorStore
+    from glowfin.storage.chunks import ChunkStore
 
     state = make_state(tmp_path, _GROUNDED)
     repo_id = index_demo(state, tmp_path)
@@ -113,11 +113,12 @@ def test_reindexing_a_path_rebuilds_the_same_repo(tmp_path: Path) -> None:
     assert [r.id for r in state.metadata.list_repos()] == [repo_id]
     assert state.metadata.get_conversation("c1") is not None
     # Chunks of the old code are gone: the table holds exactly the new chunks.
-    assert VectorStore(repo_id, state.data_dir).count() == rebuilt.num_chunks
+    assert ChunkStore(repo_id, state.data_dir).count() == rebuilt.num_chunks
 
-    # A rebuild that finds no code at all must not leave the previous build behind either.
+    # A rebuild that finds nothing at all must not leave the previous build behind either.
     (tmp_path / "demo" / "router.py").unlink()
+    (tmp_path / "demo" / "README.md").unlink()
     emptied = state.pipeline.index(tmp_path / "demo")
     assert emptied.num_chunks == 0
-    assert VectorStore(repo_id, state.data_dir).count() == 0
+    assert ChunkStore(repo_id, state.data_dir).count() == 0
     assert state.metadata.list_files(repo_id) == []

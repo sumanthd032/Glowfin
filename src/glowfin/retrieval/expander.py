@@ -1,10 +1,10 @@
-"""Symbol-graph expander.
+"""Graph neighbours: the callers and callees of the best candidates.
 
-Retrieval and reranking find the chunks that *match* a query, but understanding code often
-requires its neighbourhood: the functions a matched function calls, and the ones that call it.
-:class:`GraphExpander` pulls those 1-hop neighbours from the persisted symbol graph and fetches
-their chunks from the vector store, so the generator sees callers and callees alongside the
-primary hits. The result is deduplicated and capped so expansion never floods the prompt.
+Understanding code often needs its neighbourhood: what a matched function calls and what calls
+it. :class:`GraphExpander` looks those up in the symbol table (calls resolved through the same
+file and imports, never by a bare common name) for the top first-stage candidates and returns
+their chunks. They join the candidates *before* reranking, so a neighbour reaches the prompt only
+if the reranker also finds it relevant to the question.
 """
 
 from __future__ import annotations
@@ -15,50 +15,44 @@ from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from glowfin.ingestion.chunker import IndexChunk
-    from glowfin.storage.graph import GraphStore
-    from glowfin.storage.vector import VectorStore
+    from glowfin.storage.chunks import ChunkStore
+    from glowfin.storage.symbols import SymbolTable
 
 logger = get_logger("retrieval.expander")
 
-DEFAULT_MAX_TOTAL = 12
+DEFAULT_SEEDS = 5
+DEFAULT_PER_SEED = 3
+DEFAULT_LIMIT = 15
 
 
 class GraphExpander:
-    """Augments retrieved chunks with their graph neighbours (callers/callees)."""
+    """Finds the chunks around retrieved chunks in the call graph."""
 
-    def __init__(self, graph_store: GraphStore, vector_store: VectorStore) -> None:
-        self.graph_store = graph_store
-        self.vector_store = vector_store
+    def __init__(self, symbols: SymbolTable, store: ChunkStore) -> None:
+        self.symbols = symbols
+        self.store = store
 
-    def expand(
+    def neighbours(
         self,
         chunks: list[IndexChunk],
-        hops: int = 1,
-        max_total: int = DEFAULT_MAX_TOTAL,
+        *,
+        seeds: int | None = None,
+        per_seed: int | None = None,
+        limit: int | None = None,
     ) -> list[IndexChunk]:
-        """Return ``chunks`` followed by their neighbours, deduplicated and capped.
-
-        The original chunks always come first and are never dropped; neighbour chunks fill the
-        remaining slots up to ``max_total`` (in graph-traversal order). With ``hops < 1`` or no
-        room left, the input is returned unchanged (truncated to ``max_total``).
-        """
-        result = list(chunks[:max_total])
-        seen = {c.chunk_id for c in result}
-        if hops < 1 or len(result) >= max_total:
-            return result
-
-        neighbour_ids: list[str] = []
-        for chunk in chunks:
-            for neighbour_id in self.graph_store.get_neighbours(chunk.chunk_id, hops=hops):
-                if neighbour_id not in seen:
-                    seen.add(neighbour_id)
-                    neighbour_ids.append(neighbour_id)
-
-        if not neighbour_ids:
-            return result
-
-        room = max_total - len(result)
-        added = self.vector_store.get_by_ids(neighbour_ids[:room])
-        result.extend(added)
-        logger.debug("Graph expansion added %d neighbour chunks", len(added))
-        return result
+        """Callees and callers of the first ``seeds`` chunks that aren't in ``chunks`` already."""
+        seeds = DEFAULT_SEEDS if seeds is None else seeds
+        per_seed = DEFAULT_PER_SEED if per_seed is None else per_seed
+        limit = DEFAULT_LIMIT if limit is None else limit
+        seen = {c.chunk_id for c in chunks}
+        ids: list[str] = []
+        for chunk in chunks[:seeds]:
+            related = self.symbols.callees(chunk.chunk_id, per_seed)
+            related += self.symbols.callers(chunk.chunk_id, per_seed)
+            for chunk_id in related:
+                if chunk_id not in seen:
+                    seen.add(chunk_id)
+                    ids.append(chunk_id)
+        found = self.store.get_by_ids(ids[:limit]) if ids else []
+        logger.debug("Graph expansion found %d neighbour chunks", len(found))
+        return found

@@ -73,6 +73,7 @@ def make_state(tmp_path: Path, llm_text: str) -> AppState:
         config,
         embedder=CodeEmbedder(dimension=_DIM, model=FakeEncoder()),
         reranker=CrossEncoderReranker(model=FakeCrossEncoder()),
+        precise_reranker=CrossEncoderReranker(model=FakeCrossEncoder()),
         scorer=GroundingScorer(model=FakeNLI()),
         llm_factory=lambda: FakeLLM(llm_text),
     )

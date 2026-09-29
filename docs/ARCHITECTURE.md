@@ -20,12 +20,12 @@ flowchart TB
 
         subgraph Ingest["Ingestion (index time)"]
             direction LR
-            ING["walker → parser → chunker →<br/>graph → embedder + BM25"]
+            ING["walker → parser / doc splitter → chunker →<br/>embedder + keywords + symbol table"]
         end
 
         subgraph Retrieve["Retrieval (query time)"]
             direction LR
-            RET["hybrid (dense + BM25) → RRF →<br/>reranker → graph expander"]
+            RET["router → dense + keywords + symbols →<br/>RRF + graph neighbours → reranker"]
         end
 
         subgraph Gen["Generation + Verification"]
@@ -41,9 +41,9 @@ flowchart TB
 
     subgraph Storage["💾 Local storage: ~/.glowfin/&lt;repo_id&gt;/"]
         direction LR
-        Lance[("LanceDB<br/>vectors")]
-        BM[("BM25 index<br/>pickle")]
-        SQLite[("SQLite<br/>metadata + graph")]
+        Lance[("LanceDB<br/>chunks · vectors · full-text")]
+        Symbols[("SQLite<br/>symbols + repo map")]
+        SQLite[("SQLite<br/>metadata")]
     end
 
     Server --> Ingest
@@ -89,111 +89,143 @@ All long-running operations use Server-Sent Events (SSE) via `sse-starlette`:
 
 ## Layer 2: Ingestion Pipeline
 
-All ingestion is managed through `src/glowfin/ingestion/`. The pipeline is run in a background
-task; progress is streamed to the frontend via SSE.
+All ingestion is managed through `src/glowfin/ingestion/` and driven by
+`storage/pipeline.py`. The pipeline runs in a background task; progress (with an estimated time
+left while embedding) is streamed to the CLI progress bar and to the frontend via SSE.
+
+Re-indexing is incremental: each file's content hash is compared with the one stored last time,
+and only new or changed files are parsed, chunked and embedded; the rows of changed and deleted
+files are replaced. A full rebuild happens only when the index format, the embedding model or the
+chunking settings change, or with `glowfin index --full`.
 
 ### walker.py: Git walker
 - In a git checkout, lists candidate files with `git ls-files --cached --others
   --exclude-standard`, so `.gitignore`, nested ignore files and `.git/info/exclude` apply;
   outside git it walks the filesystem
-- Applies `.glowfinignore` patterns (plus built-in defaults) via `utils/ignore.py` before any
-  file is read
-- Skips binary files, files over 1 MB, and minified or generated files (any line over 2,000
-  characters)
-- Yields `(file_path, language, content)` tuples
+- Applies the ignore file (`[index] ignore_file`, default `.glowfinignore`) plus built-in
+  defaults (dependencies, build output, generated code, lock files) before any file is read
+- Yields code in the configured languages and, with `[index] include_docs` (default on), docs,
+  configuration and build files: Markdown/RST, TOML/YAML/JSON/INI, Dockerfiles, Makefiles,
+  `.env.example`, READMEs and notebooks
+- Skips binary files, files over 1 MB (256 KB for docs and config), and minified or generated
+  files (any line over 2,000 characters)
 
-### parser.py: Tree-sitter AST parser
-- Loads the appropriate tree-sitter grammar for each language (auto-detected by extension)
-- Supported: Python, Go, JavaScript, TypeScript, Rust, C, C++, Java
-- Parses the file into an AST and walks it to extract semantic units:
-  - Functions / methods (with signature, docstring, body)
-  - Classes / structs / interfaces (the whole class, plus each method as its own chunk)
-  - `module` chunks for top-level code outside every symbol: module docstrings, constants,
-    configuration tables and prompt templates (about a third of a typical file)
-- Returns `List[ParsedChunk]` where each chunk has: `file_path`, `symbol_name`, `symbol_type`,
-  `signature`, `docstring`, `body`, `start_line`, `end_line`, `language`
+### parser.py: Tree-sitter parser
+- One parse per file returns a `ParsedFile`: the **definitions** as a tree (name, kind, line span,
+  signature, doc comment, enclosing definition), every **call site** (name and what it was called
+  on) and the **imports** (local name, module, imported name)
+- Languages: Python, Go, JavaScript, TypeScript (and TSX), Rust, C, C++, Java, Ruby, PHP, C#,
+  Kotlin, Swift and Bash. JS/TS functions bound to a `const` count as functions
+- A definition's span includes its decorators and the doc comment directly above it
 
-### chunker.py: Semantic chunker
-- Receives `ParsedChunk` objects from the parser
-- If a chunk's token count exceeds `max_chunk_tokens` (default 512), slides within it with
-  `chunk_overlap_tokens` overlap, and never cuts at a line that is inside a nested block
-- Chunks below a minimum size (default 8 tokens) are discarded (empty functions, stubs)
-- Returns `List[IndexChunk]`: final chunks ready for embedding
+### documents.py: Docs, config and build files
+- Splits non-code files into named sections that behave like definitions: Markdown/RST
+  headings, TOML/INI tables, YAML/JSON keys (two levels), Makefile targets, Dockerfile stages,
+  SQL statements that create objects, and notebook cells (located by their lines in the `.ipynb`
+  JSON, so citations to them can be checked like any other)
+- Each chunk carries a category (`code`, `docs` or `config`) that retrieval uses
 
-### graph.py: Symbol graph builder
-- Walks all parsed chunks and extracts:
-  - Function calls (callers → callees)
-  - Import relationships (importer → imported module/symbol)
-  - Interface implementations
-- Builds a directed `networkx.DiGraph` with nodes = symbol IDs, edges labelled by relationship type
-- The graph is built once per file during indexing and merged into the global graph in storage
+### chunker.py: Syntax-tree chunker
+- Follows the cAST recipe: a definition that fits the budget (`max_chunk_tokens`, default 512)
+  is one chunk; a bigger one is opened up into its header and its nested definitions,
+  recursively; code between definitions forms chunks of its own
+- Neighbouring small pieces in the same scope are merged up to the budget, so runs of one-line
+  helpers or constants become one meaningful chunk
+- A single definition that is still too big is cut into consecutive windows on lines where
+  brackets are balanced, without overlap (`chunk_overlap_tokens`, default 0)
+- Every line lands in exactly one chunk: no code is embedded twice
+- Each chunk gets a one-line **context header** (path, enclosing definition, kind; for later
+  windows of a long definition, its signature too) that is embedded, keyword-indexed and shown to
+  the reranker with the code
 
 ### embedder.py: Dense embedder
-- Runs `jinaai/jina-embeddings-v2-base-code` on ONNX Runtime (`glowfin/models/`)
-- Embeds each chunk's `signature + docstring + body` (truncated at 1024 tokens)
-- Maintains a disk cache keyed by `sha256(content + model_name)`, so unchanged chunks are never
-  re-embedded
-- Returns `np.ndarray` of shape `(n_chunks, 768)`
+- Runs the 8-bit export of `jinaai/jina-embeddings-v2-base-code` on ONNX Runtime
+  (`glowfin/models/`); on the retrieval benchmark it finds the same answers as full precision
+- Embeds each chunk's header and code (truncated at 1024 tokens), longest first, reporting
+  progress as it goes
+- A disk cache keyed by `sha256(model + text)` means unchanged chunks are never re-embedded,
+  even on a full rebuild
 
-### bm25.py: BM25 index builder
-- Tokenises each chunk (simple whitespace + CamelCase split for identifiers)
-- Builds a `rank_bm25.BM25Okapi` index
-- Serialises to disk with `pickle` alongside the chunk IDs for retrieval mapping
+### keywords.py: Identifier-aware tokens
+- Code identifiers are indexed whole and split into their parts (`camelCase`, `snake_case`,
+  digits), lowercased: "handle route" finds `handleRoute`, and a question naming
+  `select_context` prefers the chunk that contains that exact identifier
 
 ---
 
 ## Layer 3: Storage
 
-All data is stored in `~/.glowfin/<repo_id>/` by default.
+All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
 
-### vector.py: LanceDB
-- One LanceDB table per repo: `chunks`
-- Schema: `chunk_id`, `file_path`, `symbol_name`, `symbol_type`, `language`, `start_line`,
-  `end_line`, `embedding` (float32 vector), `body_preview` (first 200 chars)
-- Supports ANN search with `metric="cosine"` and a `top_k` filter
-- Also used as the source for BM25 (chunks are retrieved by ID from LanceDB after BM25 ranks them)
+### chunks.py: LanceDB
+- One LanceDB table per repo, `chunks`: every chunk field, its category, the embedding, and two
+  search-text columns: `keywords` (header and code as identifier-aware tokens) and `names` (path
+  and symbol names)
+- LanceDB's native full-text index (BM25) covers both columns and updates incrementally; rows not
+  yet folded into the index are still searched
+- Dense search, keyword search and id lookups all accept a filter (drift uses code only)
+
+### symbols.py: Symbol table (SQLite)
+- Per file: definitions (with the chunk holding each), call sites and imports
+- Loaded into memory as a `SymbolTable`, which resolves a call to its definition: same file
+  first, then through the file's imports (Python modules, relative JS/TS paths, Go packages, Java
+  classes), then a name defined exactly once in the repository. Ambiguous names (`get`, `run`)
+  stay unresolved instead of linking to every function that shares the name
+- Powers the exact-symbol search channel, graph neighbours, citation labels and the repo map
+
+### repomap.json: Repo map
+- Files ranked with PageRank over the dependency graph from the symbol table (tests and examples
+  count less), each with its most-referenced definitions, rendered in about 1,000 tokens
+- Rebuilt after every (re-)index
 
 ### metadata.py: SQLite
-Tables:
-```sql
-repos (id, name, url, local_path, indexed_commit_sha, indexed_at, status, chunk_count)
-files (id, repo_id, path, language, last_modified, chunk_count)
-```
-- Used to track indexing state, enable incremental re-indexing, and power the repo list in the UI
-
-### graph.py: NetworkX + SQLite
-- The symbol graph (`networkx.DiGraph`) is serialised to SQLite as an adjacency list:
-  ```sql
-  graph_edges (repo_id, source_symbol, target_symbol, relationship, file_path)
-  ```
-- Loaded into memory as a NetworkX graph on server startup (or lazy-loaded per repo)
+- Repos (status, stats, index format version, embedder, chunking settings), per-file content
+  hashes (for incremental re-indexing), conversations and messages, saved drift reports
+- Migrated in place with `PRAGMA user_version`
 
 ---
 
 ## Layer 4: Retrieval Engine
 
-### hybrid.py: RRF fusion
-- Runs **dense retrieval** (LanceDB ANN, top-K=20) and **BM25 retrieval** (top-K=20) in parallel
-- Fuses results with **Reciprocal Rank Fusion**:
-  ```
-  RRF_score(d) = Σ 1 / (k + rank_i(d))   where k=60
-  ```
-- Returns top-K=20 fused candidates ordered by RRF score
-- Before dense retrieval, applies **HyDE** (Hypothetical Document Embedding): asks the LLM to
-  generate a short hypothetical code snippet that would answer the query, then embeds that
-  instead of the raw query string. This dramatically improves recall for natural-language queries
-  against code.
+`api/engine.py:retrieve_context` runs the whole path; `glowfin ask`, the web app and the
+retrieval benchmark (`scripts/eval.sh`) all go through it.
 
-### reranker.py: Cross-encoder
-- Runs `cross-encoder/ms-marco-MiniLM-L-6-v2` on ONNX Runtime (`glowfin/models/`)
-- Scores each (query, chunk) pair with the cross-encoder
-- Returns top-K=8 re-ranked candidates
+### router.py: Question routing
+- Rules, no model call: **lookup** (the question names code), **setup** (install, run, test,
+  configure, deploy, contribute), **overview** (how the project is organised, where to start) or
+  **code** (everything else)
+- Sets how much docs and config count against code: code is preferred for questions about
+  behaviour, since docs may be out of date
 
-### expander.py: Graph expansion
-- For each of the top-K=8 reranked chunks, looks up the symbol in the NetworkX graph
-- Retrieves immediate callers and callees (1-hop neighbours, bounded to avoid explosion)
-- Fetches those additional chunks from LanceDB
-- Deduplicates and returns the expanded context window (≤ 12 chunks total)
+### hybrid.py: Three channels, weighted RRF
+- **Dense**: nearest neighbours of the question's embedding (top 20)
+- **Keywords**: BM25 over the `keywords` column plus boosted matches on `names` (top 20)
+- **Symbols**: definitions whose name the question spells out, as written (`select_context`,
+  `NonError.wrap`) or as words ("drift checker" finds `DriftChecker`)
+- Fused with weighted Reciprocal Rank Fusion (`Σ weight / (60 + rank)`), then scaled by the
+  category weight for the question's kind
+- HyDE (an LLM-drafted code snippet embedded with the question) is available but costs an LLM
+  call, so it is off in the default path
+
+### expander.py: Graph neighbours
+- With `graph_expansion_hops = 1`, callers and callees (resolved through the symbol table) of
+  the top 5 candidates join the candidate pool before reranking, so a neighbour reaches the
+  prompt only if the reranker also finds it relevant. Off by default: on the retrieval benchmark
+  it found no extra answers and added about 0.4 s per question
+- Overview questions also pull in the README's opening and the opening chunks of the repo map's
+  most central files
+
+### reranker.py: Two-stage reranking
+- First `cross-encoder/ms-marco-MiniLM-L-6-v2` (22M parameters, about 50 ms per pair) scores
+  every candidate; then `Alibaba-NLP/gte-reranker-modernbert-base` (149M, trained on code as well
+  as text, 8-bit, about 230 ms per pair on the first 1,000 characters) re-scores the best 10.
+  Both run on ONNX Runtime (`glowfin/models/`)
+- Each scores (question, header + code) pairs. The question's weight for each kind of chunk is
+  added to the score as a prior (docs, config and tests count less for questions about
+  behaviour), and for those questions at most two docs/config chunks and two test chunks make the
+  final selection
+- The top 8 go to `select_context`, which fits them into the prompt budget
+  (`max_context_tokens`, default 3,000)
 
 ---
 
@@ -306,31 +338,35 @@ For each extracted claim:
 
 ```mermaid
 flowchart LR
-    Start(["glowfin index ./myrepo"]) --> Walker["walker.py<br/>git walk + .glowfinignore"]
-    Walker -->|"(file, lang, content)"| Parser["parser.py<br/>tree-sitter AST"]
-    Parser -->|"ParsedChunk"| Chunker["chunker.py<br/>semantic + safe sub-chunking"]
-    Chunker -->|"IndexChunk"| Embedder["embedder.py<br/>jina-v2-code (cached)"]
-    Chunker -->|"IndexChunk"| BM25["bm25.py<br/>CamelCase tokenizer"]
-    Parser -->|"call / import edges"| Graph["graph.py<br/>NetworkX DiGraph"]
+    Start(["glowfin index ./myrepo"]) --> Walker["walker.py<br/>git walk + ignore file<br/>code, docs, config"]
+    Walker -->|"changed files only"| Parser["parser.py / documents.py<br/>definitions, calls, imports"]
+    Parser -->|"ParsedFile"| Chunker["chunker.py<br/>syntax-tree chunks + headers"]
+    Chunker -->|"IndexChunk"| Embedder["embedder.py<br/>jina-v2-code 8-bit (cached)"]
+    Chunker -->|"IndexChunk"| Keywords["keywords.py<br/>identifier-aware tokens"]
+    Parser -->|"defs, calls, imports"| Symbols["symbols.py<br/>symbol table"]
+    Symbols --> RepoMap["repomap.py<br/>PageRank over files"]
 
-    Embedder --> Lance[("LanceDB<br/>vectors")]
-    BM25 --> BMI[("BM25 index")]
-    Graph --> SG[("SQLite graph")]
-    Walker -.->|"commit SHA, chunk count"| Meta[("SQLite repos/files")]
+    Embedder --> Lance[("LanceDB<br/>vectors + full-text")]
+    Keywords --> Lance
+    Symbols --> SG[("SQLite symbols")]
+    RepoMap --> RM[("repomap.json")]
+    Walker -.->|"content hashes, stats"| Meta[("SQLite repos/files")]
 ```
 
 ### Query time
 
 ```mermaid
 flowchart TB
-    Q(["User question"]) --> HyDE["HyDE expansion<br/>hypothetical code snippet"]
+    Q(["User question"]) --> Router["router.py<br/>lookup · setup · overview · code"]
 
-    HyDE --> Dense["dense retrieval<br/>LanceDB ANN · top-20"]
-    HyDE --> Bm["BM25 retrieval<br/>top-20"]
-    Dense --> RRF["hybrid.py: RRF fusion<br/>top-20 candidates"]
-    Bm --> RRF
-    RRF --> Rerank["reranker.py<br/>cross-encoder · top-8"]
-    Rerank --> Expand["expander.py<br/>graph 1-hop · ≤12 chunks"]
+    Router --> Dense["dense<br/>LanceDB vectors · top-20"]
+    Router --> Kw["keywords<br/>BM25 full-text · top-20"]
+    Router --> Sym["symbols<br/>names in the question"]
+    Dense --> RRF["hybrid.py: weighted RRF<br/>top-20 candidates"]
+    Kw --> RRF
+    Sym --> RRF
+    RRF --> Rerank["reranker.py<br/>fast pass on all, precise on top 10<br/>+ priors · top-8"]
+    Rerank --> Expand["prompt budget<br/>select_context"]
 
     Expand -->|"no relevant chunks"| NF["error: not_found<br/>(LLM never called)"]
     Expand -->|"chunks found"| Prompt["prompt.py<br/>grounded system prompt"]

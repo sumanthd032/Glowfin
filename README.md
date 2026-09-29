@@ -33,8 +33,9 @@ from the code.
 - **Grounded, not guessed.** Answers cite verifiable `file:line` spans. If the code doesn't
   contain the answer, Glowfin says so instead of hallucinating from model memory.
 - **Code-native retrieval.** Source is parsed with tree-sitter into semantic units, embedded
-  with a code-aware model, and retrieved with hybrid dense + BM25 search, reranking, and
-  caller/callee graph expansion.
+  with a code-aware model, and found by meaning, exact words (BM25) and exact symbol names at
+  once, then reranked, with callers and callees resolved through imports. Docs and config files
+  are indexed too, for "how do I run this" questions.
 - **Doc-drift detection.** A dedicated mode flags doc claims that the code contradicts or no
   longer supports, and it works in CI with a non-zero exit on new findings.
 
@@ -84,8 +85,10 @@ downloaded from Hugging Face on first use. Backend and retrieval settings are do
 Browser (React)
     │  HTTP ↓   ↑ SSE
 FastAPI server
-    ├── Ingestion   git walker → tree-sitter → chunker → graph → embedder + BM25 → storage
-    ├── Retrieval   storage → hybrid (dense + BM25) → RRF → reranker → graph expander
+    ├── Ingestion   git walker → tree-sitter / doc splitter → chunker → embedder + full-text
+    │               + symbol table + repo map → storage (incremental: changed files only)
+    ├── Retrieval   question router → dense + BM25 + symbol names → RRF → graph neighbours
+    │               → reranker
     ├── Generation  chunks → grounded prompt → LLM → citation validator → grounding scorer
     └── Drift       docs → claim extractor → retrieve + rerank → LLM verdict + evidence → report
 ```

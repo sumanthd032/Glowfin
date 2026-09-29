@@ -50,8 +50,29 @@ def git_repo(tmp_path: Path) -> Path:
 
 
 def test_walker_honours_gitignore_and_includes_untracked_files(git_repo: Path) -> None:
-    paths = {f.path for f in GitWalker(git_repo).walk()}
+    paths = {f.path for f in GitWalker(git_repo, include_docs=False).walk()}
     assert paths == {"app/main.py", "app/new_module.py"}
+
+
+def test_walker_includes_docs_and_config_by_default(git_repo: Path) -> None:
+    _write(git_repo, "pyproject.toml", "[project]\nname = 'demo'\n")
+    _write(git_repo, "Dockerfile", "FROM python:3.12\n")
+    _write(git_repo, "package-lock.json", "{}\n")
+    _write(git_repo, "notes.txt", "scratch\n")
+    languages = {f.path: f.language for f in GitWalker(git_repo).walk()}
+    assert languages["README.md"] == "markdown"
+    assert languages["pyproject.toml"] == "toml"
+    assert languages["Dockerfile"] == "dockerfile"
+    assert "package-lock.json" not in languages  # lock files are ignored by default
+    assert "notes.txt" not in languages  # arbitrary text files are usually data
+
+
+def test_walker_reads_the_configured_ignore_file(tmp_path: Path) -> None:
+    _write(tmp_path, "keep.py", "def keep():\n    return 1\n")
+    _write(tmp_path, "skip/me.py", "def skip():\n    return 2\n")
+    _write(tmp_path, ".customignore", "skip/\n")
+    walker = GitWalker(tmp_path, include_docs=False, ignore_file=".customignore")
+    assert {f.path for f in walker.walk()} == {"keep.py"}
 
 
 def test_walker_skips_minified_files_outside_git(tmp_path: Path) -> None:

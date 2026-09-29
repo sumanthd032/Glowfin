@@ -6,9 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from glowfin.generation.llm.base import BaseLLMClient
+from glowfin.generation.llm.base import BaseLLMClient, Message
 from glowfin.server import create_app
-from glowfin.generation.llm.base import Message
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
 
 _GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."
@@ -35,7 +34,7 @@ async def test_indexed_repo_listed_and_ready(tmp_path: Path) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "ready"
-    assert body["num_files"] == 1
+    assert body["num_files"] == 2  # router.py and README.md (docs are indexed too)
     assert body["languages"] == ["python"]
 
 
@@ -144,9 +143,11 @@ class _ScriptedLLM(FakeLLM):
         yield self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
 
 
-async def _ask(tmp_path: Path, llm: _ScriptedLLM) -> list[tuple[str, dict]]:
+async def _ask(tmp_path: Path, llm: _ScriptedLLM, *, merge: bool = True) -> list[tuple[str, dict]]:
     state = make_state(tmp_path, "unused")
     state.llm_factory = lambda: llm  # type: ignore[assignment]
+    if not merge:
+        state.pipeline.chunker.merge_tokens = 0  # keep each function its own chunk
     repo_id = index_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         return await collect_sse(
@@ -185,7 +186,7 @@ async def test_ask_drops_uncited_filler_after_last_attempt(tmp_path: Path) -> No
 async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path) -> None:
     # Lines 3-4 exist in router.py but sit between the two retrieved functions.
     llm = _ScriptedLLM(["Routing has a gap between functions [router.py:3-4]."])
-    events = await _ask(tmp_path, llm)
+    events = await _ask(tmp_path, llm, merge=False)
 
     assert "token" not in [e for e, _ in events]
     error = next(d for e, d in events if e == "error")

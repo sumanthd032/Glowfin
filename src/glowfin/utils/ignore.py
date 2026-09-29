@@ -61,6 +61,12 @@ DEFAULT_PATTERNS: tuple[str, ...] = (
     "*.min.js",
     "*.min.css",
     "*.map",
+    # Dependency lock files: long, generated, and never the answer to a question
+    "*.lock",
+    "package-lock.json",
+    "npm-shrinkwrap.json",
+    "pnpm-lock.yaml",
+    "go.sum",
 )
 
 

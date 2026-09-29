@@ -1,4 +1,4 @@
-"""Unit tests for :class:`glowfin.ingestion.parser.TreeSitterParser`."""
+"""Unit tests for the tree-sitter parser: definitions, call sites and imports per language."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.ingestion.parser import ParsedChunk, TreeSitterParser
+from glowfin.ingestion.parser import ParsedFile, TreeSitterParser
 
-FIXTURES = Path(__file__).parent.parent / "fixtures"
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
 
 
 @pytest.fixture
@@ -16,106 +16,153 @@ def parser() -> TreeSitterParser:
     return TreeSitterParser()
 
 
-def _by_name(chunks: list[ParsedChunk]) -> dict[str, ParsedChunk]:
-    return {c.symbol_name: c for c in chunks}
+def _defs(parsed: ParsedFile) -> dict[str, object]:
+    return {d.qualified_name: d for d in parsed.walk()}
 
 
-def test_parse_python_extracts_symbols(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.py").read_text(encoding="utf-8")
-    chunks = parser.parse("sample.py", source, "python")
-    by_name = _by_name(chunks)
-
-    assert "top_level" in by_name
-    assert by_name["top_level"].symbol_type == "function"
-    assert "Greeter" in by_name
-    assert by_name["Greeter"].symbol_type == "class"
-    # Methods inside the class are labelled "method", not "function".
-    assert by_name["greet"].symbol_type == "method"
-    assert by_name["__init__"].symbol_type == "method"
+def test_python_definitions_nest_methods_under_classes(parser: TreeSitterParser) -> None:
+    source = (FIXTURES / "sample.py").read_text()
+    defs = _defs(parser.parse_file("sample.py", source, "python"))
+    assert defs["top_level"].kind == "function"  # type: ignore[attr-defined]
+    assert defs["Greeter"].kind == "class"  # type: ignore[attr-defined]
+    assert defs["Greeter.greet"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["Greeter.__init__"].parent == "Greeter"  # type: ignore[attr-defined]
 
 
-def test_python_line_numbers_are_one_based_and_correct(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.py").read_text(encoding="utf-8")
-    chunks = parser.parse("sample.py", source, "python")
-    top = _by_name(chunks)["top_level"]
-
+def test_python_signature_docstring_and_line_span(parser: TreeSitterParser) -> None:
+    source = (FIXTURES / "sample.py").read_text()
     lines = source.splitlines()
-    # The reported start line should actually contain the def.
-    assert lines[top.start_line - 1].lstrip().startswith("def top_level")
-    assert top.start_line < top.end_line
-    # Body text matches the cited line range.
-    assert top.body == "\n".join(lines[top.start_line - 1 : top.end_line])
+    defs = _defs(parser.parse_file("sample.py", source, "python"))
+    top = defs["top_level"]
+    assert top.signature == "def top_level(a: int, b: int) -> int"  # type: ignore[attr-defined]
+    assert top.docstring == "Add two integers."  # type: ignore[attr-defined]
+    assert lines[top.start_line - 1].lstrip().startswith("def top_level")  # type: ignore[attr-defined]
+    assert defs["Greeter"].docstring == "Greets people by name."  # type: ignore[attr-defined]
 
 
-def test_python_docstring_and_signature(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.py").read_text(encoding="utf-8")
-    by_name = _by_name(parser.parse("sample.py", source, "python"))
-
-    assert by_name["top_level"].docstring == "Add two integers."
-    assert by_name["top_level"].signature == "def top_level(a: int, b: int) -> int"
-    assert by_name["Greeter"].docstring == "Greets people by name."
-
-
-def test_parse_go_extracts_symbols(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.go").read_text(encoding="utf-8")
-    by_name = _by_name(parser.parse("sample.go", source, "go"))
-
-    assert by_name["handleRoute"].symbol_type == "function"
-    assert by_name["Start"].symbol_type == "method"
-    assert by_name["Server"].symbol_type == "type"
-    assert by_name["Router"].symbol_type == "type"
-
-
-def test_go_leading_comment_becomes_docstring(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.go").read_text(encoding="utf-8")
-    by_name = _by_name(parser.parse("sample.go", source, "go"))
-
-    assert "processes a single route" in by_name["handleRoute"].docstring
-    assert by_name["handleRoute"].signature.startswith("func handleRoute(path string)")
-
-
-def test_unsupported_language_falls_back_to_whole_file(parser: TreeSitterParser) -> None:
-    chunks = parser.parse("notes.txt", "line one\nline two\n", "plaintext")
-    assert len(chunks) == 1
-    assert chunks[0].symbol_type == "file"
-    assert chunks[0].start_line == 1
-    assert chunks[0].end_line == 3
-
-
-def test_file_with_no_symbols_falls_back_to_whole_file(parser: TreeSitterParser) -> None:
-    chunks = parser.parse("consts.py", "X = 1\nY = 2\n", "python")
-    assert len(chunks) == 1
-    assert chunks[0].symbol_type == "file"
-
-
-def test_all_chunks_carry_file_and_language(parser: TreeSitterParser) -> None:
-    source = (FIXTURES / "sample.py").read_text(encoding="utf-8")
-    for chunk in parser.parse("sample.py", source, "python"):
-        assert chunk.file_path == "sample.py"
-        assert chunk.language == "python"
-        assert chunk.body
-
-
-def test_top_level_code_between_symbols_becomes_module_chunks() -> None:
+def test_decorators_and_comments_belong_to_the_definition(parser: TreeSitterParser) -> None:
     source = (
-        '"""Ignore rules."""\n'
+        "import x\n"
         "\n"
-        "DEFAULT_PATTERNS = (\n"
-        '    "vendor/",\n'
-        '    "node_modules/",\n'
-        ")\n"
-        "\n"
-        "\n"
-        "def is_ignored(path):\n"
-        "    return path.startswith(DEFAULT_PATTERNS)\n"
-        "\n"
-        "\n"
-        "MAX_DEPTH = 8\n"
+        "# Registered as the index route.\n"
+        "@router.get('/')\n"
+        "def index():\n"
+        "    return 1\n"
     )
-    chunks = TreeSitterParser().parse("ignore.py", source, "python")
-    spans = sorted((c.symbol_type, c.start_line, c.end_line) for c in chunks)
-    assert spans == [("function", 9, 10), ("module", 1, 6), ("module", 13, 13)]
-    module = next(c for c in chunks if c.start_line == 1)
-    assert module.symbol_name == ""
-    assert "node_modules/" in module.body
-    assert module.body.count("\n") == module.end_line - module.start_line
+    (index,) = parser.parse_file("a.py", source, "python").definitions
+    assert (index.start_line, index.end_line) == (3, 6)
+    assert index.signature == "def index()"
+
+
+def test_go_doc_comment_and_methods(parser: TreeSitterParser) -> None:
+    source = (FIXTURES / "sample.go").read_text()
+    defs = _defs(parser.parse_file("sample.go", source, "go"))
+    route = defs["handleRoute"]
+    assert "processes a single route" in route.docstring  # type: ignore[attr-defined]
+    assert route.signature.startswith("func handleRoute(path string)")  # type: ignore[attr-defined]
+    assert defs["Start"].kind == "method"  # type: ignore[attr-defined]
+    assert defs["Server"].kind == "type"  # type: ignore[attr-defined]
+
+
+def test_tsx_components_and_arrow_functions(parser: TreeSitterParser) -> None:
+    source = (
+        "/** Shows a badge. */\n"
+        "export function Badge({ score }: Props) {\n"
+        "  return <span>{format(score)}</span>;\n"
+        "}\n"
+        "\n"
+        "export const Card = ({ a }: P) => {\n"
+        "  return <div>{a}</div>;\n"
+        "};\n"
+    )
+    parsed = parser.parse_file("ui/Badge.tsx", source, "typescript")
+    defs = _defs(parsed)
+    assert defs["Badge"].start_line == 1  # type: ignore[attr-defined]
+    assert "Shows a badge" in defs["Badge"].docstring  # type: ignore[attr-defined]
+    assert defs["Card"].kind == "function"  # type: ignore[attr-defined]
+    assert (defs["Card"].start_line, defs["Card"].end_line) == (6, 8)  # type: ignore[attr-defined]
+    assert ("format", "") in {(r.name, r.qualifier) for r in parsed.references}
+
+
+def test_call_sites_keep_their_qualifier(parser: TreeSitterParser) -> None:
+    source = "def run(self):\n    self.store.get(1)\n    helper()\n    os.path.join('a')\n"
+    refs = {
+        (r.name, r.qualifier, r.line)
+        for r in parser.parse_file("a.py", source, "python").references
+    }
+    assert ("get", "self.store", 2) in refs
+    assert ("helper", "", 3) in refs
+    assert ("join", "os.path", 4) in refs
+
+
+def test_imports_per_language(parser: TreeSitterParser) -> None:
+    py = parser.parse_file(
+        "a.py", "import os.path\nfrom .models import User as U\nfrom pkg import thing\n", "python"
+    )
+    assert {(i.name, i.module, i.original) for i in py.imports} == {
+        ("os", "os.path", ""),
+        ("U", ".models", "User"),
+        ("thing", "pkg", "thing"),
+    }
+    ts = parser.parse_file(
+        "a.ts",
+        "import ky, {HTTPError as E} from './core/Ky.js';\nimport * as u from 'u';\n",
+        "typescript",
+    )
+    assert {(i.name, i.module, i.original) for i in ts.imports} == {
+        ("ky", "./core/Ky.js", "default"),
+        ("E", "./core/Ky.js", "HTTPError"),
+        ("u", "u", ""),
+    }
+    go = parser.parse_file(
+        "a.go", 'package a\n\nimport (\n\t"fmt"\n\tdoc "github.com/x/y/doc"\n)\n', "go"
+    )
+    assert {(i.name, i.module) for i in go.imports} == {
+        ("fmt", "fmt"),
+        ("doc", "github.com/x/y/doc"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("language", "path", "source", "expected"),
+    [
+        ("ruby", "a.rb", "class Foo\n  def greet(n)\n    n\n  end\nend\n", {"Foo", "Foo.greet"}),
+        (
+            "php",
+            "a.php",
+            "<?php\nclass Foo {\n  public function greet($n) { return $n; }\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
+        (
+            "csharp",
+            "a.cs",
+            "class Foo {\n  public int Greet(string n) { return 1; }\n}\n",
+            {"Foo", "Foo.Greet"},
+        ),
+        (
+            "kotlin",
+            "a.kt",
+            "class Foo {\n    fun greet(n: String): Int {\n        return 1\n    }\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
+        (
+            "swift",
+            "a.swift",
+            "class Foo {\n  func greet(n: String) -> Int { return 1 }\n}\n",
+            {"Foo", "Foo.greet"},
+        ),
+        ("bash", "a.sh", "deploy() {\n  echo hi\n}\n", {"deploy"}),
+        ("rust", "a.rs", "struct S;\nimpl S {\n    fn go(&self) {}\n}\n", {"S", "S.go"}),
+    ],
+)
+def test_more_languages(
+    parser: TreeSitterParser, language: str, path: str, source: str, expected: set[str]
+) -> None:
+    names = set(_defs(parser.parse_file(path, source, language)))
+    assert expected <= names
+
+
+def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
+    parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
+    assert parsed.definitions == []
+    assert parsed.lines == ["const x = 1;"]

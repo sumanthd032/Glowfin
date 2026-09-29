@@ -7,9 +7,9 @@ under ``repos/<repo_id>/`` so a repo can be deleted by removing one directory::
       metadata.db                 # SQLite: repos + files tables (all repos)
       cache/embeddings/           # DiskCache: content-addressed embedding vectors
       repos/<repo_id>/
-        lancedb/                  # LanceDB vector table
-        bm25.pkl                  # serialised BM25 index
-        graph.db                  # SQLite adjacency list for the symbol graph
+        lancedb/                  # LanceDB table: chunks, vectors, full-text index
+        symbols.db                # SQLite: definitions, call sites, imports per file
+        repomap.json              # ranked files and their key definitions
 """
 
 from __future__ import annotations
@@ -37,9 +37,14 @@ def lancedb_path(data_dir: str | Path, repo_id: str) -> Path:
     return repo_dir(data_dir, repo_id) / "lancedb"
 
 
-def bm25_path(data_dir: str | Path, repo_id: str) -> Path:
-    return repo_dir(data_dir, repo_id) / "bm25.pkl"
+def symbols_db_path(data_dir: str | Path, repo_id: str) -> Path:
+    return repo_dir(data_dir, repo_id) / "symbols.db"
 
 
-def graph_db_path(data_dir: str | Path, repo_id: str) -> Path:
-    return repo_dir(data_dir, repo_id) / "graph.db"
+def repomap_path(data_dir: str | Path, repo_id: str) -> Path:
+    return repo_dir(data_dir, repo_id) / "repomap.json"
+
+
+def legacy_index_files(data_dir: str | Path, repo_id: str) -> list[Path]:
+    """Files written by index format 1 (pickled BM25, call graph), removed on rebuild."""
+    return [repo_dir(data_dir, repo_id) / name for name in ("bm25.pkl", "graph.db")]

@@ -30,12 +30,16 @@ Remove a repository and its on-disk index (`204`).
 
 ### `GET /api/repos/{id}/index`
 
-SSE stream of indexing progress.
+SSE stream of indexing progress. Stages run `scan` → `parse` → `embed` → `store` → `done`
+(only changed files are parsed and embedded on a re-index). While embedding, `eta_seconds`
+estimates the time left.
 
 ```
-event: progress   data: {"stage": "embed", "message": "...", "current": 120, "total": 480}
+event: progress   data: {"stage": "embed", "message": "Embedding 120/480 new chunks", "current": 120, "total": 480, "eta_seconds": 96.5}
 event: done        data: {"stage": "done", "message": "Indexing complete"}
 ```
+
+Adding a path that is already registered (`POST /api/repos`) re-indexes it in place.
 
 ## Ask
 

@@ -1,17 +1,15 @@
 """Repository file walker.
 
-:class:`GitWalker` traverses a checked-out repository and yields the source files that are
-eligible for indexing, applying the :class:`~glowfin.utils.ignore.IgnoreFilter` *before*
-any file is read and detecting language by file extension. Files in
-unsupported languages are skipped silently (their extension maps to ``None``).
+:class:`GitWalker` traverses a checked-out repository and yields the files that are eligible for
+indexing: source code in the configured languages and, unless turned off, the docs, configuration
+and build files that answer "how do I run / configure / deploy this" (READMEs, ``docs/``,
+``pyproject.toml``, Dockerfiles, Makefiles, CI workflows, notebooks). The
+:class:`~glowfin.utils.ignore.IgnoreFilter` is applied *before* any file is read.
 
 In a git checkout, candidate files come from ``git ls-files`` (tracked plus untracked files that
 aren't ignored), so ``.gitignore`` rules, nested ignore files and ``.git/info/exclude`` are all
 honoured: build output and local scratch files never reach the index. Outside git, the walker
 falls back to a filesystem walk. Minified or generated files (very long lines) are skipped.
-
-``get_changed_files`` supports incremental re-indexing by diffing the working tree against a
-previously indexed commit.
 """
 
 from __future__ import annotations
@@ -20,14 +18,14 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from git import InvalidGitRepositoryError, Repo
+from git import Repo
 
-from glowfin.utils.ignore import IgnoreFilter
+from glowfin.utils.ignore import IGNORE_FILE, IgnoreFilter
 from glowfin.utils.logger import get_logger
 
 logger = get_logger("ingestion.walker")
 
-# File extension → tree-sitter language name. Extensions not listed are skipped.
+# File extension -> language. Extensions not listed are skipped.
 EXTENSION_LANGUAGES: dict[str, str] = {
     ".py": "python",
     ".pyi": "python",
@@ -38,6 +36,8 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".cjs": "javascript",
     ".ts": "typescript",
     ".tsx": "typescript",
+    ".mts": "typescript",
+    ".cts": "typescript",
     ".rs": "rust",
     ".c": "c",
     ".h": "c",
@@ -48,12 +48,76 @@ EXTENSION_LANGUAGES: dict[str, str] = {
     ".hh": "cpp",
     ".hxx": "cpp",
     ".java": "java",
+    ".rb": "ruby",
+    ".rake": "ruby",
+    ".php": "php",
+    ".cs": "csharp",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".swift": "swift",
+    ".sh": "bash",
+    ".bash": "bash",
+    ".zsh": "bash",
+    ".sql": "sql",
 }
+
+# Docs, configuration and build files (indexed when ``[index] include_docs`` is on).
+DOC_EXTENSIONS: dict[str, str] = {
+    ".md": "markdown",
+    ".mdx": "markdown",
+    ".markdown": "markdown",
+    ".rst": "rst",
+    ".toml": "toml",
+    ".yaml": "yaml",
+    ".yml": "yaml",
+    ".json": "json",
+    ".ini": "ini",
+    ".cfg": "ini",
+    ".mk": "make",
+    ".ipynb": "notebook",
+}
+DOC_FILENAMES: dict[str, str] = {
+    "dockerfile": "dockerfile",
+    "containerfile": "dockerfile",
+    "makefile": "make",
+    "gnumakefile": "make",
+    "justfile": "make",
+    ".env.example": "dotenv",
+    ".env.sample": "dotenv",
+    ".env.template": "dotenv",
+    "gemfile": "ruby",
+    "rakefile": "ruby",
+    "go.mod": "text",
+    "cmakelists.txt": "text",
+    "procfile": "text",
+}
+# Plain-text files worth indexing, by name prefix (other .txt files are usually data).
+_TEXT_PREFIXES = (
+    "readme",
+    "contributing",
+    "install",
+    "changelog",
+    "changes",
+    "history",
+    "news",
+    "requirements",
+    "constraints",
+    "usage",
+    "hacking",
+    "development",
+)
+# Docs/config files bigger than this are generated or data (API dumps, fixtures, schemas).
+MAX_DOC_BYTES = 256_000
+# Configuration JSON (package.json, tsconfig.json) is small; bigger JSON is data.
+MAX_JSON_BYTES = 32_000
 
 # Files larger than this are assumed to be generated/data blobs and skipped.
 MAX_FILE_BYTES = 1_000_000
+MAX_NOTEBOOK_BYTES = 5_000_000  # outputs make notebooks big; only the cell sources are indexed
 # A line this long only appears in minified bundles or generated data, never in source.
 MAX_LINE_CHARS = 2_000
+
+CODE_LANGUAGES = frozenset(EXTENSION_LANGUAGES.values())
 
 
 @dataclass(frozen=True)
@@ -65,20 +129,34 @@ class WalkedFile:
     content: str
 
 
-def detect_language(path: str | Path) -> str | None:
-    """Return the tree-sitter language for ``path`` by extension, or ``None`` if unsupported."""
-    return EXTENSION_LANGUAGES.get(Path(path).suffix.lower())
+def detect_language(path: str | Path, *, include_docs: bool = True) -> str | None:
+    """The language of ``path`` (code, docs or config), or ``None`` if it isn't indexed."""
+    p = Path(path)
+    language = EXTENSION_LANGUAGES.get(p.suffix.lower())
+    if language is not None or not include_docs:
+        return language
+    name = p.name.lower()
+    if name in DOC_FILENAMES:
+        return DOC_FILENAMES[name]
+    if name.startswith(("dockerfile.", "containerfile.")) or name.endswith(".dockerfile"):
+        return "dockerfile"
+    if p.suffix.lower() == ".txt":
+        return "text" if name.startswith(_TEXT_PREFIXES) else None
+    if not p.suffix and name.startswith(("readme", "contributing", "install")):
+        return "text"
+    return DOC_EXTENSIONS.get(p.suffix.lower())
 
 
 class GitWalker:
-    """Yields eligible source files from a repository.
+    """Yields eligible files from a repository.
 
     Args:
         repo_path: Path to the repository root.
-        ignore_filter: Filter applied to repo-relative paths before reading. If ``None``,
-            the repo's ``.glowfinignore`` (plus built-in defaults) is loaded.
-        languages: Optional whitelist of language names to include. ``None`` means all
-            supported languages.
+        ignore_filter: Filter applied to repo-relative paths before reading. If ``None``, the
+            repo's ``ignore_file`` (default ``.glowfinignore``) plus built-in defaults is loaded.
+        languages: Optional whitelist of code languages. ``None`` means all supported.
+        include_docs: Also yield docs, configuration and build files.
+        ignore_file: Name of the ignore file at the repository root.
     """
 
     def __init__(
@@ -86,12 +164,16 @@ class GitWalker:
         repo_path: str | Path,
         ignore_filter: IgnoreFilter | None = None,
         languages: set[str] | None = None,
+        *,
+        include_docs: bool = True,
+        ignore_file: str = IGNORE_FILE,
     ) -> None:
         self.repo_path = Path(repo_path).expanduser().resolve()
         if not self.repo_path.is_dir():
             raise NotADirectoryError(f"Not a directory: {self.repo_path}")
-        self.ignore = ignore_filter or IgnoreFilter.for_repo(self.repo_path)
+        self.ignore = ignore_filter or IgnoreFilter.for_repo(self.repo_path, ignore_file)
         self.languages = languages
+        self.include_docs = include_docs
 
     def walk(self) -> Iterator[WalkedFile]:
         """Yield every eligible :class:`WalkedFile` under the repository root."""
@@ -99,10 +181,13 @@ class GitWalker:
             rel = abs_path.relative_to(self.repo_path).as_posix()
             if self.ignore.is_ignored(rel):
                 continue
-            language = detect_language(abs_path)
-            if language is None or (self.languages and language not in self.languages):
+            language = detect_language(abs_path, include_docs=self.include_docs)
+            if language is None:
                 continue
-            content = self._read(abs_path)
+            is_code = language in CODE_LANGUAGES and abs_path.suffix.lower() in EXTENSION_LANGUAGES
+            if is_code and self.languages and language not in self.languages:
+                continue
+            content = self._read(abs_path, language, is_code)
             if content is None:
                 continue
             yield WalkedFile(path=rel, language=language, content=content)
@@ -111,10 +196,16 @@ class GitWalker:
         """Yield candidate files: from git when possible, else by walking the filesystem."""
         yield from iter_repo_files(self.repo_path, self.ignore)
 
-    def _read(self, abs_path: Path) -> str | None:
-        """Read a UTF-8 text file, skipping oversized or binary files."""
+    def _read(self, abs_path: Path, language: str, is_code: bool) -> str | None:
+        """Read a UTF-8 text file, skipping oversized, binary or minified files."""
+        if language == "notebook":
+            limit = MAX_NOTEBOOK_BYTES
+        elif language == "json":
+            limit = MAX_JSON_BYTES
+        else:
+            limit = MAX_FILE_BYTES if is_code else MAX_DOC_BYTES
         try:
-            if abs_path.stat().st_size > MAX_FILE_BYTES:
+            if abs_path.stat().st_size > limit:
                 logger.debug("Skipping oversized file: %s", abs_path)
                 return None
             data = abs_path.read_bytes()
@@ -125,7 +216,7 @@ class GitWalker:
             logger.debug("Skipping binary file: %s", abs_path)
             return None
         text = data.decode("utf-8", errors="replace")
-        if any(len(line) > MAX_LINE_CHARS for line in text.splitlines()):
+        if language != "notebook" and any(len(line) > MAX_LINE_CHARS for line in text.splitlines()):
             logger.debug("Skipping minified/generated file: %s", abs_path)
             return None
         return text
@@ -185,30 +276,3 @@ def _parents(rel: str) -> list[str]:
     """``"a/b/c.py"`` -> ``["a", "a/b"]``."""
     parts = rel.split("/")[:-1]
     return ["/".join(parts[: i + 1]) for i in range(len(parts))]
-
-
-def get_changed_files(repo_path: str | Path, since_sha: str) -> list[str]:
-    """Return repo-relative paths changed since ``since_sha`` (for incremental indexing).
-
-    Includes both committed changes (``since_sha..HEAD``) and uncommitted working-tree
-    changes. Deleted files are excluded since they no longer need parsing.
-    """
-    root = Path(repo_path).expanduser().resolve()
-    try:
-        repo = Repo(root)
-    except InvalidGitRepositoryError as exc:
-        raise InvalidGitRepositoryError(f"Not a git repository: {root}") from exc
-
-    changed: set[str] = set()
-    # Committed changes between the given commit and the current HEAD.
-    for diff in repo.commit(since_sha).diff(repo.head.commit):
-        if diff.change_type != "D" and diff.b_path:
-            changed.add(diff.b_path)
-    # Uncommitted (staged + unstaged) changes in the working tree.
-    for diff in repo.index.diff(None) + repo.index.diff(repo.head.commit):
-        if diff.change_type != "D" and diff.b_path:
-            changed.add(diff.b_path)
-    # Untracked files.
-    changed.update(repo.untracked_files)
-
-    return sorted(p for p in changed if detect_language(p) is not None)

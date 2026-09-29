@@ -1,7 +1,7 @@
 """Integration tests for the real local models (embedder, reranker, NLI checker).
 
 Skipped unless ``GLOWFIN_RUN_MODEL_TESTS=1``: the models are a one-time download of about
-1.3 GB. They check that each ONNX model loads from the cache and behaves sensibly.
+1 GB. They check that each ONNX model loads from the cache and behaves sensibly.
 """
 
 from __future__ import annotations
@@ -58,6 +58,17 @@ def test_real_reranker_prefers_the_relevant_chunk() -> None:
     relevant = _chunk("parse_config", "def parse_config(path):\n    return toml.load(path)")
     unrelated = _chunk("draw_circle", "def draw_circle(r):\n    return math.pi * r * r")
     ranked = CrossEncoderReranker().rerank_with_scores(
+        "how is the config file parsed", [unrelated, relevant], top_k=2
+    )
+    assert ranked[0][0].symbol_name == "parse_config"
+
+
+def test_real_precise_reranker_prefers_the_relevant_chunk() -> None:
+    from glowfin.models import PRECISE_RERANKER
+
+    relevant = _chunk("parse_config", "def parse_config(path):\n    return toml.load(path)")
+    unrelated = _chunk("draw_circle", "def draw_circle(r):\n    return math.pi * r * r")
+    ranked = CrossEncoderReranker(PRECISE_RERANKER.name).rerank_with_scores(
         "how is the config file parsed", [unrelated, relevant], top_k=2
     )
     assert ranked[0][0].symbol_name == "parse_config"

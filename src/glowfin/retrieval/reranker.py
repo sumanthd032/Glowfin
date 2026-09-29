@@ -37,10 +37,11 @@ class _CrossEncoderModel(Protocol):
 
 
 def chunk_preview(chunk: IndexChunk, max_chars: int = _MAX_CHARS) -> str:
-    """Compose the text shown to the reranker: location + symbol + signature + body head."""
-    header = f"{chunk.file_path} {chunk.symbol_name} {chunk.signature}".strip()
-    text = f"{header}\n{chunk.body}" if chunk.body else header
-    return text[:max_chars]
+    """The text shown to the reranker: the chunk's header (path, definition, kind), then its
+    code, cut to ``max_chars``."""
+    from glowfin.ingestion.chunker import search_text
+
+    return search_text(chunk)[:max_chars]
 
 
 class CrossEncoderReranker:
@@ -56,11 +57,18 @@ class CrossEncoderReranker:
         self,
         model_name: str = DEFAULT_MODEL,
         model: _CrossEncoderModel | None = None,
-        max_chars: int = _MAX_CHARS,
+        max_chars: int | None = None,
     ) -> None:
         self.model_name = model_name
-        self.max_chars = max_chars
+        self._max_chars = max_chars
         self._model = model
+
+    @property
+    def relevance_threshold(self) -> float:
+        """Score above which a chunk counts as related to the query, for this model."""
+        from glowfin.models.registry import resolve
+
+        return resolve(self.model_name, "cross-encoder").relevance_threshold
 
     @property
     def model(self) -> _CrossEncoderModel:
@@ -85,7 +93,8 @@ class CrossEncoderReranker:
         """
         if not chunks:
             return []
-        pairs = [[query, chunk_preview(c, self.max_chars)] for c in chunks]
+        max_chars = self._max_chars or _MAX_CHARS
+        pairs = [[query, chunk_preview(c, max_chars)] for c in chunks]
         scores = [float(s) for s in self.model.predict(pairs)]
         ranked = sorted(zip(chunks, scores, strict=True), key=lambda p: p[1], reverse=True)
         return ranked[:top_k]

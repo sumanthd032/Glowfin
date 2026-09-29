@@ -59,18 +59,57 @@ def _main(
 def index(
     path: str = typer.Argument(..., help="Path to the repository to index."),
     name: str = typer.Option(None, "--name", "-n", help="Display name for the repo."),
+    full: bool = typer.Option(
+        False, "--full", help="Rebuild everything instead of updating only changed files."
+    ),
 ) -> None:
-    """Index a repository on disk."""
+    """Index a repository on disk (again: only files that changed are re-processed)."""
+    from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
+
     from glowfin.api.engine import build_state
+    from glowfin.storage.pipeline import IndexProgress
 
     _ensure_models()
     state = build_state()
-    with console.status(f"Indexing {path} ..."):
-        result = state.pipeline.index(path, name=name)
+    labels = {
+        "scan": "Scanning files",
+        "parse": "Reading code",
+        "embed": "Embedding",
+        "store": "Writing index",
+        "done": "Done",
+    }
+    with Progress(
+        TextColumn("[bold]{task.description}"),
+        BarColumn(),
+        TextColumn("{task.completed}/{task.total}"),
+        TimeRemainingColumn(),
+        console=console,
+        transient=True,
+    ) as bar:
+        task = bar.add_task(labels["scan"], total=None)
+
+        def on_progress(event: IndexProgress) -> None:
+            bar.update(
+                task,
+                description=labels.get(event.stage, event.stage),
+                completed=event.current,
+                total=event.total or None,
+            )
+
+        result = state.pipeline.index(path, name=name, on_progress=on_progress, full=full)
+    if result.full_rebuild:
+        what = f"built from scratch, {result.embedded_chunks} chunks embedded"
+    elif result.changed_files or result.removed_files:
+        what = (
+            f"{result.changed_files} changed and {result.removed_files} removed files updated, "
+            f"{result.embedded_chunks} chunks embedded"
+        )
+    else:
+        what = "already up to date"
     console.print(
         Panel.fit(
-            f"[bold]{result.name}[/bold]  (id: {result.repo_id})\n"
-            f"files: {result.num_files}   chunks: {result.num_chunks}\n"
+            f"[bold]{escape(result.name)}[/bold]  (id: {result.repo_id})\n"
+            f"files: {result.num_files}   chunks: {result.num_chunks}   ({what})\n"
             f"languages: {', '.join(result.languages) or 'none'}",
             title="✓ Indexed",
             border_style="green",
@@ -187,11 +226,17 @@ def serve(
 
 
 def _configured_models() -> list[ModelSpec]:
-    """The models the current configuration uses: embedder, reranker, NLI checker."""
+    """The models the current configuration uses: embedder, rerankers, NLI checker."""
     from glowfin.config import get_config
-    from glowfin.models import NLI, RERANKER, resolve
+    from glowfin.models import NLI, resolve
 
-    return [resolve(get_config().index.embedding_model, "embedder"), RERANKER, NLI]
+    config = get_config()
+    rerankers = [config.retrieval.reranker, config.retrieval.precise_reranker]
+    return [
+        resolve(config.index.embedding_model, "embedder"),
+        *(resolve(name, "cross-encoder") for name in rerankers if name),
+        NLI,
+    ]
 
 
 def _ensure_models() -> None:
@@ -221,9 +266,11 @@ def _preload_models() -> None:
     the CPU, and the engine loads it while the LLM writes the answer instead.
     """
     from glowfin.config import get_config
-    from glowfin.models import RERANKER, preload
+    from glowfin.models import preload
 
-    preload(get_config().index.embedding_model, [RERANKER.name])
+    config = get_config()
+    rerankers = [config.retrieval.reranker, config.retrieval.precise_reranker]
+    preload(config.index.embedding_model, [name for name in rerankers if name])
 
 
 @models_app.command("pull")

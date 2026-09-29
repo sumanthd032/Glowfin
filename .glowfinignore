@@ -31,6 +31,10 @@ out/
 
 # Lockfiles & caches
 *.lock
+package-lock.json
+npm-shrinkwrap.json
+pnpm-lock.yaml
+go.sum
 __pycache__/
 .mypy_cache/
 .ruff_cache/

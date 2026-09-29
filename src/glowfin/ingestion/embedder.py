@@ -12,13 +12,17 @@ free of the heavyweight download.
 
 from __future__ import annotations
 
+from functools import cached_property
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
 
+from glowfin.ingestion.chunker import search_text
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from glowfin.ingestion.chunker import IndexChunk
     from glowfin.utils.cache import DiskCache
 
@@ -30,6 +34,8 @@ DEFAULT_DIMENSION = 768
 # batch_size * max_length**2. With the 1024-token cap set in glowfin.models.registry,
 # batch_size=8 keeps the forward pass well under a few GB on CPU.
 _BATCH_SIZE = 8
+# Texts encoded between progress reports (sorted by length, so each slice pads little).
+_PROGRESS_SLICE = 64
 
 
 class _EncoderModel(Protocol):
@@ -73,21 +79,34 @@ class CodeEmbedder:
 
     @staticmethod
     def embed_text_for(chunk: IndexChunk) -> str:
-        """Compose the text embedded for a chunk: symbol, signature, docstring, body."""
-        parts = [chunk.symbol_name, chunk.signature, chunk.docstring, chunk.body]
-        return "\n".join(p for p in parts if p)
+        """The text embedded for a chunk: a header placing it (path, enclosing definition,
+        kind), then its code. See :func:`glowfin.ingestion.chunker.search_text`."""
+        return search_text(chunk)
+
+    @cached_property
+    def fingerprint(self) -> str:
+        """The exact weights (name, revision, ONNX file) behind this embedder's vectors."""
+        from glowfin.models import embedder_fingerprint
+
+        return embedder_fingerprint(self.model_name)
 
     def _cache_key(self, text: str) -> str:
-        # Namespacing by model keeps vectors from different models from colliding.
+        # Keyed by the exact weights, so vectors from different models, or from the 8-bit and
+        # full-precision exports of one model, never mix.
         from glowfin.utils.cache import DiskCache
 
-        return DiskCache.make_key(f"{self.model_name}\n{text}")
+        return DiskCache.make_key(f"{self.fingerprint}\n{text}")
 
-    def embed(self, chunks: list[IndexChunk]) -> np.ndarray:
+    def embed(
+        self,
+        chunks: list[IndexChunk],
+        on_progress: Callable[[int, int], None] | None = None,
+    ) -> np.ndarray:
         """Embed ``chunks`` and return a ``(len(chunks), dimension)`` float32 array.
 
-        Cached chunks are served from disk; only cache misses are run through the model, in
-        batches of 32. Row order matches the input order.
+        Cached chunks are served from disk; only cache misses are run through the model.
+        ``on_progress(done, total)`` is called as the misses are encoded. Row order matches the
+        input order.
         """
         if not chunks:
             return np.empty((0, self.dimension), dtype=np.float32)
@@ -105,13 +124,20 @@ class CodeEmbedder:
                 miss_indices.append(i)
 
         if miss_indices:
-            miss_texts = [texts[i] for i in miss_indices]
-            encoded = self._encode(miss_texts)
-            for pos, i in enumerate(miss_indices):
-                vector = np.asarray(encoded[pos], dtype=np.float32)
-                vectors[i] = vector
-                if self.cache is not None:
-                    self.cache.set(keys[i], vector)
+            # Longest first: similar lengths batch together, and the slow part comes early, so
+            # the progress estimate errs on the pessimistic side.
+            miss_indices.sort(key=lambda i: len(texts[i]), reverse=True)
+            total = len(miss_indices)
+            for start in range(0, total, _PROGRESS_SLICE):
+                batch = miss_indices[start : start + _PROGRESS_SLICE]
+                encoded = self._encode([texts[i] for i in batch])
+                for pos, i in enumerate(batch):
+                    vector = np.asarray(encoded[pos], dtype=np.float32)
+                    vectors[i] = vector
+                    if self.cache is not None:
+                        self.cache.set(keys[i], vector)
+                if on_progress is not None:
+                    on_progress(min(start + len(batch), total), total)
 
         return np.vstack([v for v in vectors if v is not None]).astype(np.float32)
 

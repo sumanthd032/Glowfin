@@ -8,10 +8,11 @@ reproducible and lets loading skip the network entirely once the files are cache
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 ModelKind = Literal["embedder", "cross-encoder"]
+Pooling = Literal["mean", "cls"]
 
 # Fetched alongside the required files when present; tokenizer settings live in them.
 OPTIONAL_FILES: tuple[str, ...] = (
@@ -29,11 +30,14 @@ class ModelSpec:
         name: The id used in configuration and logs.
         repo_id: Hugging Face repository holding the files.
         revision: Pinned commit of that repository (or a branch for custom models).
-        kind: ``embedder`` (mean-pooled sentence vectors) or ``cross-encoder`` (pair scores).
+        kind: ``embedder`` (sentence vectors) or ``cross-encoder`` (pair scores).
         role: What Glowfin uses the model for, shown by ``glowfin models list``.
         onnx_file: Path of the ONNX graph inside the repository.
         max_length: Token cap per input (per pair for cross-encoders).
         labels: Output labels of a multi-class cross-encoder, in column order.
+        pooling: How an embedder turns token vectors into one vector (``mean`` or ``cls``).
+        relevance_threshold: For a reranker, the score above which a passage counts as related
+            to the query (drift checks drop evidence below it). Scores are model-specific.
     """
 
     name: str
@@ -44,6 +48,8 @@ class ModelSpec:
     onnx_file: str = "onnx/model.onnx"
     max_length: int = 512
     labels: tuple[str, ...] = ()
+    pooling: Pooling = "mean"
+    relevance_threshold: float = -1.0
 
     @property
     def required_files(self) -> tuple[str, ...]:
@@ -59,8 +65,10 @@ EMBEDDER = ModelSpec(
     # The model accepts 8192 tokens, but its attention memory grows with the square of the
     # length. 1024 leaves headroom above the 512-token chunk budget without risking RAM.
     max_length=1024,
-    # fp32 export: identical vectors to the PyTorch model (so pre-ONNX indexes stay valid).
-    # The 8-bit export is 1.8x faster but found 16/20 instead of 18/20 eval targets.
+    # 8-bit export: on the retrieval benchmark (scripts/eval.sh) it matches the full-precision
+    # export (same answers found, MRR 0.613 vs 0.615) while indexing 1.4x faster in 0.6 GB less
+    # memory, and it is a quarter of the download. "#onnx/model.onnx" selects full precision.
+    onnx_file="onnx/model_quantized.onnx",
 )
 
 RERANKER = ModelSpec(
@@ -85,8 +93,28 @@ NLI = ModelSpec(
     onnx_file="onnx/model_O2.onnx",
 )
 
-DEFAULT_MODELS: tuple[ModelSpec, ...] = (EMBEDDER, RERANKER, NLI)
-_KNOWN = {spec.name: spec for spec in DEFAULT_MODELS}
+# Alternatives that can be chosen in configuration by name. All Apache-2.0 with official ONNX
+# exports; see the model comparison in docs/ARCHITECTURE.md for how they score here.
+GTE_EMBEDDER = ModelSpec(
+    name="Alibaba-NLP/gte-modernbert-base",
+    repo_id="Alibaba-NLP/gte-modernbert-base",
+    revision="e7f32e3c00f91d699e8c43b53106206bcc72bb22",
+    kind="embedder",
+    role="embeds code and text for semantic search",
+    max_length=1024,
+    pooling="cls",
+)
+PRECISE_RERANKER = ModelSpec(
+    name="Alibaba-NLP/gte-reranker-modernbert-base",
+    repo_id="Alibaba-NLP/gte-reranker-modernbert-base",
+    revision="f7481e6055501a30fb19d090657df9ec1f79ab2c",
+    kind="cross-encoder",
+    role="re-scores the best search results (trained on code as well as text)",
+    # 8-bit export: 0.23 s per pair on 1,000 characters vs 0.30 s at full precision.
+    onnx_file="onnx/model_int8.onnx",
+)
+DEFAULT_MODELS: tuple[ModelSpec, ...] = (EMBEDDER, RERANKER, PRECISE_RERANKER, NLI)
+_KNOWN = {spec.name: spec for spec in (*DEFAULT_MODELS, GTE_EMBEDDER)}
 
 
 def resolve(name: str, kind: ModelKind) -> ModelSpec:
@@ -94,19 +122,21 @@ def resolve(name: str, kind: ModelKind) -> ModelSpec:
 
     Unknown names are treated as Hugging Face repositories that publish ``onnx/model.onnx``
     and ``tokenizer.json``. Append ``@<commit>`` to pin one (``org/model@abc123``); without a
-    pin the latest revision on ``main`` is used.
+    pin the latest revision on ``main`` is used. Append ``#<path>`` to run another ONNX file
+    from the same repository, such as an 8-bit export (``org/model#onnx/model_int8.onnx``).
     """
-    known = _KNOWN.get(name)
-    if known is not None:
-        return known
-    repo_id, _, revision = name.partition("@")
-    return ModelSpec(
-        name=name,
-        repo_id=repo_id,
-        revision=revision or "main",
-        kind=kind,
-        role="custom model",
-    )
+    base, _, onnx_file = name.partition("#")
+    known = _KNOWN.get(base)
+    if known is None:
+        repo_id, _, revision = base.partition("@")
+        known = ModelSpec(
+            name=base,
+            repo_id=repo_id,
+            revision=revision or "main",
+            kind=kind,
+            role="custom model",
+        )
+    return replace(known, name=name, onnx_file=onnx_file) if onnx_file else known
 
 
 def fingerprint(spec: ModelSpec) -> str:

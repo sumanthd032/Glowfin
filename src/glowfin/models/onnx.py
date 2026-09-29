@@ -90,11 +90,18 @@ class _OnnxModel:
 
 
 class OnnxEmbedder(_OnnxModel):
-    """Mean-pooled, L2-normalised sentence embeddings (``SentenceTransformer.encode``)."""
+    """Pooled, L2-normalised sentence embeddings (``SentenceTransformer.encode``).
 
-    def __init__(self, session: _Session, tokenizer: Tokenizer, dimension: int) -> None:
+    ``pooling`` is ``mean`` (average of the token vectors, masking padding) or ``cls`` (the first
+    token's vector), whichever the model was trained with.
+    """
+
+    def __init__(
+        self, session: _Session, tokenizer: Tokenizer, dimension: int, pooling: str = "mean"
+    ) -> None:
         super().__init__(session, tokenizer)
         self.dimension = dimension
+        self.pooling = pooling
 
     def encode(
         self,
@@ -115,8 +122,11 @@ class OnnxEmbedder(_OnnxModel):
         for start in range(0, len(order), batch_size):
             batch = order[start : start + batch_size]
             hidden, mask = self._run(self.tokenizer.encode_batch([sentences[i] for i in batch]))
-            weights = mask[:, :, None].astype(np.float32)
-            pooled = (hidden * weights).sum(axis=1) / np.clip(weights.sum(axis=1), 1e-9, None)
+            if self.pooling == "cls":
+                pooled = hidden[:, 0, :]
+            else:
+                weights = mask[:, :, None].astype(np.float32)
+                pooled = (hidden * weights).sum(axis=1) / np.clip(weights.sum(axis=1), 1e-9, None)
             if normalize_embeddings:
                 norms = np.linalg.norm(pooled, axis=1, keepdims=True)
                 pooled = pooled / np.clip(norms, 1e-12, None)
@@ -140,12 +150,16 @@ class OnnxCrossEncoder(_OnnxModel):
     ) -> np.ndarray:
         if not sentences:
             return np.empty((0,), dtype=np.float32)
-        chunks: list[np.ndarray] = []
-        for start in range(0, len(sentences), batch_size):
-            pairs = [(str(a), str(b)) for a, b in sentences[start : start + batch_size]]
-            logits, _mask = self._run(self.tokenizer.encode_batch(pairs))
-            chunks.append(logits)
-        logits = np.vstack(chunks)
+        pairs = [(str(a), str(b)) for a, b in sentences]
+        # Longest first, so each batch pads to similar lengths; results go back in input order.
+        order = sorted(range(len(pairs)), key=lambda i: -len(pairs[i][0]) - len(pairs[i][1]))
+        rows: list[np.ndarray] = [np.empty(0)] * len(pairs)
+        for start in range(0, len(order), batch_size):
+            batch = order[start : start + batch_size]
+            logits, _mask = self._run(self.tokenizer.encode_batch([pairs[i] for i in batch]))
+            for row, i in zip(logits, batch, strict=True):
+                rows[i] = row
+        logits = np.vstack(rows)
         if logits.shape[1] == 1:
             flat: np.ndarray = logits[:, 0]
             return flat

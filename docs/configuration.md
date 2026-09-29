@@ -35,20 +35,24 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 
 | Key | Default | Purpose |
 |---|---|---|
-| `languages` | python, go, javascript, typescript, rust, c, cpp, java | Languages parsed by tree-sitter; others are skipped. |
-| `embedding_model` | `jinaai/jina-embeddings-v2-base-code` | Code-aware embedding model, run locally with ONNX Runtime. Any Hugging Face repo with `onnx/model.onnx` and `tokenizer.json` works (pin with `org/model@<commit>`). Changing it requires re-indexing. |
-| `max_chunk_tokens` | `512` | Soft cap before the chunker sub-splits a symbol. |
-| `chunk_overlap_tokens` | `64` | Overlap between sub-chunks of a large symbol. |
-| `ignore_file` | `.glowfinignore` | Gitignore-style patterns applied before parsing. |
+| `languages` | python, go, javascript, typescript, rust, c, cpp, java, ruby, php, csharp, kotlin, swift, bash, sql | Code languages to index; files in other languages are skipped. |
+| `include_docs` | `true` | Also index docs, configuration and build files (README, `docs/`, `pyproject.toml`, Dockerfile, Makefile, CI workflows, notebooks), so setup questions can be answered. Code is still preferred for questions about behaviour. |
+| `embedding_model` | `jinaai/jina-embeddings-v2-base-code` | Code-aware embedding model, run locally with ONNX Runtime (its 8-bit export; append `#onnx/model.onnx` for full precision). Any Hugging Face repo with `onnx/model.onnx` and `tokenizer.json` works (pin with `org/model@<commit>`, pick another ONNX file with `#<path>`). Changing it requires re-indexing. |
+| `max_chunk_tokens` | `512` | Token budget per chunk. Bigger definitions are split into their parts; small neighbours are merged up to it. Changing it rebuilds the index. |
+| `chunk_overlap_tokens` | `0` | Lines repeated between consecutive windows of a definition too long for one chunk. |
+| `ignore_file` | `.glowfinignore` | Gitignore-style patterns applied before any file is read (lock files, dependencies and build output are always skipped). |
 
 ### `[retrieval]`
 
 | Key | Default | Purpose |
 |---|---|---|
 | `top_k_dense` | `20` | Candidates from the dense vector index. |
-| `top_k_bm25` | `20` | Candidates from the BM25 keyword index. |
-| `top_k_rerank` | `8` | Candidates kept after cross-encoder reranking. |
-| `graph_expansion_hops` | `1` | Caller/callee hops added around each chunk. |
+| `top_k_bm25` | `20` | Candidates from the keyword (BM25 full-text) index. |
+| `top_k_rerank` | `8` | Candidates kept after reranking. |
+| `reranker` | `cross-encoder/ms-marco-MiniLM-L-6-v2` | Fast first-pass reranker: scores every candidate. |
+| `precise_reranker` | `Alibaba-NLP/gte-reranker-modernbert-base` | Slower, more accurate reranker (trained on code) that re-scores the best `precise_rerank_top` candidates. On the retrieval benchmark it puts the answering code in the top 3 for 87% of questions instead of 71%, for about 2 s more per question. Set to `""` to skip it. |
+| `precise_rerank_top` | `10` | How many of the first pass's best candidates the precise reranker re-scores. |
+| `graph_expansion_hops` | `0` | `1` adds the callers and callees of the top candidates (resolved through imports) before reranking. Off by default: it found no extra answers on the retrieval benchmark and adds about 0.4 s per question. |
 | `max_context_tokens` | `3000` | Upper bound on code sent to the LLM per question. |
 
 ### `[generation]`

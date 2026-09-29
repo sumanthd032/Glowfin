@@ -155,8 +155,9 @@ class DriftChecker:
 
     async def check(self, claim: DocClaim) -> DriftFinding:
         """Retrieve code for ``claim`` and classify the relationship between them."""
+        # Code only: docs are what is being checked, so they can't be their own evidence.
         candidates = await self.retriever.retrieve(
-            claim.claim, top_k=_CANDIDATES if self.reranker else self.top_k
+            claim.claim, top_k=_CANDIDATES if self.reranker else self.top_k, code_only=True
         )
         if self.reranker is not None and candidates:
             scored = await asyncio.to_thread(

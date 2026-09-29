@@ -36,7 +36,9 @@ class FakeRetriever:
     def __init__(self, chunks: list[IndexChunk]) -> None:
         self.chunks = chunks
 
-    async def retrieve(self, query: str, top_k: int = 20) -> list[IndexChunk]:
+    async def retrieve(
+        self, query: str, top_k: int = 20, *, code_only: bool = False
+    ) -> list[IndexChunk]:
         return self.chunks[:top_k]
 
 
