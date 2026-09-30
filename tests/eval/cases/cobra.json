@@ -1,0 +1,232 @@
+{
+ "name": "cobra",
+ "source": {
+  "git": "https://github.com/spf13/cobra.git",
+  "commit": "adbc8813901bba65827259daa8e22ff94ec1f30e"
+ },
+ "cases": [
+  {
+   "query": "How does it figure out which nested subcommand to run from the command-line arguments the user typed?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "command.go",
+     "symbol": "Command.Find"
+    },
+    {
+     "file": "command.go",
+     "symbol": "Command.findNext"
+    }
+   ]
+  },
+  {
+   "query": "When I mistype a subcommand name, how does it come up with the 'Did you mean this?' suggestions?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "command.go",
+     "symbol": "Command.SuggestionsFor"
+    },
+    {
+     "file": "command.go",
+     "symbol": "Command.findSuggestions"
+    }
+   ]
+  },
+  {
+   "query": "In what order are the pre-run, run and post-run hooks called, and do a parent command's persistent hooks also run for its subcommands?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "command.go",
+     "symbol": "Command.execute"
+    }
+   ]
+  },
+  {
+   "query": "What error do I get if I pass only some of the flags that were declared as having to be used together?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "flag_groups.go",
+     "symbol": "validateRequiredFlagGroups"
+    }
+   ]
+  },
+  {
+   "query": "How do flags declared as persistent on a parent command become available on its subcommands?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "command.go",
+     "symbol": "Command.mergePersistentFlags"
+    },
+    {
+     "file": "command.go",
+     "symbol": "Command.updateParentsPflags"
+    }
+   ]
+  },
+  {
+   "query": "During tab completion, how does it tell whether the word being completed is a flag's value rather than a positional argument?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "completions.go",
+     "symbol": "checkIfFlagCompletion"
+    }
+   ]
+  },
+  {
+   "query": "What happens when a root command that has subcommands is given an unknown word and no argument validation rule is set?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "args.go",
+     "symbol": "legacyArgs"
+    }
+   ]
+  },
+  {
+   "query": "Where is the code that shows a warning and exits when the program is started by double-clicking it in Windows Explorer?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "command_win.go",
+     "symbol": "preExecHook"
+    }
+   ]
+  },
+  {
+   "query": "Where is the code that marks a flag as required, and what does it attach to the flag?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "shell_completions.go",
+     "symbol": "MarkFlagRequired"
+    },
+    {
+     "file": "shell_completions.go",
+     "symbol": "Command.MarkFlagRequired"
+    }
+   ]
+  },
+  {
+   "query": "Where is the hidden command defined that the generated shell completion scripts call to ask the program for completion choices?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "completions.go",
+     "symbol": "Command.initCompleteCmd"
+    }
+   ]
+  },
+  {
+   "query": "Where do the documentation generators decide whether a command's page gets a 'see also' section?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "doc/util.go",
+     "symbol": "hasSeeAlso"
+    }
+   ]
+  },
+  {
+   "query": "What does turning on TraverseChildren change about how the command line is parsed and the command to run is found?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "command.go",
+     "symbol": "Command.Traverse"
+    },
+    {
+     "file": "command.go",
+     "symbol": "Command.ExecuteC"
+    }
+   ]
+  },
+  {
+   "query": "How does GetActiveHelpConfig decide whether Active Help hints are turned off?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "active_help.go",
+     "symbol": "GetActiveHelpConfig"
+    }
+   ]
+  },
+  {
+   "query": "How does GenManTree choose the file name for each command's man page?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "doc/man_docs.go",
+     "symbol": "GenManTreeFromOpts"
+    },
+    {
+     "file": "doc/man_docs.go",
+     "symbol": "GenManTree"
+    }
+   ]
+  },
+  {
+   "query": "Is matching a subcommand by a unique prefix of its name enabled by default, and are command names case-sensitive by default?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "cobra.go",
+     "lines": [
+      45,
+      62
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What instructions can a completion function return to the shell, for example to not add a trailing space or to not fall back to file name completion?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "completions.go",
+     "lines": [
+      56,
+      96
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Which Go versions does CI run the unit tests against on Linux and macOS?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": ".github/workflows/test.yml",
+     "lines": [
+      56,
+      72
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What should I run locally to verify formatting and run the tests before opening a pull request?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "CONTRIBUTING.md",
+     "lines": [
+      29,
+      36
+     ]
+    },
+    {
+     "file": "Makefile",
+     "lines": [
+      12,
+      24
+     ]
+    }
+   ]
+  }
+ ]
+}

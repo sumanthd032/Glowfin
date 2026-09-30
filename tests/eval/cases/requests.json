@@ -1,0 +1,258 @@
+{
+ "name": "requests",
+ "source": {
+  "git": "https://github.com/psf/requests.git",
+  "commit": "3c7baaa05ab4aa49cc819ce3a819d260de19c157"
+ },
+ "cases": [
+  {
+   "query": "When a redirect points to a different host, how does the library decide whether to drop the Authorization header?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "SessionRedirectMixin.should_strip_auth"
+    },
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "SessionRedirectMixin.rebuild_auth"
+    }
+   ]
+  },
+  {
+   "query": "What happens to the HTTP method of a POST request when the server answers with a 301, 302 or 303 redirect?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "SessionRedirectMixin.rebuild_method"
+    }
+   ]
+  },
+  {
+   "query": "How does digest authentication react to a 401 challenge from the server and resend the request with credentials?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/auth.py",
+     "symbol": "HTTPDigestAuth.handle_401"
+    },
+    {
+     "file": "src/requests/auth.py",
+     "symbol": "HTTPDigestAuth.build_digest_header"
+    }
+   ]
+  },
+  {
+   "query": "When reading a streamed response line by line, how is a line that gets split across two network chunks put back together?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/models.py",
+     "symbol": "Response.iter_lines"
+    }
+   ]
+  },
+  {
+   "query": "How is the Content-Length worked out for an upload from a file object that has already been partly read?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "super_len"
+    }
+   ]
+  },
+  {
+   "query": "How does the library decide that a host should skip the proxy because it is on the environment's proxy exclusion list, including IP ranges written in CIDR notation?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "should_bypass_proxies"
+    }
+   ]
+  },
+  {
+   "query": "If the response's Content-Type header has no charset, how is the encoding used to decode the body as text chosen?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/requests/models.py",
+     "symbol": "Response.text"
+    },
+    {
+     "file": "src/requests/models.py",
+     "symbol": "Response.apparent_encoding"
+    },
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "get_encoding_from_headers"
+    }
+   ]
+  },
+  {
+   "query": "Where are low-level connection, timeout, proxy and SSL errors from the underlying HTTP library converted into this package's own exception types when a request is sent?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/requests/adapters.py",
+     "symbol": "HTTPAdapter.send"
+    }
+   ]
+  },
+  {
+   "query": "Where in the code is a saved login for the host read from the user's netrc file when no auth is supplied, and how is that file's location chosen?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "get_netrc_auth"
+    }
+   ]
+  },
+  {
+   "query": "Where is the error raised when a URL like example.com/page is passed without an http:// or https:// prefix?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/requests/models.py",
+     "symbol": "PreparedRequest.prepare_url"
+    }
+   ]
+  },
+  {
+   "query": "Where are header names and values checked for forbidden characters such as newlines or leading whitespace?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "check_header_validity"
+    },
+    {
+     "file": "src/requests/utils.py",
+     "symbol": "_validate_header_part"
+    },
+    {
+     "file": "src/requests/_internal_utils.py",
+     "lines": [
+      13,
+      23
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How do Session.mount and Session.get_adapter choose the transport adapter for a URL when several mounted prefixes match it?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "Session.mount"
+    },
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "Session.get_adapter"
+    }
+   ]
+  },
+  {
+   "query": "How does CaseInsensitiveDict make key lookups case-insensitive while still remembering the original capitalization of each key?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/requests/structures.py",
+     "symbol": "CaseInsensitiveDict"
+    },
+    {
+     "file": "src/requests/structures.py",
+     "symbol": "CaseInsensitiveDict.__setitem__"
+    }
+   ]
+  },
+  {
+   "query": "What does RequestsCookieJar.get do when several cookies with the same name exist for different domains?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/requests/cookies.py",
+     "symbol": "RequestsCookieJar._find_no_duplicates"
+    },
+    {
+     "file": "src/requests/cookies.py",
+     "symbol": "RequestsCookieJar.get"
+    }
+   ]
+  },
+  {
+   "query": "By default, how many redirects will a session follow before it gives up and raises an error?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "src/requests/models.py",
+     "lines": [
+      103,
+      103
+     ]
+    },
+    {
+     "file": "src/requests/sessions.py",
+     "symbol": "Session.__init__"
+    }
+   ]
+  },
+  {
+   "query": "What connection pool size and retry count does the built-in HTTP transport adapter use by default?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "src/requests/adapters.py",
+     "lines": [
+      79,
+      82
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How do I install the development dependencies and run the test suite locally?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "Makefile",
+     "lines": [
+      2,
+      5
+     ]
+    },
+    {
+     "file": "tox.ini",
+     "lines": [
+      1,
+      10
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Will a pull request be accepted if a chatbot or LLM coding assistant is listed as a co-author on the commits?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": ".github/AI_POLICY.md",
+     "lines": [
+      52,
+      64
+     ]
+    },
+    {
+     "file": ".github/AI_POLICY.md",
+     "lines": [
+      8,
+      18
+     ]
+    }
+   ]
+  }
+ ]
+}

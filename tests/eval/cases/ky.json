@@ -1,0 +1,303 @@
+{
+ "name": "ky",
+ "source": {
+  "git": "https://github.com/sindresorhus/ky.git",
+  "commit": "3541888878c4d303a8bc2ad61815f4e048f55a5d"
+ },
+ "cases": [
+  {
+   "query": "When a request fails, how does ky decide whether to try it again? For example, does a POST that got a 500, or a request that timed out, get retried?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/core/Ky.ts",
+     "symbol": "Ky.#calculateRetryDelay"
+    }
+   ]
+  },
+  {
+   "query": "How does ky work out how long to wait before retrying when the server answers with a Retry-After or a rate-limit reset header?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/core/retry-timing.ts",
+     "lines": [
+      25,
+      49
+     ]
+    },
+    {
+     "file": "source/core/retry-timing.ts",
+     "lines": [
+      151,
+      173
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What happens when a single attempt takes longer than the per-attempt time limit, and what is done with a response that arrives after the limit has already passed?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/utils/timeout.ts",
+     "symbol": "timeout"
+    }
+   ]
+  },
+  {
+   "query": "How is download progress reported while a response body is streaming in, and why can the reported total size be zero?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/utils/body.ts",
+     "lines": [
+      200,
+      214
+     ]
+    },
+    {
+     "file": "source/utils/body.ts",
+     "lines": [
+      78,
+      110
+     ]
+    }
+   ]
+  },
+  {
+   "query": "If I extend an instance and pass more hooks, are the parent instance's hooks kept and run first, or replaced by mine?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/utils/merge.ts",
+     "symbol": "newHookValue"
+    },
+    {
+     "file": "source/utils/merge.ts",
+     "lines": [
+      218,
+      231
+     ]
+    }
+   ]
+  },
+  {
+   "query": "When a request fails with an error status, how does ky fill in the error's data from the response body, and what keeps that read from hanging or using too much memory?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/core/Ky.ts",
+     "symbol": "Ky.#getResponseData"
+    },
+    {
+     "file": "source/core/Ky.ts",
+     "lines": [
+      135,
+      195
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How does ky pick the Accept header when I ask for the response body as JSON or text from the returned promise?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "source/core/Ky.ts",
+     "symbol": "Ky.create"
+    },
+    {
+     "file": "source/core/constants.ts",
+     "lines": [
+      45,
+      55
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where does ky decide which request options are passed through untouched to the underlying fetch call, such as a Next.js-specific option?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "source/utils/options.ts",
+     "lines": [
+      5,
+      30
+     ]
+    },
+    {
+     "file": "source/core/constants.ts",
+     "lines": [
+      268,
+      307
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where does ky decide that an error thrown by fetch really means the network connection failed, given that every browser and runtime words that error differently?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "source/utils/is-network-error.ts",
+     "symbol": "isRawNetworkError"
+    },
+    {
+     "file": "source/utils/is-network-error.ts",
+     "lines": [
+      4,
+      13
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where are errors that happen while a request is being set up, like invalid options or a hook that throws before the request exists, turned into a rejected promise instead of a synchronous throw?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "source/index.ts",
+     "lines": [
+      16,
+      31
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where do the browser tests launch Chromium, Firefox and WebKit and give each test a page to run in?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "test/helpers/with-page.ts",
+     "lines": [
+      14,
+      82
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What does NonError.wrap do when something other than an Error object is thrown?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "source/errors/NonError.ts",
+     "symbol": "NonError"
+    }
+   ]
+  },
+  {
+   "query": "How does isHTTPError recognize an HTTPError that was created in another realm or by a duplicated copy of ky, where an instanceof check fails?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "source/utils/type-guards.ts",
+     "lines": [
+      8,
+      10
+     ]
+    },
+    {
+     "file": "source/utils/type-guards.ts",
+     "symbol": "isHTTPError"
+    }
+   ]
+  },
+  {
+   "query": "How does supportsRequestStreams detect whether the runtime can send a streaming request body, and why are Bun and Deno treated specially?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "source/core/constants.ts",
+     "lines": [
+      4,
+      31
+     ]
+    }
+   ]
+  },
+  {
+   "query": "By default, how many times does ky retry a failed request, and which HTTP methods and status codes are retried?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "source/utils/normalize.ts",
+     "lines": [
+      17,
+      35
+     ]
+    },
+    {
+     "file": "source/types/retry.ts",
+     "lines": [
+      21,
+      51
+     ]
+    },
+    {
+     "file": "readme.md",
+     "lines": [
+      260,
+      273
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What is the default per-attempt timeout if I don't configure one?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "source/core/Ky.ts",
+     "lines": [
+      217,
+      218
+     ]
+    },
+    {
+     "file": "source/types/options.ts",
+     "lines": [
+      211,
+      220
+     ]
+    },
+    {
+     "file": "readme.md",
+     "lines": [
+      404,
+      413
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Which Node.js versions does CI run the test suite on, and how are the browser tests run there?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": ".github/workflows/main.yml",
+     "lines": [
+      5,
+      36
+     ]
+    }
+   ]
+  },
+  {
+   "query": "I'm adding a new option: should passing null be treated the same as leaving it unset, or what is the project's convention?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "AGENTS.md",
+     "lines": [
+      1,
+      3
+     ]
+    }
+   ]
+  }
+ ]
+}

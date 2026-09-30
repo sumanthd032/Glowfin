@@ -1,14 +1,12 @@
 #!/usr/bin/env bash
-# Retrieval & grounding evaluation harness.
-# Indexes a target repository (default: Glowfin itself) and reports MRR@5, Recall@5, and the
-# average grounding score over tests/eval/cases.py.
+# Retrieval benchmark: indexes pinned repositories (Glowfin itself plus a few well-known
+# projects) and scores how well the questions in tests/eval/cases/*.json are answered by
+# retrieval. Spends no LLM tokens. Arguments are passed through, e.g.:
 #
-# Usage: ./scripts/eval.sh [REPO_PATH]
+#   ./scripts/eval.sh --suite glowfin --out before.json
+#   ./scripts/eval.sh --compare before.json after.json
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-
-TARGET="${1:-$ROOT}"
-echo "Running Glowfin evaluation against: $TARGET"
-uv run python -m tests.eval.run_eval "$TARGET"
+uv run python -m tests.eval.run_eval "$@"
