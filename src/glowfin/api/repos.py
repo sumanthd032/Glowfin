@@ -18,6 +18,7 @@ from glowfin.api.engine import AppState, sse
 from glowfin.api.security import is_safe_clone_url
 from glowfin.storage.paths import repo_dir
 from glowfin.storage.pipeline import IndexProgress
+from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -33,6 +34,8 @@ class AddRepoRequest(BaseModel):
     name: str | None = None
     path: str | None = None
     url: str | None = None
+    # A tag, branch or commit of the local `path` to index instead of its working tree.
+    ref: str | None = None
 
     @model_validator(mode="after")
     def _require_source(self) -> AddRepoRequest:
@@ -51,6 +54,12 @@ async def _resolve_source(state: AppState, req: AddRepoRequest, repo_id: str) ->
         root = Path(req.path).expanduser().resolve()
         if not root.is_dir():
             raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Not a directory: {root}")
+        if req.ref:
+            try:
+                snapshot, _ = await asyncio.to_thread(checkout_ref, root, req.ref, state.data_dir)
+            except SnapshotError as exc:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+            return str(snapshot), req.name or f"{root.name}@{req.ref}"
         return str(root), req.name or root.name
 
     from git import GitError, Repo  # local import: only needed for URL clones
@@ -121,6 +130,8 @@ async def delete_repo(
     state.index_queues.pop(repo.id, None)
     shutil.rmtree(repo_dir(state.data_dir, repo.id), ignore_errors=True)
     shutil.rmtree(_clone_dir(state, repo.id), ignore_errors=True)
+    if is_snapshot(repo.source, state.data_dir):
+        shutil.rmtree(repo.source, ignore_errors=True)
 
 
 @router.get("/{repo_id}/index")

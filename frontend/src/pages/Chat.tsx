@@ -13,6 +13,7 @@ import type {
   ChatMessage as ChatMessageModel,
   Citation,
   Grounding,
+  Usage,
 } from "../lib/types";
 
 const SUGGESTIONS = [
@@ -30,6 +31,8 @@ export function Chat() {
   const [messages, setMessages] = useState<ChatMessageModel[]>([]);
   const [input, setInput] = useState("");
   const [streaming, setStreaming] = useState(false);
+  // Follow-up questions go to the same conversation, so the model sees the earlier turns.
+  const [conversationId, setConversationId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -67,9 +70,17 @@ export function Chat() {
     try {
       await streamSSE(endpoints.ask(repoId), {
         method: "POST",
-        body: { query: query.trim() },
+        body: { query: query.trim(), conversation_id: conversationId },
         onEvent: ({ event, data }) => {
-          if (event === "token") {
+          if (event === "conversation") {
+            setConversationId((data as { id: string }).id);
+          } else if (event === "status") {
+            patch(assistantId, (m) => ({ ...m, status: (data as { message: string }).message }));
+          } else if (event === "notice") {
+            patch(assistantId, (m) => ({ ...m, notice: (data as { message: string }).message }));
+          } else if (event === "usage") {
+            patch(assistantId, (m) => ({ ...m, usage: data as Usage }));
+          } else if (event === "token") {
             patch(assistantId, (m) => ({ ...m, content: m.content + (data as { text: string }).text }));
           } else if (event === "citation") {
             patch(assistantId, (m) => ({ ...m, citations: [...m.citations, data as Citation] }));

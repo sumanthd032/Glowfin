@@ -99,6 +99,22 @@ _MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE repos ADD COLUMN index_settings TEXT;
     """,
+    # 3: tokens spent per LLM call, for answer costs, the daily budget and `glowfin usage`.
+    """
+    CREATE TABLE IF NOT EXISTS llm_usage (
+        id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+        day                TEXT NOT NULL,
+        created_at         TEXT NOT NULL,
+        backend            TEXT NOT NULL,
+        model              TEXT NOT NULL,
+        purpose            TEXT NOT NULL,
+        prompt_tokens      INTEGER NOT NULL,
+        cached_tokens      INTEGER NOT NULL,
+        completion_tokens  INTEGER NOT NULL,
+        calls              INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS llm_usage_by_day ON llm_usage (day, model);
+    """,
 )
 
 
@@ -373,6 +389,50 @@ class MetadataStore:
         ]
 
     # --- files ---------------------------------------------------------------
+    # --- LLM usage ---------------------------------------------------------------------------
+
+    def record_usage(self, backend: str, model: str, purpose: str, usage: dict[str, int]) -> None:
+        """Add one question's (or drift run's) token counts to today's tally."""
+        if not usage.get("calls"):
+            return
+        now = datetime.now(UTC)
+        with self._connect() as conn:
+            conn.execute(
+                "INSERT INTO llm_usage (day, created_at, backend, model, purpose, prompt_tokens, "
+                "cached_tokens, completion_tokens, calls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    now.date().isoformat(),
+                    now.isoformat(),
+                    backend,
+                    model,
+                    purpose,
+                    usage.get("prompt_tokens", 0),
+                    usage.get("cached_tokens", 0),
+                    usage.get("completion_tokens", 0),
+                    usage.get("calls", 0),
+                ),
+            )
+
+    def usage_by_model(self, day: str | None = None) -> list[dict[str, Any]]:
+        """Token totals per backend and model for ``day`` (UTC, default today)."""
+        day = day or datetime.now(UTC).date().isoformat()
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT backend, model, SUM(prompt_tokens) AS prompt_tokens, "
+                "SUM(cached_tokens) AS cached_tokens, SUM(completion_tokens) AS completion_tokens,"
+                " SUM(calls) AS calls FROM llm_usage WHERE day=? GROUP BY backend, model "
+                "ORDER BY backend, model",
+                (day,),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def billed_tokens_today(self) -> int:
+        """Tokens spent today that count against provider limits (cached prompt excluded)."""
+        return sum(
+            r["prompt_tokens"] + r["completion_tokens"] - r["cached_tokens"]
+            for r in self.usage_by_model()
+        )
+
     def upsert_file(
         self, repo_id: str, path: str, language: str, num_chunks: int, content_hash: str
     ) -> None:

@@ -22,9 +22,10 @@ from glowfin.config import Config, get_config
 from glowfin.drift.checker import DriftChecker
 from glowfin.drift.extractor import ClaimExtractor
 from glowfin.drift.reporter import DriftReporter
+from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import create_llm_client
 from glowfin.generation.prompt import (
-    NOT_FOUND_MARKER,
+    PROMPT_VERSION,
     ContextExcerpt,
     build_system_prompt,
     build_user_message,
@@ -33,9 +34,8 @@ from glowfin.generation.prompt import (
 from glowfin.generation.redact import redact_excerpts
 from glowfin.generation.scorer import GroundingScorer
 from glowfin.generation.validator import (
+    CITATION_RE,
     CitationValidator,
-    drop_uncited,
-    normalize_citations,
     parse_citations,
     split_answer,
 )
@@ -262,13 +262,50 @@ class RetrievedContext:
     plan: QueryPlan | None = None
 
 
+@dataclass(frozen=True)
+class Focus:
+    """A line of a file the question is about (``glowfin explain path:line``)."""
+
+    file: str
+    line: int
+
+
+def focus_chunks(
+    state: AppState, repo_id: str, focus: Focus
+) -> tuple[str | None, list[IndexChunk]]:
+    """The definition containing ``focus`` (its qualified name) and the chunks around it: its own
+    chunk first, then the chunks of its callees and callers."""
+    symbols = state.symbol_table(repo_id)
+    if symbols is None:
+        return None, []
+    enclosing = [
+        d for d in symbols.defs_in(focus.file) if d.start <= focus.line <= d.end and d.chunk_id
+    ]
+    if not enclosing:
+        return None, []
+    target = min(enclosing, key=lambda d: d.end - d.start)
+    assert target.chunk_id is not None
+    ids = [
+        target.chunk_id,
+        *symbols.callees(target.chunk_id, 4),
+        *symbols.callers(target.chunk_id, 3),
+    ]
+    return target.qualified_name, ChunkStore(repo_id, state.data_dir).get_by_ids(ids)
+
+
 async def retrieve_context(
-    state: AppState, repo_id: str, query: str, llm: BaseLLMClient | None = None
+    state: AppState,
+    repo_id: str,
+    query: str,
+    llm: BaseLLMClient | None = None,
+    focus: Focus | None = None,
 ) -> RetrievedContext:
     """Find the code that answers ``query``: hybrid search, rerank, graph expansion, budget.
 
     ``ask`` and the retrieval benchmark both go through here, so the benchmark measures exactly
     what users get. ``llm`` enables query expansion (HyDE); without it no tokens are spent.
+    With ``focus``, the definition at that line (and the code it calls and is called by) comes
+    first, whatever the search ranks.
     """
     retrieval = state.config.retrieval
     plan = plan_query(query)
@@ -283,6 +320,9 @@ async def retrieve_context(
     chunks: list[IndexChunk] = []
     if pool:
         chunks = await asyncio.to_thread(_rerank, state, query, pool, plan)
+    if focus is not None:
+        _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
+        chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
     excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens) if chunks else []
     return RetrievedContext(candidates=candidates, chunks=chunks, excerpts=excerpts, plan=plan)
 
@@ -378,17 +418,64 @@ def _overview_chunks(state: AppState, repo_id: str) -> list[IndexChunk]:
     return ChunkStore(repo_id, state.data_dir).first_chunks(files)
 
 
-async def answer_events(
-    state: AppState, repo: RepoRecord, query: str
-) -> AsyncIterator[dict[str, str]]:
-    """Yield SSE events answering ``query`` against ``repo``: token/citation/grounding/done/error.
+# Per-sentence verification labels from the grounding score (NLI + identifier evidence).
+VERIFIED_AT = 0.6
+WEAK_AT = 0.35
+# Words that make a short question a follow-up to the previous one ("and where is it called?").
+_FOLLOW_UP_RE = re.compile(
+    r"^(and|but|also|so|then|why|what about|how about)\b|\b(it|its|it's|this|that|these|those|"
+    r"they|them|their|there|here|same|above|previous|earlier)\b",
+    re.IGNORECASE,
+)
 
-    Generation is buffered and validated *before* any token is emitted, so an answer with a bad
-    citation is regenerated (up to ``max_retries``) rather than shown.
+
+def search_query(query: str, history: list[tuple[str, str]] | None) -> str:
+    """What to search for: a short follow-up borrows the previous question's words."""
+    if history and len(query.split()) <= 14 and _FOLLOW_UP_RE.search(query):
+        return f"{history[-1][0]} {query}"
+    return query
+
+
+def sentence_label(score: float) -> str:
+    if score >= VERIFIED_AT:
+        return "verified"
+    if score >= WEAK_AT:
+        return "weak"
+    return "unsupported"
+
+
+async def answer_events(
+    state: AppState,
+    repo: RepoRecord,
+    query: str,
+    *,
+    history: list[tuple[str, str]] | None = None,
+    focus: Focus | None = None,
+) -> AsyncIterator[dict[str, str]]:
+    """Yield SSE events answering ``query`` against ``repo``.
+
+    ``status`` events report progress from the first moment; each answer sentence is streamed as
+    a ``token`` (with its ``citation`` events) as soon as it passes verification; ``grounding``
+    scores the verified answer per sentence; ``usage`` reports the tokens it cost; ``done`` ends
+    the stream. ``notice`` and ``error`` explain anything that went differently. ``history``
+    holds earlier ``(question, answer)`` turns of the conversation, oldest first.
     """
+    yield sse("status", {"stage": "searching", "message": "Searching the code"})
     problem = index_problem(state, repo)
     if problem:
         yield sse("error", {"message": problem, "type": "reindex_required"})
+        return
+    generation = state.config.generation
+    budget = generation.daily_token_budget
+    if budget and state.metadata.billed_tokens_today() >= budget:
+        yield sse(
+            "error",
+            {
+                "message": f"Today's LLM token budget ({budget:,} tokens) is used up. Raise "
+                "`daily_token_budget` under [generation], or try again tomorrow.",
+                "type": "budget_exhausted",
+            },
+        )
         return
     try:
         llm = state.llm_factory()
@@ -397,95 +484,202 @@ async def answer_events(
         logger.warning("LLM unavailable for ask: %s", exc)
         yield sse("error", {"message": message, "type": etype})
         return
-    # No HyDE: on the retrieval benchmark the three search channels find the code without it,
-    # and it costs an LLM call per question.
-    context = await retrieve_context(state, repo.id, query)
-    chunks, excerpts = context.chunks, context.excerpts
-    if not chunks:
+
+    searched = search_query(query, history)
+    context = await retrieve_context(state, repo.id, searched, focus=focus)
+    if not context.chunks:
         yield sse(
             "error",
             {"message": "No relevant code found in this repository.", "type": "not_found"},
         )
         return
+    excerpts = _prepare_excerpts(state, context.excerpts)
+    yield _reading_status(excerpts)
 
-    if redacts_secrets(state):
-        excerpts, masked = redact_excerpts(excerpts)
-        if masked:
-            logger.info("Masked %d secret(s) in the excerpts sent to the LLM", masked)
-    allowed_spans = [e.span for e in excerpts]
-    system = build_system_prompt()
-    user = build_user_message(query, excerpts)
     validator = CitationValidator(repo.source)
-
-    answer = ""
-    validated = False
-    reason = "validation failed"
-    messages: list[dict[str, str]] = [{"role": "user", "content": user}]
-    attempts = state.config.generation.max_retries + 1
+    system = build_system_prompt()
+    turns = [(q, _plain(a)[:600]) for q, a in (history or [])[-2:]]
+    cache = DiskCache(embedding_cache_dir(state.data_dir), namespace="answers")
     # The NLI checker is needed right after the answer; load it while the LLM is writing.
     nli_ready = asyncio.ensure_future(asyncio.to_thread(_warm_up, state.scorer))
-    for attempt in range(attempts):
+
+    stream: SentenceStream | None = None
+    cached_answer: list[str] | None = None
+    followed_up = False
+    attempts = generation.max_retries + 1
+    attempt = 0
+    user = build_user_message(query, excerpts, turns)
+    messages: list[dict[str, str]] = [{"role": "user", "content": user}]
+    emitted_citations: set[tuple[str, int, int]] = set()
+    symbols = state.symbol_table(repo.id)
+    cache_key = _answer_key(llm.model, system, user)
+
+    while attempt < attempts:
+        attempt += 1
+        stream = SentenceStream(excerpts, validator, [e.span for e in excerpts])
+        if attempt == 1 and (cached_answer := cache.get(cache_key)) is not None:
+            for sentence in cached_answer:
+                stream.kept.append(sentence)
+                for event in _sentence_events(sentence, context.chunks, symbols, emitted_citations):
+                    yield event
+            break
+        yield sse("status", {"stage": "drafting", "message": "Writing the answer"})
         try:
-            answer = normalize_citations((await llm.complete(messages, system)).strip())
+            async for token in llm.stream(messages, system):
+                for sentence in stream.feed(token):
+                    for event in _sentence_events(
+                        sentence, context.chunks, symbols, emitted_citations
+                    ):
+                        yield event
+            for sentence in stream.finish():
+                for event in _sentence_events(sentence, context.chunks, symbols, emitted_citations):
+                    yield event
         except Exception as exc:
             message, etype = friendly_llm_error(exc)
             logger.warning("LLM generation failed: %s", exc)
+            _record_usage(state, llm)
             yield sse("error", {"message": message, "type": etype})
             return
-        if NOT_FOUND_MARKER in answer and len(answer) < len(NOT_FOUND_MARKER) + 40:
+        if llm.notice:
+            yield sse("notice", {"message": llm.notice})
+            llm.notice = None
+        if stream.kept:
+            break
+        if stream.is_not_found:
+            names = stream.look_for
+            if names and not followed_up:
+                followed_up = True
+                yield sse(
+                    "status",
+                    {"stage": "searching", "message": f"Looking for {', '.join(names)}"},
+                )
+                retry = await retrieve_context(state, repo.id, f"{searched} {' '.join(names)}")
+                known = {c.chunk_id for c in context.chunks}
+                if retry.chunks and not {c.chunk_id for c in retry.chunks} <= known:
+                    context = retry
+                    excerpts = _prepare_excerpts(state, retry.excerpts)
+                    yield _reading_status(excerpts)
+                    user = build_user_message(query, excerpts, turns)
+                    messages = [{"role": "user", "content": user}]
+                    cache_key = _answer_key(llm.model, system, user)
+                    attempt -= 1  # a new search, not a retry of the same one
+                    continue
+            _record_usage(state, llm)
+            yield sse("usage", llm.usage.as_dict())
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
             return
-        result = validator.validate(answer, allowed_spans=allowed_spans)
-        if result.ok:
-            validated = True
-            break
-        reason = result.reason
-        logger.info("Answer attempt %d rejected: %s", attempt + 1, reason)
-        if attempt == attempts - 1 and result.droppable:
-            # Last chance: every citation checks out and the only problem is trailing filler
-            # without a citation. Drop those sentences rather than the whole answer.
-            trimmed = drop_uncited(answer, result.uncited_sentences)
-            if validator.validate(trimmed, allowed_spans=allowed_spans).ok:
-                answer, validated = trimmed, True
-                break
+        logger.info("Answer attempt %d had no verifiable sentence", attempt)
         messages = [
             {"role": "user", "content": user},
-            {"role": "assistant", "content": answer},
-            {"role": "user", "content": result.feedback()},
+            {"role": "assistant", "content": stream.text},
+            {"role": "user", "content": stream.feedback()},
         ]
 
-    if not validated:
+    assert stream is not None
+    if not stream.kept:
+        _record_usage(state, llm)
+        reason = stream.dropped[0].reason if stream.dropped else "no verifiable sentence"
+        yield sse("usage", llm.usage.as_dict())
         yield sse("error", {"message": reason, "type": "validation_failed"})
         return
+    if stream.dropped:
+        logger.info("Dropped %d unverifiable sentence(s) from the answer", len(stream.dropped))
 
-    citations = parse_citations(answer)
-    symbols = state.symbol_table(repo.id)
-    for token in _TOKEN_RE.findall(answer):
-        yield sse("token", {"text": token})
-    for cit in citations:
-        yield sse(
-            "citation",
-            {
-                "file": cit.file,
-                "start": cit.start,
-                "end": cit.end,
-                "symbol": _match_symbol(cit.file, cit.start, chunks, symbols),
-            },
-        )
+    yield sse("status", {"stage": "verifying", "message": "Checking the answer against the code"})
+    answer = stream.answer
     await nli_ready
     grounding = await asyncio.to_thread(
         state.scorer.score_claims, _sentence_premises(answer, validator)
     )
-    threshold = state.config.generation.grounding_threshold
+    threshold = generation.grounding_threshold
     yield sse(
         "grounding",
         {
             "score": round(grounding.score, 4),
             "verdict": grounding.verdict,
             "below_threshold": grounding.score < threshold,
+            "sentences": [
+                {"text": text, "score": round(score, 4), "label": sentence_label(score)}
+                for text, score in grounding.sentence_scores
+            ],
         },
     )
-    yield sse("done", {"total_citations": len(citations)})
+    if cached_answer is None:
+        cache.set(cache_key, stream.kept)
+        _record_usage(state, llm)
+    yield sse("usage", {**llm.usage.as_dict(), "cached_answer": cached_answer is not None})
+    yield sse(
+        "done",
+        {
+            "total_citations": len(stream.citations),
+            "dropped_sentences": len(stream.dropped),
+            "cached": cached_answer is not None,
+        },
+    )
+
+
+def _prepare_excerpts(state: AppState, excerpts: list[ContextExcerpt]) -> list[ContextExcerpt]:
+    if redacts_secrets(state):
+        excerpts, masked = redact_excerpts(excerpts)
+        if masked:
+            logger.info("Masked %d secret(s) in the excerpts sent to the LLM", masked)
+    return excerpts
+
+
+def _reading_status(excerpts: list[ContextExcerpt]) -> dict[str, str]:
+    files = len({e.file_path for e in excerpts})
+    return sse(
+        "status",
+        {
+            "stage": "reading",
+            "message": f"Reading {len(excerpts)} excerpts from {files} file{'s' * (files != 1)}",
+            "excerpts": len(excerpts),
+            "files": files,
+        },
+    )
+
+
+def _sentence_events(
+    sentence: str,
+    chunks: list[IndexChunk],
+    symbols: SymbolTable | None,
+    emitted: set[tuple[str, int, int]],
+) -> list[dict[str, str]]:
+    """The events that show one verified sentence: its text, then its new citations."""
+    events = [sse("token", {"text": sentence + " "})]
+    for cit in parse_citations(sentence):
+        key = (cit.file, cit.start, cit.end)
+        if key in emitted:
+            continue
+        emitted.add(key)
+        events.append(
+            sse(
+                "citation",
+                {
+                    "file": cit.file,
+                    "start": cit.start,
+                    "end": cit.end,
+                    "symbol": _match_symbol(cit.file, cit.start, chunks, symbols),
+                },
+            )
+        )
+    return events
+
+
+def _answer_key(model: str, system: str, user: str) -> str:
+    """Same model, same prompt (question, excerpts, earlier turns): same answer."""
+    return DiskCache.make_key(f"{PROMPT_VERSION}\n{model}\n{system}\n{user}")
+
+
+def _record_usage(state: AppState, llm: BaseLLMClient, purpose: str = "ask") -> None:
+    state.metadata.record_usage(
+        state.config.generation.llm_backend, llm.model, purpose, llm.usage.as_dict()
+    )
+
+
+def _plain(answer: str) -> str:
+    """An earlier answer without its citations, for conversation history."""
+    return CITATION_RE.sub("", answer).replace("  ", " ").strip()
 
 
 def _warm_up(scorer: GroundingScorer) -> None:
@@ -539,6 +733,7 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
         message, _etype = friendly_llm_error(exc)
         logger.warning("Drift check failed for %s: %s", repo.id, exc)
         raise LLMUnavailableError(message) from exc
+    _record_usage(state, llm, "drift")
     reporter = DriftReporter(findings, repo_name=repo.name)
     state.metadata.save_drift_report(repo.id, reporter.to_json())
     return reporter
@@ -573,7 +768,9 @@ async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[
             return
         yield sse("progress", {"stage": "check", "current": i, "total": len(claims)})
 
+    _record_usage(state, llm, "drift")
     reporter = DriftReporter(findings, repo_name=repo.name)
     report = reporter.to_json()
     state.metadata.save_drift_report(repo.id, report)
+    yield sse("usage", llm.usage.as_dict())
     yield sse("done", report)

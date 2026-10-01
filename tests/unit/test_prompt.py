@@ -52,4 +52,13 @@ def test_budget_keeps_the_top_ranked_chunks() -> None:
 def test_user_message_ends_with_the_question() -> None:
     message = build_user_message("How does it work?", select_context([_chunk("a.py", 1, 2)]))
     assert message.rstrip().endswith("Question: How does it work?")
-    assert "[a.py:1-2]" in message
+    assert "### C1: a.py lines 1-2" in message  # answers cite excerpts by id
+
+
+def test_user_message_carries_earlier_turns_before_the_question() -> None:
+    message = build_user_message(
+        "and where is it called?",
+        select_context([_chunk("a.py", 1, 2)]),
+        history=[("what does f do?", "It adds numbers.")],
+    )
+    assert message.index("Q: what does f do?") < message.index("Question: and where is it called?")

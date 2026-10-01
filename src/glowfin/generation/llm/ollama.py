@@ -48,4 +48,7 @@ class OllamaClient(BaseLLMClient):
                 if token:
                     yield token
                 if data.get("done"):
+                    self.record_usage(
+                        int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0)
+                    )
                     break

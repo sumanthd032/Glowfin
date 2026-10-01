@@ -128,11 +128,18 @@ function AssistantMessage({ message }: { message: ChatMessageModel }) {
           </div>
         ) : (
           <div className="whitespace-pre-wrap text-sm leading-relaxed text-text-primary">
-            {renderBody(message.content, expanded, toggle)}
+            {message.streaming && !message.content && message.status && (
+              <span className="text-text-secondary">{message.status}…</span>
+            )}
+            {renderBody(message.content.trim(), expanded, toggle)}
             {message.streaming && (
               <span className="ml-0.5 inline-block animate-stream-cursor">▍</span>
             )}
           </div>
+        )}
+
+        {message.notice && (
+          <p className="mt-2 text-xs text-warning">{message.notice}</p>
         )}
 
         {parsed
@@ -151,6 +158,17 @@ function AssistantMessage({ message }: { message: ChatMessageModel }) {
           <div className="mt-4 border-t border-border-subtle pt-3">
             <GroundingBadge grounding={message.grounding} />
           </div>
+        )}
+
+        {message.usage && !message.streaming && (
+          <p className="mt-2 text-xs text-text-secondary">
+            {message.usage.cached_answer
+              ? "Answered from cache: no tokens used."
+              : `${(message.usage.prompt_tokens + message.usage.completion_tokens).toLocaleString()} tokens` +
+                (message.usage.cached_tokens
+                  ? ` (${message.usage.cached_tokens.toLocaleString()} from the provider's cache)`
+                  : "")}
+          </p>
         )}
       </div>
     </div>

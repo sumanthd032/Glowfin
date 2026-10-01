@@ -39,26 +39,41 @@ event: progress   data: {"stage": "embed", "message": "Embedding 120/480 new chu
 event: done        data: {"stage": "done", "message": "Indexing complete"}
 ```
 
-Adding a path that is already registered (`POST /api/repos`) re-indexes it in place.
+Adding a path that is already registered (`POST /api/repos`) re-indexes it in place. Add
+`"ref": "v1.2.0"` (a tag, branch or commit) with a local `path` to index that version instead of
+the working tree, as its own repository.
 
 ## Ask
 
 ### `POST /api/repos/{id}/ask`
 
 ```json
-{ "query": "how does routing work?" }
+{ "query": "and where is it called?", "conversation_id": "optional, to continue a conversation",
+  "focus": { "file": "pkg/router.go", "line": 42 } }
 ```
 
-Returns an SSE stream. The answer is validated before any token is emitted, so a failed answer
-yields an `error` event instead of tokens.
+`conversation_id` continues a conversation: the model sees the last two turns, and a short
+follow-up ("and where is it called?") is searched together with the previous question. `focus`
+(optional) puts the definition at that line, and the code it calls and is called by, first.
+
+Returns an SSE stream. Progress is reported from the start, and each sentence of the answer is
+sent as soon as it has been checked against the code it cites; sentences that can't be verified
+are left out.
 
 ```
-event: token       data: {"text": "The router ..."}
-event: citation    data: {"file": "pkg/router.go", "start": 42, "end": 67, "symbol": "handleRoute"}
-event: grounding   data: {"score": 0.94, "verdict": "high"}
-event: done        data: {"total_citations": 3}
-event: error       data: {"message": "...", "type": "not_found" | "validation_failed"}
+event: conversation data: {"id": "..."}
+event: status       data: {"stage": "searching" | "reading" | "drafting" | "verifying", "message": "Reading 6 excerpts from 4 files"}
+event: token        data: {"text": "The router strips trailing slashes [pkg/router.go:42-44]. "}
+event: citation     data: {"file": "pkg/router.go", "start": 42, "end": 44, "symbol": "handleRoute"}
+event: notice       data: {"message": "The daily limit for ... is used up, so this answer comes from ..."}
+event: grounding    data: {"score": 0.94, "verdict": "high", "below_threshold": false,
+                           "sentences": [{"text": "...", "score": 0.94, "label": "verified" | "weak" | "unsupported"}]}
+event: usage        data: {"prompt_tokens": 2310, "cached_tokens": 1024, "completion_tokens": 140, "calls": 1, "cached_answer": false}
+event: done         data: {"total_citations": 3, "dropped_sentences": 0, "cached": false}
+event: error        data: {"message": "...", "type": "not_found" | "validation_failed" | "budget_exhausted" | "reindex_required" | "rate_limited" | "llm_unconfigured" | "llm_model_unavailable" | "llm_error"}
 ```
+
+The same question about the same code is answered from a local cache (`cached: true`, no tokens).
 
 Returns `409` if the repo is not `ready`, `404` if unknown, `422` for an empty query.
 

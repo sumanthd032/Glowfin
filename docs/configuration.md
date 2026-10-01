@@ -24,6 +24,8 @@ cp .glowfin.toml.example .glowfin.toml
 | `GLOWFIN_DATA_DIR` | `~/.glowfin` | Where all indexes are stored on disk. |
 | `GLOWFIN_LOG_LEVEL` | `INFO` | `DEBUG` / `INFO` / `WARNING` / `ERROR`. |
 | `GLOWFIN_API_TOKEN` | none | Require this token on every API call of `glowfin serve`. Set it whenever the server listens on a network address. |
+| `GLOWFIN_LLM_BACKEND`, `GLOWFIN_LLM_MODEL`, `GLOWFIN_LLM_BASE_URL` | none | Override `llm_backend`, `llm_model` and `base_url` from `[generation]`, for one shell or container. |
+| `GLOWFIN_LLM_API_KEY` | none | API key for the `openai-compatible` backend (local servers don't need one). |
 | `HF_HOME` | `~/.cache/huggingface` | Where the local model files are cached (standard Hugging Face location). |
 
 The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_LEVEL`,
@@ -59,12 +61,16 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 
 | Key | Default | Purpose |
 |---|---|---|
-| `llm_backend` | `groq` | `groq` / `anthropic` / `openai` / `ollama`. |
+| `llm_backend` | `groq` | `groq` / `anthropic` / `openai` / `openai-compatible` / `ollama`. `openai-compatible` is any server that speaks the OpenAI chat API: OpenRouter, Gemini's OpenAI endpoint, LM Studio, vLLM, llama.cpp. |
 | `llm_model` | `openai/gpt-oss-120b` | Model id for the selected backend. |
-| `max_answer_tokens` | `2048` | Maximum tokens per generated answer. |
-| `max_retries` | `2` | Regenerations allowed when citation validation fails. |
+| `base_url` | none | Endpoint for `openai-compatible` (for example `http://localhost:1234/v1`); also overrides the Groq or OpenAI endpoint when set. |
+| `fallback_model` | `openai/gpt-oss-20b` on Groq | Model to switch to, with a notice, when the provider reports the daily quota for `llm_model` is used up. `""` turns it off. |
+| `reasoning_effort` | provider default | `low` / `medium` / `high` for models that reason (gpt-oss, o-series). Reasoning tokens count against rate limits. |
+| `max_answer_tokens` | `2048` | Maximum tokens per generated answer, reasoning included. |
+| `max_retries` | `2` | Regenerations allowed when no sentence of an answer could be verified. |
 | `grounding_threshold` | `0.5` | Answers scoring below this are flagged as low grounding. |
 | `redact_secrets` | `true` | Mask API keys, tokens and private keys in code before it is sent to a hosted LLM (never applied to Ollama). |
+| `daily_token_budget` | `0` | Stop calling the LLM once this many tokens were used today (`0`: no limit). Cached prompt tokens don't count. See `glowfin usage`. |
 
 ### `[drift]`
 

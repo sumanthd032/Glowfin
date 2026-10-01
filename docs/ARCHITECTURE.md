@@ -231,36 +231,52 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
 
 ## Layer 5: Generation + Verification
 
-### prompt.py: Grounded system prompt
+### prompt.py: Grounded prompt
 - `select_context` turns the ranked chunks into excerpts: chunks already covered by an earlier
   excerpt are skipped, chunks over 80 lines are trimmed, and the total stays within
   `max_context_tokens` (default 3,000) so a question fits free-tier rate limits
-- Each excerpt is shown with line numbers under a `### [file:start-end]` header
-- The system prompt tells the LLM to answer **only** from the excerpts, in 2 to 6 sentences of
-  prose, ending every sentence with the narrowest `[file:start-end]` citation that supports it
-- If the excerpts don't contain the answer, the LLM replies `NOT_FOUND_IN_CODEBASE`, which the
-  engine turns into a structured `not_found` error
+- The system prompt never changes between questions, so providers with prompt caching (Groq on
+  gpt-oss, OpenAI) serve it from cache; the excerpts, earlier turns and the question follow in the
+  user message
+- Each excerpt is shown with line numbers under a short id: `### C2: path lines 40-61, ...`
+- The LLM answers **only** from the excerpts, in 2 to 6 sentences of prose in the question's
+  language, ending every sentence with a citation like `[C2:41-44]`
+- If the excerpts don't contain the answer, the LLM replies `NOT_FOUND_IN_CODEBASE` and names up
+  to three things to look for; the engine searches once more with them before giving a
+  structured `not_found`
 
-### llm/base.py: BaseLLMClient
-Abstract base class with a single required method:
-```python
-async def stream(self, messages: list[dict], system: str) -> AsyncIterator[str]
-```
-Implementations: `AnthropicClient`, `OpenAIClient` (and `GroqClient`, which points it at Groq),
-`OllamaClient`
+### llm/: LLM clients
+- `BaseLLMClient.stream()` is the one contract; every client also records the tokens of each
+  call (prompt, cached prompt, completion)
+- `OpenAIClient` speaks to OpenAI and any compatible server (`openai-compatible`: OpenRouter,
+  Gemini, LM Studio, vLLM, llama.cpp); `GroqClient` points it at Groq with reasoning settings
+  (`reasoning_effort`, reasoning text hidden). When the provider reports the *daily* quota is used
+  up, the client switches once to `fallback_model` and the answer carries a notice
+- `AnthropicClient`, `OllamaClient` (fully local)
 
-### validator.py: Citation validator
-After the LLM produces an answer:
-1. Split it into sentences (`split_answer`); a dot only ends a sentence when whitespace follows,
-   so `validator.py` or `0.5` never split one, and a citation after the full stop belongs to the
-   sentence before it
-2. For each citation: open the file on disk (never outside the repository) and check the line
-   range exists
-3. Check each citation lies inside an excerpt the model was actually shown
-4. Check every claim sentence carries at least one citation
-5. On any failure, regenerate (up to `max_retries`, default 2) with the list of problems as
-   feedback. If the last attempt's only problem is uncited filler, those sentences are dropped
-6. If every attempt fails: return a structured error with `type: "validation_failed"`
+### citations.py and answering.py: Verified sentences
+The answer is checked sentence by sentence while it streams:
+1. Split complete sentences off the stream (`split_answer`; a dot only ends a sentence when
+   whitespace follows, so `validator.py` or `0.5` never split one)
+2. Turn `[C2:41-44]` into `[path:41-44]`: line numbers are clamped to the excerpt, and a citation
+   of a whole excerpt (or more than 12 lines) is narrowed to the lines holding the identifiers
+   the sentence names
+3. A sentence without a citation gets one when its identifiers appear in exactly one place in
+   the excerpts
+4. Validate (`validator.py`): the file exists (never outside the repository), the lines exist,
+   the lines were shown to the model, and the sentence names no identifier that appears nowhere
+   in the excerpts
+5. A sentence that passes is sent to the user immediately; one that fails is dropped with its
+   reason. Only if no sentence passes is the answer regenerated (up to `max_retries`) with the
+   reasons as feedback, and if none ever passes the result is a `validation_failed` error
+
+### Conversations, cache and budget
+- Follow-ups: the last two turns go into the prompt, and a short follow-up ("and where is it
+  called?") is searched together with the previous question
+- The same prompt (question, excerpts, earlier turns) for the same model is answered from a local
+  cache, without an LLM call
+- Every call's tokens are stored (`glowfin usage`); `daily_token_budget` stops new questions once
+  the day's budget is spent
 
 ### scorer.py: Grounding scorer
 - Loads `cross-encoder/nli-deberta-v3-small`
@@ -272,8 +288,11 @@ After the LLM produces an answer:
   hallucinated or misattributed claim
 - A sentence that names identifiers scores the mean of the two signals, otherwise NLI alone; the
   answer scores the mean over sentences
-- Returns `{"score": float, "verdict": "high"|"medium"|"low"|"none", "below_threshold": bool}`
+- Returns `{"score": float, "verdict": "high"|"medium"|"low"|"none", "below_threshold": bool,
+  "sentences": [...]}`
   - high: ≥ 0.75   medium: ≥ 0.5   low: ≥ 0.25   none: < 0.25
+  - each sentence is labelled `verified` (≥ 0.6), `weak` (≥ 0.35) or `unsupported`; the CLI
+    lists the sentences that aren't verified
   - `below_threshold` compares the score with `grounding_threshold`; the CLI warns when it's set
 - The score is streamed to the frontend as the final SSE event before `done`
 
@@ -370,10 +389,11 @@ flowchart TB
 
     Expand -->|"no relevant chunks"| NF["error: not_found<br/>(LLM never called)"]
     Expand -->|"chunks found"| Prompt["prompt.py<br/>grounded system prompt"]
-    Prompt --> LLM["LLM<br/>llm.complete()"]
-    LLM --> Validate{"validator.py<br/>re-open files,<br/>check citations"}
-    Validate -->|"invalid · retry ≤2"| Prompt
-    Validate -->|"valid"| Scorer["scorer.py<br/>NLI grounding score"]
+    Prompt --> LLM["LLM<br/>llm.stream()"]
+    LLM -->|"streamed text"| Validate{"answering.py<br/>per sentence: resolve C-ids,<br/>re-open files, check"}
+    Validate -->|"no sentence passes · retry ≤2"| Prompt
+    Validate -->|"each passing sentence, at once"| SSE
+    Validate -->|"answer done"| Scorer["scorer.py<br/>NLI grounding + labels"]
     Scorer --> SSE(["SSE stream → browser"])
     NF --> SSE
 ```

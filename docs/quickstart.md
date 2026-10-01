@@ -46,7 +46,7 @@ changed are processed (`--full` rebuilds everything).
 
 The first command that needs the local models downloads them once (`glowfin models pull` does it
 up front, `glowfin models list` shows what is cached). After that Glowfin runs without network
-access, apart from calls to your LLM provider. Indexing the same path again rebuilds that repo in
+access, apart from calls to your LLM provider. Indexing the same path again updates that repo in
 place.
 
 ## 4. Ask a question
@@ -55,9 +55,17 @@ place.
 glowfin ask "how does request routing work?" --repo <id>
 ```
 
-Every sentence in the answer cites a `file:line-range` span, each citation is re-checked against
-the file on disk, and a grounding score is printed. If the code can't answer, Glowfin says so
-rather than guessing.
+Sentences appear as soon as each has been checked: every one cites a `file:line-range` span that
+is re-read from disk, and sentences that can't be verified are left out. A grounding score (and
+any weakly supported sentence) and the tokens the answer cost are printed at the end. If the code
+can't answer, Glowfin says so rather than guessing.
+
+```bash
+glowfin explain src/app/router.py:42 --repo <id>   # the function at that line, explained
+glowfin guide --repo <id> --out GUIDE.md           # a verified tour of the repository
+glowfin usage                                      # tokens used today, per model
+glowfin index ./path/to/repo --ref v1.2.0          # index an older version to ask about it
+```
 
 ## 5. Check for documentation drift
 

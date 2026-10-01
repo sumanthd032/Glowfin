@@ -16,7 +16,7 @@ from pydantic import BaseModel, field_validator
 from sse_starlette.sse import EventSourceResponse
 
 from glowfin.api.deps import get_repo, get_state
-from glowfin.api.engine import AppState, answer_events, sse
+from glowfin.api.engine import AppState, Focus, answer_events, sse
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -29,9 +29,17 @@ logger = get_logger("api.ask")
 router = APIRouter(prefix="/api/repos", tags=["ask"])
 
 
+class FocusRequest(BaseModel):
+    """Ask about the definition at this line (an editor's "explain this")."""
+
+    file: str
+    line: int
+
+
 class AskRequest(BaseModel):
     query: str
     conversation_id: str | None = None
+    focus: FocusRequest | None = None
 
     @field_validator("query")
     @classmethod
@@ -54,8 +62,23 @@ async def ask(
             f"Repo {repo.id!r} is not ready (status: {repo.status})",
         )
     conversation = _conversation_for(state, repo, req)
+    history = _history(state, conversation.id)
     state.metadata.add_message(conversation.id, "user", req.query)
-    return EventSourceResponse(_recorded(state, repo, conversation.id, req.query))
+    focus = Focus(req.focus.file, req.focus.line) if req.focus else None
+    return EventSourceResponse(_recorded(state, repo, conversation.id, req.query, history, focus))
+
+
+def _history(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
+    """Earlier answered turns of the conversation as ``(question, answer)``, oldest first."""
+    turns: list[tuple[str, str]] = []
+    question: str | None = None
+    for message in state.metadata.list_messages(conversation_id):
+        if message.role == "user":
+            question = message.content
+        elif question is not None and message.content and not message.meta.get("error"):
+            turns.append((question, message.content))
+            question = None
+    return turns
 
 
 def _conversation_for(state: AppState, repo: RepoRecord, req: AskRequest) -> Conversation:
@@ -70,24 +93,29 @@ def _conversation_for(state: AppState, repo: RepoRecord, req: AskRequest) -> Con
 
 
 async def _recorded(
-    state: AppState, repo: RepoRecord, conversation_id: str, query: str
+    state: AppState,
+    repo: RepoRecord,
+    conversation_id: str,
+    query: str,
+    history: list[tuple[str, str]],
+    focus: Focus | None = None,
 ) -> AsyncIterator[dict[str, str]]:
     """Stream the answer, then save it with its citations and grounding."""
     yield sse("conversation", {"id": conversation_id})
     text: list[str] = []
     meta: dict[str, Any] = {"citations": []}
     try:
-        async for event in answer_events(state, repo, query):
+        async for event in answer_events(state, repo, query, history=history, focus=focus):
             kind, data = event["event"], json.loads(event["data"])
             if kind == "token":
                 text.append(data["text"])
             elif kind == "citation":
                 meta["citations"].append(data)
-            elif kind in ("grounding", "error"):
+            elif kind in ("grounding", "error", "usage", "notice"):
                 meta[kind] = data
             yield event
     finally:
         # Also runs when the client disconnects mid-answer; mark what was cut short.
         if "grounding" not in meta and "error" not in meta:
             meta["incomplete"] = True
-        state.metadata.add_message(conversation_id, "assistant", "".join(text), meta)
+        state.metadata.add_message(conversation_id, "assistant", "".join(text).strip(), meta)

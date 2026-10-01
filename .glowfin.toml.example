@@ -43,15 +43,26 @@ precise_rerank_top = 10
 max_context_tokens = 3000
 
 [generation]
-# LLM backend: groq | anthropic | openai | ollama
-# Default is Groq, a free, OpenAI-compatible hosted tier (set GROQ_API_KEY).
+# LLM backend: groq | anthropic | openai | openai-compatible | ollama
+# Default is Groq, a free, OpenAI-compatible hosted tier (set GROQ_API_KEY). openai-compatible is
+# any server speaking the OpenAI chat API (OpenRouter, Gemini, LM Studio, vLLM, llama.cpp): set
+# base_url, and GLOWFIN_LLM_API_KEY if it needs a key. GLOWFIN_LLM_BACKEND, GLOWFIN_LLM_MODEL and
+# GLOWFIN_LLM_BASE_URL override these per shell.
 llm_backend = "groq"
 # Model identifier passed to the selected backend.
 llm_model = "openai/gpt-oss-120b"
-# Maximum tokens in a generated answer.
+# base_url = "http://localhost:1234/v1"
+# Model used, with a notice, when the daily quota for llm_model runs out ("" to turn off).
+# On Groq it defaults to openai/gpt-oss-20b, which has its own quota.
+# fallback_model = "openai/gpt-oss-20b"
+# low | medium | high for models that reason; reasoning tokens count against rate limits.
+# reasoning_effort = "low"
+# Maximum tokens in a generated answer (reasoning included).
 max_answer_tokens = 2048
-# Times to regenerate when citation validation fails.
+# Times to regenerate when no sentence of an answer could be verified.
 max_retries = 2
+# Stop calling the LLM once this many tokens were used today (0 = no limit). See `glowfin usage`.
+daily_token_budget = 0
 # Answers whose grounding score (0.0 to 1.0) falls below this are flagged as low grounding.
 grounding_threshold = 0.5
 # Mask API keys, tokens and private keys in code before it is sent to a hosted LLM.

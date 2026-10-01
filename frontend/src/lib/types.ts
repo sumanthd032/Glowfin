@@ -33,9 +33,25 @@ export interface Citation {
 
 export type GroundingVerdict = "high" | "medium" | "low" | "none";
 
+export interface SentenceCheck {
+  text: string;
+  score: number;
+  label: "verified" | "weak" | "unsupported";
+}
+
 export interface Grounding {
   score: number;
   verdict: GroundingVerdict;
+  sentences?: SentenceCheck[];
+}
+
+// Tokens an answer cost (from the `usage` event).
+export interface Usage {
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  calls: number;
+  cached_answer?: boolean;
 }
 
 export type AskErrorType =
@@ -99,4 +115,7 @@ export interface ChatMessage {
   grounding: Grounding | null;
   error: string | null;
   streaming: boolean;
+  status?: string | null; // latest progress message while the answer is on its way
+  notice?: string | null;
+  usage?: Usage | null;
 }

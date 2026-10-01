@@ -40,3 +40,7 @@ class AnthropicClient(BaseLLMClient):
         async with self._client.messages.stream(**kwargs) as stream:
             async for text in stream.text_stream:
                 yield text
+            usage = (await stream.get_final_message()).usage
+        cached = usage.cache_read_input_tokens or 0
+        written = usage.cache_creation_input_tokens or 0
+        self.record_usage(usage.input_tokens + cached + written, usage.output_tokens, cached)

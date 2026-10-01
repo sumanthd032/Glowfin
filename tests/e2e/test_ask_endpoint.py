@@ -6,6 +6,7 @@ from pathlib import Path
 
 import httpx
 
+from glowfin.api.engine import AppState
 from glowfin.generation.llm.base import BaseLLMClient, Message
 from glowfin.server import create_app
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
@@ -128,7 +129,7 @@ async def test_ask_empty_query_422(tmp_path: Path) -> None:
 
 
 class _ScriptedLLM(FakeLLM):
-    """Returns scripted answers in order (HyDE prompts get an empty snippet) and records calls."""
+    """Returns scripted answers in order, records each call and reports token usage."""
 
     def __init__(self, answers: list[str]) -> None:
         super().__init__("unused")
@@ -136,57 +137,138 @@ class _ScriptedLLM(FakeLLM):
         self.calls: list[list[Message]] = []
 
     async def stream(self, messages: list[Message], system: str | None = None):  # type: ignore[override]
-        if system and "code search" in system:
-            yield ""
-            return
         self.calls.append(messages)
         yield self.answers[min(len(self.calls) - 1, len(self.answers) - 1)]
+        self.record_usage(prompt=900, completion=60, cached=400)
 
 
-async def _ask(tmp_path: Path, llm: _ScriptedLLM, *, merge: bool = True) -> list[tuple[str, dict]]:
-    state = make_state(tmp_path, "unused")
+async def _ask(
+    tmp_path: Path,
+    llm: _ScriptedLLM,
+    *,
+    merge: bool = True,
+    query: str = "how does routing work",
+    state: AppState | None = None,
+) -> list[tuple[str, dict]]:
+    if state is None:
+        state = make_state(tmp_path, "unused")
+        if not merge:
+            state.pipeline.chunker.merge_tokens = 0  # keep each function its own chunk
     state.llm_factory = lambda: llm  # type: ignore[assignment]
-    if not merge:
-        state.pipeline.chunker.merge_tokens = 0  # keep each function its own chunk
     repo_id = index_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         return await collect_sse(
-            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": query}
         )
 
 
-async def test_ask_retries_with_feedback_and_streams_the_fixed_answer(tmp_path: Path) -> None:
+def _text(events: list[tuple[str, dict]]) -> str:
+    return "".join(d["text"] for e, d in events if e == "token").strip()
+
+
+async def test_progress_is_reported_before_the_answer(tmp_path: Path) -> None:
+    events = await _ask(tmp_path, _ScriptedLLM([_GROUNDED]))
+    kinds = [e for e, _ in events]
+    assert kinds[:2] == ["conversation", "status"]
+    stages = [d["stage"] for e, d in events if e == "status"]
+    assert stages[:3] == ["searching", "reading", "drafting"]
+    assert kinds.index("status") < kinds.index("token")
+    usage = next(d for e, d in events if e == "usage")
+    assert (usage["prompt_tokens"], usage["cached_tokens"], usage["calls"]) == (900, 400, 1)
+
+
+async def test_excerpt_id_citations_become_file_spans(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["The handle_route function dispatches to resolve [C1:1-2]."])
+    events = await _ask(tmp_path, llm)
+    assert _text(events) == "The handle_route function dispatches to resolve [router.py:1-2]."
+    citation = next(d for e, d in events if e == "citation")
+    assert (citation["file"], citation["start"], citation["end"]) == ("router.py", 1, 2)
+
+
+async def test_an_unverifiable_sentence_is_dropped_not_regenerated(tmp_path: Path) -> None:
     llm = _ScriptedLLM(
-        [
-            "The handle_route function calls resolve [router.py:1-2]. It also logs every request.",
-            _GROUNDED,
-        ]
+        ["The handle_route function calls resolve [router.py:1-2]. It also logs every request."]
     )
     events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 1
+    assert _text(events) == "The handle_route function calls resolve [router.py:1-2]."
+    assert next(d for e, d in events if e == "done")["dropped_sentences"] == 1
 
+
+async def test_retries_with_feedback_only_when_nothing_verifies(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["Routing logs every request and retries failures.", _GROUNDED])
+    events = await _ask(tmp_path, llm)
     assert len(llm.calls) == 2
     retry = llm.calls[1]
     assert [m["role"] for m in retry] == ["user", "assistant", "user"]
-    assert "has no citation" in retry[-1]["content"]
-    text = "".join(d["text"] for e, d in events if e == "token")
-    assert text == _GROUNDED
+    assert "could be verified" in retry[-1]["content"]
+    assert _text(events) == _GROUNDED
 
 
-async def test_ask_drops_uncited_filler_after_last_attempt(tmp_path: Path) -> None:
+async def test_drops_uncited_filler(tmp_path: Path) -> None:
     filler = "Overall this is a robust and elegant design."
-    llm = _ScriptedLLM([f"{_GROUNDED} {filler}"])
-    events = await _ask(tmp_path, llm)
-
-    text = "".join(d["text"] for e, d in events if e == "token")
-    assert text == _GROUNDED
-    assert filler not in text
+    events = await _ask(tmp_path, _ScriptedLLM([f"{_GROUNDED} {filler}"]))
+    assert _text(events) == _GROUNDED
     assert not [d for e, d in events if e == "error"]
+
+
+async def test_not_found_searches_once_more_for_the_names_it_suggests(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["NOT_FOUND_IN_CODEBASE\nLook for: retry_policy, Backoff"])
+    events = await _ask(tmp_path, llm)
+    messages = [d["message"] for e, d in events if e == "status"]
+    assert "Looking for retry_policy, Backoff" in messages
+    assert next(d for e, d in events if e == "error")["type"] == "not_found"
+    assert len(llm.calls) == 1  # the second search found nothing new, so no second call
+
+
+async def test_same_question_and_code_is_answered_from_cache(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_GROUNDED])
+    await _ask(tmp_path, llm, state=state)
+    again = await _ask(tmp_path, llm, state=state)
+    assert len(llm.calls) == 1
+    assert _text(again) == _GROUNDED
+    assert next(d for e, d in again if e == "done")["cached"] is True
+
+
+async def test_follow_up_questions_see_the_earlier_turn(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    llm = _ScriptedLLM([_GROUNDED])
+    state.llm_factory = lambda: llm  # type: ignore[assignment]
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        first = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
+        )
+        conversation_id = next(d["id"] for e, d in first if e == "conversation")
+        await collect_sse(
+            client,
+            "POST",
+            f"/api/repos/{repo_id}/ask",
+            json={"query": "and what does it return?", "conversation_id": conversation_id},
+        )
+    prompt = llm.calls[-1][0]["content"]
+    assert "Q: how does routing work" in prompt
+    assert prompt.rstrip().endswith("Question: and what does it return?")
+
+
+async def test_daily_budget_stops_further_questions(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "unused")
+    state.config.generation.daily_token_budget = 1000
+    state.metadata.record_usage(
+        "groq", "m", "ask", {"prompt_tokens": 900, "completion_tokens": 200, "calls": 1}
+    )
+    llm = _ScriptedLLM([_GROUNDED])
+    events = await _ask(tmp_path, llm, state=state)
+    assert next(d for e, d in events if e == "error")["type"] == "budget_exhausted"
+    assert llm.calls == []
 
 
 async def test_ask_rejects_citations_to_lines_the_model_never_saw(tmp_path: Path) -> None:
     # Lines 3-4 exist in router.py but sit between the two retrieved functions.
     llm = _ScriptedLLM(["Routing has a gap between functions [router.py:3-4]."])
     events = await _ask(tmp_path, llm, merge=False)
+    assert len(llm.calls) == 3  # nothing verifiable: retried with feedback up to max_retries
 
     assert "token" not in [e for e, _ in events]
     error = next(d for e, d in events if e == "error")

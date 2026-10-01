@@ -1,0 +1,90 @@
+"""Unit tests for excerpt-id citations and sentence-by-sentence verification."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from glowfin.generation.answering import SentenceStream
+from glowfin.generation.citations import narrow, repair_uncited, resolve_sentence
+from glowfin.generation.prompt import ContextExcerpt
+from glowfin.generation.validator import CitationValidator
+
+SOURCE = [
+    "def load(path):",  # 10
+    "    text = read(path)",
+    "    data = parse(text)",
+    "    return data",
+    "",
+    "",
+    "def parse(text):",  # 16
+    *[f"    step_{i} = text.strip()" for i in range(20)],
+    "    return toml.loads(text)",  # 37
+]
+
+
+def _excerpts() -> list[ContextExcerpt]:
+    load = ContextExcerpt("cfg.py", 10, 13, "load", "function", "python", tuple(SOURCE[0:4]))
+    parse = ContextExcerpt("cfg.py", 16, 37, "parse", "function", "python", tuple(SOURCE[6:]))
+    return [load, parse]
+
+
+def test_ids_become_file_spans_clamped_to_the_excerpt() -> None:
+    result = resolve_sentence("`load` reads the file first [C1:10-11].", _excerpts())
+    assert result.text == "`load` reads the file first [cfg.py:10-11]."
+    clamped = resolve_sentence("`load` returns the parsed data [C1:12-40].", _excerpts())
+    assert clamped.text == "`load` returns the parsed data [cfg.py:12-13]."
+    assert clamped.clamped == 1
+
+
+def test_unknown_ids_are_dropped_and_several_ids_in_one_bracket_work() -> None:
+    result = resolve_sentence("It parses the text [C1:12, C9:3].", _excerpts())
+    assert result.text == "It parses the text [cfg.py:12]."
+    assert result.unknown_refs == ["C9"]
+
+
+def test_wide_citations_are_narrowed_to_the_lines_named() -> None:
+    result = resolve_sentence("`parse` ends by calling `toml.loads` [C2].", _excerpts())
+    assert result.text == "`parse` ends by calling `toml.loads` [cfg.py:37]."
+    assert result.narrowed == 1
+
+
+def test_uncited_sentence_is_repaired_only_when_unambiguous() -> None:
+    repaired = repair_uncited("`load` calls `read` on the path.", _excerpts())
+    assert repaired == "`load` calls `read` on the path [cfg.py:11]."
+    assert repair_uncited("It is fast and reliable.", _excerpts()) is None
+
+
+def test_narrow_keeps_the_span_when_nothing_matches() -> None:
+    excerpt = _excerpts()[0]
+    assert narrow("unrelated words", excerpt, (10, 13)) == (10, 13)
+
+
+def test_sentence_stream_releases_each_sentence_once_verified(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    released = []
+    for token in ["`load` reads the ", "file first [C1:10-11]", ". It then ", "logs a warning."]:
+        released += stream.feed(token)
+    assert released == ["`load` reads the file first [cfg.py:10-11]."]
+    assert stream.finish() == []  # the second sentence has no evidence anywhere
+    assert [d.reason for d in stream.dropped] == ["no citation"]
+    assert stream.answer == "`load` reads the file first [cfg.py:10-11]."
+
+
+def test_sentence_stream_recognises_not_found(tmp_path: Path) -> None:
+    stream = SentenceStream(_excerpts(), CitationValidator(tmp_path), [])
+    stream.feed("NOT_FOUND_IN_CODEBASE\nLook for: `retry_policy`, Backoff, cfg.toml, extra")
+    assert stream.finish() == []
+    assert stream.is_not_found
+    assert stream.look_for == ["retry_policy", "Backoff", "cfg.toml"]
+
+
+def test_sentences_naming_code_that_was_never_shown_are_dropped(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    stream.feed("`load` caches results with `lru_cache_store` [C1:10-13]. ")
+    stream.feed("`load` calls `read` [C1:11].")
+    assert stream.finish() == ["`load` calls `read` [cfg.py:11]."]
+    assert "lru_cache_store" in stream.dropped[0].reason

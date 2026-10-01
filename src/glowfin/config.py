@@ -18,9 +18,10 @@ works out of the box without a paid API key. Embedding/reranker/NLI models run l
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
@@ -30,7 +31,8 @@ from pydantic_settings import (
     TomlConfigSettingsSource,
 )
 
-LLMBackend = Literal["groq", "anthropic", "openai", "ollama"]
+LLMBackend = Literal["groq", "anthropic", "openai", "openai-compatible", "ollama"]
+Effort = Literal["low", "medium", "high"]
 Severity = Literal["low", "medium", "high"]
 
 # Where Glowfin looks for a TOML config file, in priority order.
@@ -123,12 +125,24 @@ class GenerationConfig(BaseModel):
 
     llm_backend: LLMBackend = "groq"
     llm_model: str = "openai/gpt-oss-120b"
+    # Endpoint for `openai-compatible` (OpenRouter, Gemini, LM Studio, vLLM, llama.cpp, ...);
+    # also overrides the Groq or OpenAI endpoint when set.
+    base_url: str | None = None
+    # Model to switch to when the provider reports the daily quota for `llm_model` is used up.
+    # Unset: openai/gpt-oss-20b on Groq (it has its own quota), none elsewhere. "" disables it.
+    fallback_model: str | None = None
+    # Reasoning effort for models that take one (gpt-oss, o-series). Unset: the provider's
+    # default. Reasoning tokens count against rate limits.
+    reasoning_effort: Effort | None = None
     max_answer_tokens: int = Field(default=2048, gt=0)
     max_retries: int = Field(default=2, ge=0)
     grounding_threshold: float = Field(default=0.5, ge=0.0, le=1.0)
     # Mask API keys, tokens and private keys in code excerpts before they reach a hosted LLM
     # (Groq, Anthropic, OpenAI). Ollama runs locally, so nothing is masked for it.
     redact_secrets: bool = True
+    # Stop asking the LLM once this many tokens (prompt + completion, minus cached prompt
+    # tokens) were spent today. 0 means no limit.
+    daily_token_budget: int = Field(default=0, ge=0)
 
 
 class DriftConfig(BaseModel):
@@ -180,6 +194,9 @@ class Config(BaseSettings):
     openai_api_key: SecretStr | None = Field(
         default=None, validation_alias=AliasChoices("OPENAI_API_KEY", "openai_api_key")
     )
+    llm_api_key: SecretStr | None = Field(
+        default=None, validation_alias=AliasChoices("GLOWFIN_LLM_API_KEY", "llm_api_key")
+    )
     ollama_base_url: str = Field(
         default="http://localhost:11434",
         validation_alias=AliasChoices("OLLAMA_BASE_URL", "ollama_base_url"),
@@ -226,6 +243,7 @@ class Config(BaseSettings):
         """Insert a TOML source below env/.env so env always wins over the file."""
         sources: list[PydanticBaseSettingsSource] = [
             init_settings,
+            _LLMEnvSource(settings_cls),
             env_settings,
             dotenv_settings,
         ]
@@ -234,6 +252,34 @@ class Config(BaseSettings):
             sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_path))
         sources.append(file_secret_settings)
         return tuple(sources)
+
+
+# Environment variables that override `[generation]` keys, so the backend and model can be
+# switched per shell or per container without editing a config file.
+_LLM_ENV_VARS = {
+    "GLOWFIN_LLM_BACKEND": "llm_backend",
+    "GLOWFIN_LLM_MODEL": "llm_model",
+    "GLOWFIN_LLM_BASE_URL": "base_url",
+}
+
+
+class _LLMEnvSource(PydanticBaseSettingsSource):
+    """Reads ``GLOWFIN_LLM_*`` from the environment (or ``.env``) into ``[generation]``."""
+
+    def get_field_value(self, field: Any, field_name: str) -> tuple[Any, str, bool]:
+        return None, field_name, False  # unused: __call__ returns the whole mapping
+
+    def __call__(self) -> dict[str, Any]:
+        from dotenv import dotenv_values
+
+        values: dict[str, str | None] = {}
+        if Path(".env").is_file():
+            values.update(dotenv_values(".env"))
+        values.update(os.environ)
+        generation = {
+            key: value for var, key in _LLM_ENV_VARS.items() if (value := values.get(var))
+        }
+        return {"generation": generation} if generation else {}
 
 
 @lru_cache(maxsize=1)

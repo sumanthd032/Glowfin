@@ -1,13 +1,20 @@
 """OpenAI-compatible chat clients.
 
-:class:`OpenAIClient` talks to any OpenAI-compatible Chat Completions endpoint. Because Groq's
-hosted API is OpenAI-compatible, :class:`GroqClient` is just this client pointed at Groq's base
-URL, which is why Groq can be the free default backend without a second SDK.
+:class:`OpenAIClient` talks to any OpenAI-compatible Chat Completions endpoint: OpenAI itself,
+Groq, OpenRouter, Gemini's OpenAI endpoint, LM Studio, vLLM, llama.cpp and others.
+:class:`GroqClient` is the same client pointed at Groq's free hosted inference with its
+reasoning settings applied, which is why Groq can be the default backend without a second SDK.
+
+Token usage is read from the last streamed chunk (``stream_options.include_usage``), including
+the prompt tokens served from the provider's cache. When a provider reports that the *daily*
+quota is used up, the client switches once to a configured fallback model (Groq gives each model
+its own quota) and leaves a notice for the caller to show.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, cast
+import re
+from typing import TYPE_CHECKING, Any, cast
 
 import openai
 
@@ -23,6 +30,9 @@ if TYPE_CHECKING:
 logger = get_logger("generation.llm.openai")
 
 DEFAULT_MAX_TOKENS = 2048
+# A 429 that names a daily limit ("tokens per day (TPD)", "requests per day") won't clear by
+# waiting a minute; a per-minute one will (and the SDK already retries those).
+_DAILY_LIMIT_RE = re.compile(r"per day|\bTPD\b|\bRPD\b|daily", re.IGNORECASE)
 
 
 def supports_reasoning_effort(model: str) -> bool:
@@ -31,8 +41,28 @@ def supports_reasoning_effort(model: str) -> bool:
     return name.startswith(("gpt-oss", "o1", "o3", "o4", "gpt-5"))
 
 
+def is_daily_limit(exc: Exception) -> bool:
+    """Whether ``exc`` is a rate-limit error for a daily (not per-minute) quota."""
+    return getattr(exc, "status_code", None) == 429 and bool(_DAILY_LIMIT_RE.search(str(exc)))
+
+
 class OpenAIClient(BaseLLMClient):
-    """Streaming client for OpenAI's (or any compatible) Chat Completions API."""
+    """Streaming client for OpenAI's (or any compatible) Chat Completions API.
+
+    Args:
+        api_key: Provider API key (local servers accept any non-empty string).
+        model: Model id.
+        base_url: Endpoint (``None`` for OpenAI itself).
+        max_tokens: Cap on generated tokens, reasoning included.
+        max_retries: SDK retries on 429/5xx, honouring the provider's ``retry-after``.
+        fallback_model: Model to switch to once if the daily quota for ``model`` runs out.
+        legacy_params: Send ``max_tokens`` instead of ``max_completion_tokens`` and don't ask
+            for streamed usage (older or minimal OpenAI-compatible servers).
+    """
+
+    # Extra request fields this provider wants for reasoning models (Groq hides the reasoning
+    # text so it isn't streamed back).
+    reasoning_extras: dict[str, Any] = {}
 
     def __init__(
         self,
@@ -41,39 +71,87 @@ class OpenAIClient(BaseLLMClient):
         base_url: str | None = None,
         max_tokens: int = DEFAULT_MAX_TOKENS,
         max_retries: int = 2,
+        fallback_model: str | None = None,
+        legacy_params: bool = False,
     ) -> None:
         super().__init__(model)
         self.max_tokens = max_tokens
-        # The SDK retries 429s and 5xx with backoff, honouring the provider's retry-after.
+        self.fallback_model = fallback_model or None
+        self.legacy_params = legacy_params
         self._client = openai.AsyncOpenAI(
             api_key=api_key, base_url=base_url, max_retries=max_retries
         )
 
-    async def stream(
-        self, messages: list[Message], system: str | None = None
-    ) -> AsyncIterator[str]:
+    def _request(self, messages: list[Message], system: str | None) -> dict[str, Any]:
         payload: list[Message] = list(messages)
         if system:
             payload = [{"role": "system", "content": system}, *payload]
-        extra: dict[str, str] = {}
-        if self.effort and supports_reasoning_effort(self.model):
-            extra["reasoning_effort"] = self.effort
-        stream = cast(
-            "AsyncStream[ChatCompletionChunk]",
-            await self._client.chat.completions.create(
-                model=self.model,
-                messages=payload,  # type: ignore[arg-type]
-                stream=True,
-                max_tokens=self.max_tokens,
-                extra_body=extra or None,
-            ),
-        )
+        request: dict[str, Any] = {"model": self.model, "messages": payload, "stream": True}
+        extra: dict[str, Any] = {}
+        if supports_reasoning_effort(self.model):
+            if self.effort:
+                extra["reasoning_effort"] = self.effort
+            extra.update(self.reasoning_extras)
+        if self.legacy_params:
+            request["max_tokens"] = self.max_tokens
+        else:
+            request["max_completion_tokens"] = self.max_tokens
+            request["stream_options"] = {"include_usage": True}
+        if extra:
+            request["extra_body"] = extra
+        return request
+
+    async def stream(
+        self, messages: list[Message], system: str | None = None
+    ) -> AsyncIterator[str]:
+        try:
+            response = await self._client.chat.completions.create(**self._request(messages, system))
+        except openai.RateLimitError as exc:
+            if not (self.fallback_model and self.fallback_model != self.model):
+                raise
+            if not is_daily_limit(exc):
+                raise
+            logger.warning(
+                "Daily quota for %s is used up; switching to %s", self.model, self.fallback_model
+            )
+            self.notice = (
+                f"The daily limit for {self.model} is used up, so this answer comes from "
+                f"{self.fallback_model}."
+            )
+            self.model = self.fallback_model
+            response = await self._client.chat.completions.create(**self._request(messages, system))
+        stream = cast("AsyncStream[ChatCompletionChunk]", response)
+        prompt = completion = cached = 0
         async for chunk in stream:
+            usage = chunk.usage or _groq_usage(chunk)
+            if usage is not None:
+                prompt = _field(usage, "prompt_tokens")
+                completion = _field(usage, "completion_tokens")
+                details = _field(usage, "prompt_tokens_details", None)
+                cached = _field(details, "cached_tokens") if details is not None else 0
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta.content
             if delta:
                 yield delta
+        self.record_usage(prompt, completion, cached)
+
+
+def _groq_usage(chunk: Any) -> Any:
+    """Groq also reports usage in an ``x_groq`` field on the final chunk."""
+    extra = getattr(chunk, "model_extra", None) or {}
+    x_groq = extra.get("x_groq") or {}
+    return x_groq.get("usage") if isinstance(x_groq, dict) else None
+
+
+def _field(obj: Any, name: str, default: Any = 0) -> Any:
+    if obj is None:
+        return default
+    if isinstance(obj, dict):
+        value = obj.get(name, default)
+    else:
+        value = getattr(obj, name, default)
+    return default if value is None else value
 
 
 class GroqClient(OpenAIClient):
@@ -84,11 +162,21 @@ class GroqClient(OpenAIClient):
     # Free-tier limits are per minute, so a burst (a drift run) needs to wait a few times.
     MAX_RETRIES = 5
 
-    def __init__(self, api_key: str, model: str, max_tokens: int = DEFAULT_MAX_TOKENS) -> None:
+    # gpt-oss streams its reasoning unless told not to; the answer doesn't need it.
+    reasoning_extras = {"include_reasoning": False}
+
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        max_tokens: int = DEFAULT_MAX_TOKENS,
+        fallback_model: str | None = None,
+    ) -> None:
         super().__init__(
             api_key,
             model,
             base_url=self.BASE_URL,
             max_tokens=max_tokens,
             max_retries=self.MAX_RETRIES,
+            fallback_model=fallback_model,
         )

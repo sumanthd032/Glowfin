@@ -47,6 +47,30 @@ still read when the new names are absent.
   question; set `precise_reranker = ""` to skip it.
 - Any ONNX file in a model repository can be selected with `#<path>`, for example
   `jinaai/jina-embeddings-v2-base-code#onnx/model.onnx` for full precision.
+- Answers stream as they are verified: progress (`status` events) appears at once, and each
+  sentence is shown as soon as its citations check out. Sentences that can't be verified are
+  dropped instead of regenerating the whole answer; only an answer with no verifiable sentence
+  is regenerated.
+- Follow-up questions: the web app and API keep a conversation, the model sees the last two
+  turns, and a short follow-up ("and where is it called?") is searched with the previous question.
+- `glowfin explain FILE:LINE` explains the definition at that line with its callers and callees
+  (API: `focus` on `/ask`).
+- `glowfin guide` writes a verified tour of a repository (what it does, where it starts, how to
+  run it, configuration, key parts) as Markdown.
+- `glowfin index <path> --ref <tag|branch|commit>` indexes another version of a repository, as
+  its own repository, from a snapshot that borrows the original's git objects (API: `ref`).
+- Token accounting: every answer reports the tokens it cost (and how many the provider served
+  from its prompt cache), `glowfin usage` shows today's use per model, and
+  `[generation] daily_token_budget` stops new questions once it is spent.
+- The same question about the same code is answered from a local cache, without an LLM call.
+- An `openai-compatible` backend for any server that speaks the OpenAI chat API (OpenRouter,
+  Gemini, LM Studio, vLLM, llama.cpp), and `GLOWFIN_LLM_BACKEND`, `GLOWFIN_LLM_MODEL`,
+  `GLOWFIN_LLM_BASE_URL` to switch backend or model without editing the config.
+- When the daily quota for the model is used up, Groq answers come from
+  `openai/gpt-oss-20b` (its own quota) for the rest of the day, with a notice
+  (`[generation] fallback_model`).
+- Per-sentence verification labels (`verified`, `weak`, `unsupported`) in the `grounding` event;
+  the CLI lists sentences that aren't verified.
 - Code of conduct, security policy, and issue / pull-request templates.
 
 ### Changed
@@ -71,6 +95,15 @@ still read when the new names are absent.
   after a one-file change takes about 2 s, and the models to download shrink from 1.3 GB to 1 GB.
 - Questions no longer spend an extra LLM call on query expansion (HyDE): the three search
   channels find the code without it.
+- The model cites short excerpt ids (`[C2:41-44]`) that Glowfin maps to `file:line` spans
+  itself: fewer output tokens, and no invented paths. Citations are clamped to the lines shown,
+  wide ones are narrowed to the lines naming what the sentence talks about, and a sentence
+  without a citation gets one when its evidence is unambiguous.
+- Sentences naming an identifier that appears nowhere in the code shown to the model are
+  dropped as unverifiable.
+- Answers are written in the language of the question; citations are unchanged.
+- The system prompt is identical for every question, so providers with prompt caching serve it
+  from cache. Reasoning text is no longer streamed back from Groq's gpt-oss models.
 - Tests and docs no longer crowd code out of the context for questions about behaviour: they
   count less when ranking, and at most two of each reach the prompt unless the question is about
   tests or setup.

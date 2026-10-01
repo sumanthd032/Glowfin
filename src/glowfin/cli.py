@@ -14,7 +14,8 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import click
 import typer
@@ -62,6 +63,9 @@ def index(
     full: bool = typer.Option(
         False, "--full", help="Rebuild everything instead of updating only changed files."
     ),
+    ref: str = typer.Option(
+        None, "--ref", help="Index this tag, branch or commit instead of the working tree."
+    ),
 ) -> None:
     """Index a repository on disk (again: only files that changed are re-processed)."""
     from rich.progress import BarColumn, Progress, TextColumn, TimeRemainingColumn
@@ -71,6 +75,17 @@ def index(
 
     _ensure_models()
     state = build_state()
+    if ref:
+        from glowfin.storage.snapshots import SnapshotError, checkout_ref
+
+        try:
+            snapshot, sha = checkout_ref(path, ref, state.data_dir)
+        except SnapshotError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+        console.print(f"Indexing {escape(ref)} ({sha[:10]}) from a snapshot of {escape(path)}")
+        name = name or f"{Path(path).expanduser().resolve().name}@{ref}"
+        path = str(snapshot)
     labels = {
         "scan": "Scanning files",
         "parse": "Reading code",
@@ -125,48 +140,223 @@ def ask(
     """Ask a grounded question about an indexed repository."""
     _ensure_models()
     _preload_models()
-    from glowfin.api.engine import answer_events, build_state
-    from glowfin.generation.validator import CITATION_RE
+    from glowfin.api.engine import build_state
 
     state = build_state()
+    record = _repo_or_exit(state, repo)
+    if not asyncio.run(_stream_answer(state, record, query)):
+        raise typer.Exit(1)
+
+
+@app.command()
+def explain(
+    location: str = typer.Argument(..., help="FILE:LINE, relative to the repository root."),
+    repo: str = typer.Option(..., "--repo", "-r", help="Repo id to query."),
+) -> None:
+    """Explain the function, method or class at FILE:LINE, with its callers and callees."""
+    path, _, line = location.rpartition(":")
+    if not path or not line.isdigit():
+        console.print("[red]Give the location as FILE:LINE, for example src/app/main.py:42.[/red]")
+        raise typer.Exit(2)
+    _ensure_models()
+    _preload_models()
+    from glowfin.api.engine import Focus, build_state, focus_chunks
+
+    state = build_state()
+    record = _repo_or_exit(state, repo)
+    focus = Focus(path, int(line))
+    name, _ = focus_chunks(state, record.id, focus)
+    if name is None:
+        console.print(
+            f"[red]Nothing is defined at {escape(location)} in the index (re-index if the file "
+            "changed).[/red]"
+        )
+        raise typer.Exit(1)
+    query = f"Explain what `{name}` in {path} does, how it works and where it is used."
+    if not asyncio.run(_stream_answer(state, record, query, focus=focus)):
+        raise typer.Exit(1)
+
+
+# The tour `glowfin guide` writes: a heading and the question each section answers.
+GUIDE_SECTIONS = (
+    ("What it does", "What does this project do, and how is the code organised?"),
+    ("Where it starts", "What is the main entry point, and what happens when it runs?"),
+    ("Running it", "How do I install, run and test this project?"),
+    ("Configuration", "How is configuration read, and what are the most important settings?"),
+    ("Key parts", "What are the key modules, and how do they work together?"),
+)
+
+
+@app.command()
+def guide(
+    repo: str = typer.Option(..., "--repo", "-r", help="Repo id to describe."),
+    out: Path = typer.Option(
+        None, "--out", "-o", help="Write the guide to this Markdown file (default: print it)."
+    ),
+) -> None:
+    """Write a verified tour of a repository: what it does, where it starts, how to run it.
+
+    Each section is a grounded answer; every sentence cites the code that supports it, and
+    sentences that can't be verified are left out. Costs one LLM call per section.
+    """
+    _ensure_models()
+    _preload_models()
+    from datetime import UTC, datetime
+
+    from glowfin.api.engine import answer_events, build_state
+
+    state = build_state()
+    record = _repo_or_exit(state, repo)
+
+    async def section(question: str) -> str:
+        text: list[str] = []
+        async for event in answer_events(state, record, question):
+            if event["event"] == "token":
+                text.append(json.loads(event["data"])["text"])
+        return "".join(text).strip()
+
+    version = f" at commit {record.head_sha[:10]}" if record.head_sha else ""
+    parts = [
+        f"# {record.name}: a guide",
+        "",
+        f"_Written by Glowfin from the code{version} on {datetime.now(UTC).date()}. Every "
+        "sentence cites the lines it is based on, and was checked against them._",
+    ]
+    with console.status("Writing the guide ...") as spinner:
+        for heading, question in GUIDE_SECTIONS:
+            spinner.update(f"{heading} ...")
+            body = asyncio.run(section(question))
+            parts += ["", f"## {heading}", "", body or "_Not found in this codebase._"]
+    markdown = "\n".join(parts) + "\n"
+    if out is None:
+        console.print(Text(markdown))
+    else:
+        out.write_text(markdown, encoding="utf-8")
+        console.print(f"Wrote {escape(str(out))}")
+
+
+def _repo_or_exit(state: Any, repo: str) -> Any:
     record = state.metadata.get_repo(repo)
     if record is None:
         console.print(f"[red]Repo {escape(repr(repo))} not found.[/red]")
         raise typer.Exit(1)
+    return record
 
-    async def run() -> bool:
-        citations: list[dict[str, object]] = []
-        answer: list[str] = []
-        failed = False
-        async for event in answer_events(state, record, query):
+
+async def _stream_answer(state: Any, record: Any, query: str, focus: Any = None) -> bool:
+    """Print an answer as it streams in: progress, verified sentences, checks, citations, cost."""
+    from glowfin.api.engine import answer_events
+    from glowfin.generation.validator import CITATION_RE
+
+    citations: list[dict[str, object]] = []
+    failed = False
+    with console.status("Searching the code ...") as spinner:
+        async for event in answer_events(state, record, query, focus=focus):
             kind, data = event["event"], json.loads(event["data"])
-            if kind == "token":
-                answer.append(data["text"])
-            elif kind == "citation":
-                citations.append(data)
-            elif kind == "grounding":
+            if kind == "status":
+                spinner.update(f"{data['message']} ...")
+            elif kind == "token":
                 # Plain Text (not markup), so [path:start-end] citations aren't eaten as tags.
-                text = Text("".join(answer))
+                text = Text(data["text"].strip())
                 text.highlight_regex(CITATION_RE.pattern, style="cyan")
                 console.print(text)
-                console.print(f"\n[bold]Grounding:[/bold] {data['score']:.2f} ({data['verdict']})")
-                if data.get("below_threshold"):
-                    console.print(
-                        "[yellow]Low grounding: check the cited code before relying on this "
-                        "answer.[/yellow]"
-                    )
+            elif kind == "citation":
+                citations.append(data)
+            elif kind == "notice":
+                console.print(f"[yellow]{escape(data['message'])}[/yellow]")
+            elif kind == "grounding":
+                _print_grounding(data)
+            elif kind == "usage":
+                _print_usage(data)
             elif kind == "error":
                 console.print(f"\n[red]{escape(data['message'])}[/red]")
                 failed = True
-        if citations:
-            console.print("\n[bold]Citations:[/bold]")
-            for c in citations:
-                sym = f" ({c['symbol']})" if c.get("symbol") else ""
-                console.print(escape(f"  • {c['file']}:{c['start']}-{c['end']}{sym}"))
-        return not failed
+    if citations:
+        console.print("\n[bold]Citations:[/bold]")
+        for c in citations:
+            sym = f" ({c['symbol']})" if c.get("symbol") else ""
+            end = f"-{c['end']}" if c["end"] != c["start"] else ""
+            console.print(escape(f"  • {c['file']}:{c['start']}{end}{sym}"))
+    return not failed
 
-    if not asyncio.run(run()):
-        raise typer.Exit(1)
+
+def _print_grounding(data: dict[str, Any]) -> None:
+    console.print(f"\n[bold]Grounding:[/bold] {data['score']:.2f} ({data['verdict']})")
+    weak = [s for s in data.get("sentences", []) if s["label"] != "verified"]
+    if weak:
+        console.print(
+            f"[yellow]{len(weak)} sentence(s) only weakly supported by the code they cite:[/yellow]"
+        )
+        for sentence in weak:
+            console.print(Text(f"  • {sentence['text']}", style="yellow"))
+    elif data.get("below_threshold"):
+        console.print(
+            "[yellow]Low grounding: check the cited code before relying on this answer.[/yellow]"
+        )
+
+
+def _print_usage(data: dict[str, Any]) -> None:
+    if data.get("cached_answer"):
+        console.print("[dim]Answered from cache: no tokens used.[/dim]")
+        return
+    if not data.get("calls"):
+        return
+    cached = data.get("cached_tokens", 0)
+    note = f" ({cached:,} from the provider's cache)" if cached else ""
+    console.print(
+        f"[dim]Tokens: {data['prompt_tokens']:,} in{note}, "
+        f"{data['completion_tokens']:,} out, {data['calls']} call(s).[/dim]"
+    )
+
+
+@app.command()
+def usage() -> None:
+    """Show today's LLM token use per model (and the daily budget, if one is set)."""
+    from glowfin.config import get_config
+    from glowfin.storage.metadata import MetadataStore
+
+    config = get_config()
+    rows = MetadataStore(config.data_dir).usage_by_model()
+    if not rows:
+        console.print("No LLM tokens used today.")
+        return
+    table = Table(show_edge=False, header_style="bold")
+    table.add_column("Model")
+    for column in ("Calls", "In", "Cached", "Out", "Counted"):
+        table.add_column(column, justify="right")
+    shares: list[str] = []
+    for row in rows:
+        counted = row["prompt_tokens"] + row["completion_tokens"] - row["cached_tokens"]
+        table.add_row(
+            row["model"],
+            f"{row['calls']:,}",
+            f"{row['prompt_tokens']:,}",
+            f"{row['cached_tokens']:,}",
+            f"{row['completion_tokens']:,}",
+            f"{counted:,}",
+        )
+        limit = _FREE_TIER_DAILY.get((row["backend"], row["model"]))
+        if limit:
+            shares.append(
+                f"{row['model']}: {counted / limit:.0%} of Groq's free {limit:,} tokens a day"
+            )
+    console.print(table)
+    for line in shares:
+        console.print(line)
+    budget = config.generation.daily_token_budget
+    if budget:
+        used = sum(r["prompt_tokens"] + r["completion_tokens"] - r["cached_tokens"] for r in rows)
+        console.print(f"Daily budget: {used:,} of {budget:,} tokens used.")
+    console.print(
+        "[dim]Counted = in + out - cached: what providers like Groq count against limits.[/dim]"
+    )
+
+
+# Free-tier daily token limits for the default models (Groq documents them per model).
+_FREE_TIER_DAILY = {
+    ("groq", "openai/gpt-oss-120b"): 200_000,
+    ("groq", "openai/gpt-oss-20b"): 200_000,
+}
 
 
 @app.command()

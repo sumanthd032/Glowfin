@@ -28,24 +28,29 @@ CHARS_PER_TOKEN = 4
 DEFAULT_MAX_CONTEXT_TOKENS = 3000
 DEFAULT_MAX_EXCERPT_LINES = 80
 
+# The system prompt never changes between questions, so it is the cacheable prefix of every
+# request (providers like Groq serve a repeated prefix from cache, cheaper and outside rate
+# limits). Everything that varies goes in the user message, after it.
 _SYSTEM_PROMPT = f"""\
-You are Glowfin. You answer questions about one repository using ONLY the numbered code \
-excerpts in the user message. You have no other knowledge of this repository.
+You are Glowfin. You answer questions about one repository using ONLY the code excerpts in the \
+user message. You have no other knowledge of this repository.
 
 Rules:
 1. State only what the excerpts show. Never rely on prior knowledge of this or any other \
 project, and never invent files, symbols, values or behaviour.
-2. End EVERY sentence with at least one citation [path:start-end] before the full stop, e.g. \
-"The router strips trailing slashes [src/router.py:42-44]." Use the line numbers printed in \
-the excerpts and cite the narrowest range that supports the sentence. Only cite lines that \
-appear in the excerpts.
-3. Answer in 2 to 6 sentences of plain prose: no headings, no bullet lists, no code blocks. \
-Put identifiers in `backticks`.
-4. Answer the question that was asked. Don't describe unrelated code, and don't mention the \
-excerpts, the citations or these rules.
-5. If the excerpts don't contain the answer, reply with exactly this line and nothing else:
-{NOT_FOUND_MARKER}
+2. End EVERY sentence with a citation of the excerpt and lines that support it, before the full \
+stop: [C2:41-44] means lines 41 to 44 of excerpt C2. Use the line numbers printed in the \
+excerpts and cite the fewest lines that support the sentence.
+3. Answer in 2 to 6 sentences of plain prose: no headings, no bullet lists, no code blocks. Put \
+identifiers in `backticks`.
+4. Answer the question that was asked, in the language it was asked in. Don't describe unrelated \
+code, and don't mention the excerpts, the citations or these rules.
+5. If the excerpts don't contain the answer, reply with exactly {NOT_FOUND_MARKER} on the first \
+line and, on a second line starting "Look for:", up to three names of functions, classes, files \
+or settings that would answer it.
 """
+# Bump when the prompt changes, so cached answers made with an older prompt are not reused.
+PROMPT_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -115,16 +120,23 @@ def build_system_prompt() -> str:
     return _SYSTEM_PROMPT
 
 
-def format_excerpt(excerpt: ContextExcerpt) -> str:
-    """Render one excerpt: a citable header followed by line-numbered code."""
+def format_excerpt(excerpt: ContextExcerpt, ref: str | None = None) -> str:
+    """Render one excerpt: a header followed by line-numbered code.
+
+    With ``ref`` (``C1``, ``C2``, ...) the header leads with that id, which answers cite;
+    without it, with the citable ``[path:start-end]`` span (used by drift checks).
+    """
     width = len(str(excerpt.end_line))
     numbered = "\n".join(
         f"{excerpt.start_line + i:>{width}} | {line}" for i, line in enumerate(excerpt.lines)
     )
-    header = (
-        f"### [{excerpt.file_path}:{excerpt.start_line}-{excerpt.end_line}] "
-        f"{excerpt.symbol} ({excerpt.symbol_type}, {excerpt.language})"
-    )
+    what = f"{excerpt.symbol} ({excerpt.symbol_type}, {excerpt.language})"
+    if ref is not None:
+        header = (
+            f"### {ref}: {excerpt.file_path} lines {excerpt.start_line}-{excerpt.end_line}, {what}"
+        )
+    else:
+        header = f"### [{excerpt.file_path}:{excerpt.start_line}-{excerpt.end_line}] {what}"
     return f"{header}\n{numbered}"
 
 
@@ -133,19 +145,35 @@ def format_chunk(chunk: IndexChunk) -> str:
     return format_excerpt(select_context([chunk], max_lines=10**6)[0])
 
 
-def build_user_message(query: str, chunks: list[IndexChunk] | list[ContextExcerpt]) -> str:
-    """Format the excerpts (or raw chunks) followed by ``query`` into the user message."""
+def build_user_message(
+    query: str,
+    chunks: list[IndexChunk] | list[ContextExcerpt],
+    history: list[tuple[str, str]] | None = None,
+) -> str:
+    """The user message: the excerpts (labelled C1, C2, ...), earlier turns, then the question.
+
+    ``history`` holds earlier ``(question, answer)`` pairs of the conversation, oldest first,
+    so a follow-up like "and where is it called?" can be understood.
+    """
+    from glowfin.generation.citations import label
+
     excerpts = [c if isinstance(c, ContextExcerpt) else None for c in chunks]
     if any(e is None for e in excerpts):
         excerpts = list(select_context(list(chunks), max_lines=10**6))  # type: ignore[arg-type]
     body = (
-        "\n\n".join(format_excerpt(e) for e in excerpts if e is not None)
+        "\n\n".join(format_excerpt(e, label(i)) for i, e in enumerate(excerpts) if e is not None)
         if excerpts
         else "(no code excerpts were retrieved)"
     )
+    earlier = ""
+    if history:
+        turns = "\n".join(f"Q: {q}\nA: {a}" for q, a in history)
+        earlier = (
+            f"Earlier in this conversation (for context only, cite the excerpts):\n{turns}\n\n"
+        )
     return (
         "Code excerpts from the repository (line numbers on the left):\n\n"
         f"{body}\n\n"
         "----\n"
-        f"Question: {query}"
+        f"{earlier}Question: {query}"
     )
