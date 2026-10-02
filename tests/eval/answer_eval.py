@@ -24,7 +24,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import re
+import shutil
 import statistics
 import sys
 import time
@@ -96,6 +98,33 @@ class _TappedStream:
         return gen()
 
 
+def _llm_factory(args: argparse.Namespace) -> Any:
+    """An OpenAI-compatible client for the endpoint given on the command line.
+
+    The key is read from the environment variable named by ``--key-env`` (or from ``.env``)
+    inside this process, so it never appears on a command line.
+    """
+    import inspect
+
+    from dotenv import dotenv_values
+
+    from glowfin.generation.llm.openai import OpenAIClient
+
+    key = os.environ.get(args.key_env) or dotenv_values(args.env_file).get(args.key_env) or ""
+    if not key:
+        raise SystemExit(f"{args.key_env} is not set (environment or .env)")
+    extra: dict[str, Any] = {}
+    if "legacy_params" in inspect.signature(OpenAIClient).parameters:
+        extra["legacy_params"] = True  # max_tokens, as every compatible server accepts
+
+    def factory() -> Any:
+        client = OpenAIClient(api_key=key, model=args.model, base_url=args.base_url, **extra)
+        client.effort = args.effort
+        return client
+
+    return factory
+
+
 def pick_cases(every: int, work_dir: Path) -> list[tuple[str, Path, Case]]:
     picked: list[tuple[str, Path, Case]] = []
     for path in sorted(CASES_DIR.glob("*.json")):
@@ -110,8 +139,11 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
 
     tap = _UsageTap()
     tap.install()
-    config = Config(data_dir=args.work_dir.expanduser() / "data")  # type: ignore[call-arg]
-    state = build_state(config)
+    data_dir = args.work_dir.expanduser() / "data"
+    config = Config(data_dir=data_dir)  # type: ignore[call-arg]
+    # Fresh answers every run: a cached answer would cost no tokens and skew the numbers.
+    shutil.rmtree(data_dir / "cache" / "answers", ignore_errors=True)
+    state = build_state(config, llm_factory=_llm_factory(args) if args.base_url else None)
     cases = pick_cases(args.every, args.work_dir.expanduser())
     results = []
     for name, root, case in cases:
@@ -166,7 +198,8 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
         )
     return {
         "label": args.label,
-        "model": state.config.generation.llm_model,
+        "model": args.model or state.config.generation.llm_model,
+        "effort": args.effort,
         "answers": results,
         "summary": summarise(results),
     }
@@ -217,6 +250,11 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--out", type=Path)
     parser.add_argument("--label", default="")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE", "AFTER"))
+    parser.add_argument("--base-url", help="OpenAI-compatible endpoint (default: configured LLM)")
+    parser.add_argument("--model", help="model id at --base-url")
+    parser.add_argument("--key-env", default="GLOWFIN_LLM_API_KEY", help="variable holding the key")
+    parser.add_argument("--effort", help="reasoning effort (low, medium, high)")
+    parser.add_argument("--env-file", default=".env", help="where to look for --key-env too")
     args = parser.parse_args(argv)
     if args.compare:
         before, after = (json.loads(p.read_text())["summary"] for p in args.compare)

@@ -419,8 +419,11 @@ def _overview_chunks(state: AppState, repo_id: str) -> list[IndexChunk]:
 
 
 # Per-sentence verification labels from the grounding score (NLI + identifier evidence).
-VERIFIED_AT = 0.6
-WEAK_AT = 0.35
+# Calibrated on 91 sentences of real answers, each also paired with lines another answer cited:
+# 75% of the real ones score >= 0.5 against 4% of the misattributed ones, and 92% of the
+# misattributed ones score < 0.2 (the NLI model, trained on prose, often misses code support).
+VERIFIED_AT = 0.5
+WEAK_AT = 0.2
 # Words that make a short question a follow-up to the previous one ("and where is it called?").
 _FOLLOW_UP_RE = re.compile(
     r"^(and|but|also|so|then|why|what about|how about)\b|\b(it|its|it's|this|that|these|those|"

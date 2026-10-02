@@ -115,8 +115,9 @@ class RetrievalConfig(BaseModel):
     # Add the callers and callees of the top candidates before reranking (1) or not (0). Off by
     # default: it didn't find more answers on the retrieval benchmark and costs ~0.4 s/question.
     graph_expansion_hops: int = Field(default=0, ge=0)
-    # Upper bound on code sent to the LLM per question. Keeps a question (plus a retry) inside
-    # free-tier tokens-per-minute limits; raise it for larger-context paid models.
+    # Upper bound on code sent to the LLM per question (estimated at 4 characters per token; real
+    # counts run higher for code). At 2000 an answer costs about a quarter fewer tokens, but on
+    # the answer benchmark 3 more of 18 answers missed the code that answers the question.
     max_context_tokens: int = Field(default=3000, ge=500)
 
 

@@ -69,8 +69,8 @@ still read when the new names are absent.
 - When the daily quota for the model is used up, Groq answers come from
   `openai/gpt-oss-20b` (its own quota) for the rest of the day, with a notice
   (`[generation] fallback_model`).
-- Per-sentence verification labels (`verified`, `weak`, `unsupported`) in the `grounding` event;
-  the CLI lists sentences that aren't verified.
+- Per-sentence verification labels (`verified`, `weak`, `unsupported`) in the `grounding` event,
+  calibrated on real answers; the CLI lists sentences that aren't verified.
 - Code of conduct, security policy, and issue / pull-request templates.
 
 ### Changed
@@ -95,6 +95,12 @@ still read when the new names are absent.
   after a one-file change takes about 2 s, and the models to download shrink from 1.3 GB to 1 GB.
 - Questions no longer spend an extra LLM call on query expansion (HyDE): the three search
   channels find the code without it.
+- Measured on 18 real questions (Gemini 3.5 Flash-Lite, same retrieval): every question is
+  answered (16 before), 17 answers cite the code that answers the question (16 before),
+  citations span a median of 3 lines (4.5), and 79% of sentences are verified against the lines
+  they cite (70%), with half as many unsupported (8% vs 16%). Progress shows immediately; a
+  model that used to regenerate whole answers (up to 8,300 tokens and 160 s for one question on
+  Gemini 3.6 Flash) now drops the one bad sentence instead.
 - The model cites short excerpt ids (`[C2:41-44]`) that Glowfin maps to `file:line` spans
   itself: fewer output tokens, and no invented paths. Citations are clamped to the lines shown,
   wide ones are narrowed to the lines naming what the sentence talks about, and a sentence

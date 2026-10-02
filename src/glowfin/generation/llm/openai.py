@@ -38,7 +38,7 @@ _DAILY_LIMIT_RE = re.compile(r"per day|\bTPD\b|\bRPD\b|daily", re.IGNORECASE)
 def supports_reasoning_effort(model: str) -> bool:
     """Whether ``model`` accepts the ``reasoning_effort`` parameter (others reject it)."""
     name = model.lower().rsplit("/", 1)[-1]
-    return name.startswith(("gpt-oss", "o1", "o3", "o4", "gpt-5"))
+    return name.startswith(("gpt-oss", "o1", "o3", "o4", "gpt-5", "gemini-"))
 
 
 def is_daily_limit(exc: Exception) -> bool:
@@ -56,8 +56,8 @@ class OpenAIClient(BaseLLMClient):
         max_tokens: Cap on generated tokens, reasoning included.
         max_retries: SDK retries on 429/5xx, honouring the provider's ``retry-after``.
         fallback_model: Model to switch to once if the daily quota for ``model`` runs out.
-        legacy_params: Send ``max_tokens`` instead of ``max_completion_tokens`` and don't ask
-            for streamed usage (older or minimal OpenAI-compatible servers).
+        legacy_params: Send ``max_tokens`` instead of ``max_completion_tokens`` (what most
+            OpenAI-compatible servers accept).
     """
 
     # Extra request fields this provider wants for reasoning models (Groq hides the reasoning
@@ -78,6 +78,8 @@ class OpenAIClient(BaseLLMClient):
         self.max_tokens = max_tokens
         self.fallback_model = fallback_model or None
         self.legacy_params = legacy_params
+        # Ask for token usage in the stream until a server says it doesn't support that.
+        self.stream_usage = True
         self._client = openai.AsyncOpenAI(
             api_key=api_key, base_url=base_url, max_retries=max_retries
         )
@@ -96,16 +98,27 @@ class OpenAIClient(BaseLLMClient):
             request["max_tokens"] = self.max_tokens
         else:
             request["max_completion_tokens"] = self.max_tokens
+        if self.stream_usage:
             request["stream_options"] = {"include_usage": True}
         if extra:
             request["extra_body"] = extra
         return request
 
+    async def _create(self, messages: list[Message], system: str | None) -> Any:
+        try:
+            return await self._client.chat.completions.create(**self._request(messages, system))
+        except openai.BadRequestError as exc:
+            if not (self.stream_usage and "stream_options" in str(exc)):
+                raise
+            logger.info("%s doesn't report token usage in streams; continuing without", self.model)
+            self.stream_usage = False
+            return await self._client.chat.completions.create(**self._request(messages, system))
+
     async def stream(
         self, messages: list[Message], system: str | None = None
     ) -> AsyncIterator[str]:
         try:
-            response = await self._client.chat.completions.create(**self._request(messages, system))
+            response = await self._create(messages, system)
         except openai.RateLimitError as exc:
             if not (self.fallback_model and self.fallback_model != self.model):
                 raise
@@ -119,7 +132,7 @@ class OpenAIClient(BaseLLMClient):
                 f"{self.fallback_model}."
             )
             self.model = self.fallback_model
-            response = await self._client.chat.completions.create(**self._request(messages, system))
+            response = await self._create(messages, system)
         stream = cast("AsyncStream[ChatCompletionChunk]", response)
         prompt = completion = cached = 0
         async for chunk in stream:

@@ -55,7 +55,7 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 | `precise_reranker` | `Alibaba-NLP/gte-reranker-modernbert-base` | Slower, more accurate reranker (trained on code) that re-scores the best `precise_rerank_top` candidates. On the retrieval benchmark it puts the answering code in the top 3 for 87% of questions instead of 71%, for about 2 s more per question. Set to `""` to skip it. |
 | `precise_rerank_top` | `10` | How many of the first pass's best candidates the precise reranker re-scores. |
 | `graph_expansion_hops` | `0` | `1` adds the callers and callees of the top candidates (resolved through imports) before reranking. Off by default: it found no extra answers on the retrieval benchmark and adds about 0.4 s per question. |
-| `max_context_tokens` | `3000` | Upper bound on code sent to the LLM per question. |
+| `max_context_tokens` | `3000` | Upper bound on code sent to the LLM per question (estimated at 4 characters per token; real counts run higher for code). Lowering it to 2000 makes answers about a quarter cheaper, but on the answer benchmark 3 more of 18 answers then missed the code that answers the question. |
 
 ### `[generation]`
 

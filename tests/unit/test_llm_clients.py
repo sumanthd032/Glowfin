@@ -147,3 +147,19 @@ def test_llm_env_vars_override_the_generation_table(monkeypatch: pytest.MonkeyPa
         "qwen2.5-coder",
         "http://localhost:8080/v1",
     )
+
+
+async def test_servers_that_reject_stream_usage_still_answer() -> None:
+    client = OpenAIClient("key", "local-model", base_url="http://localhost:1/v1", legacy_params=True)
+    request = httpx.Request("POST", "http://localhost:1/v1/chat/completions")
+    rejected = openai.BadRequestError(
+        "Unrecognized request argument supplied: stream_options",
+        response=httpx.Response(400, request=request),
+        body=None,
+    )
+    completions = _install(client, [rejected, _Stream([_chunk("ok")])])
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
+    assert "stream_options" in completions.requests[0]
+    assert "stream_options" not in completions.requests[1]
+    assert completions.requests[1]["max_tokens"] == 2048
+    assert not client.stream_usage
