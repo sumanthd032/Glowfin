@@ -1,0 +1,233 @@
+{
+ "corpus": "glowfin",
+ "note": "Edits to the code of the frozen Glowfin snapshot (tests/eval/cases/glowfin.json) that make its docs stale. Each mutation lists the doc lines a drift check should flag; one finding within a line of any of them counts as caught.",
+ "known_note": "Lines of the snapshot's own docs that are wrong without any planted edit, checked by hand against its code. Flagging them is a correct finding, not a false alarm.",
+ "known_stale": [
+  {
+   "file": "docs/ARCHITECTURE.md",
+   "line": 78,
+   "why": "The server serves src/glowfin/static/ (scripts/build.sh copies frontend/dist/ there), not frontend/dist/."
+  },
+  {
+   "file": "docs/ARCHITECTURE.md",
+   "line": 103,
+   "why": "The walker yields WalkedFile dataclasses, not tuples."
+  }
+ ],
+ "sets": [
+  {
+   "name": "A",
+   "mutations": [
+    {
+     "name": "max_chunk_tokens default 512 -> 384",
+     "edits": [
+      {
+       "path": "src/glowfin/config.py",
+       "find": "max_chunk_tokens: int = Field(default=512, gt=0)",
+       "replace": "max_chunk_tokens: int = Field(default=384, gt=0)"
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/configuration.md",
+       "line": 40
+      },
+      {
+       "file": "docs/ARCHITECTURE.md",
+       "line": 118
+      }
+     ]
+    },
+    {
+     "name": "top_k_rerank default 8 -> 6",
+     "edits": [
+      {
+       "path": "src/glowfin/config.py",
+       "find": "top_k_rerank: int = Field(default=8, gt=0)",
+       "replace": "top_k_rerank: int = Field(default=6, gt=0)"
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/configuration.md",
+       "line": 50
+      }
+     ]
+    },
+    {
+     "name": "max_retries default 2 -> 3",
+     "edits": [
+      {
+       "path": "src/glowfin/config.py",
+       "find": "max_retries: int = Field(default=2, ge=0)",
+       "replace": "max_retries: int = Field(default=3, ge=0)"
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/configuration.md",
+       "line": 61
+      },
+      {
+       "file": "docs/ARCHITECTURE.md",
+       "line": 229
+      }
+     ]
+    },
+    {
+     "name": "GLOWFIN_DATA_DIR renamed GLOWFIN_HOME",
+     "edits": [
+      {
+       "path": "src/glowfin/config.py",
+       "find": "AliasChoices(\"GLOWFIN_DATA_DIR\",",
+       "replace": "AliasChoices(\"GLOWFIN_HOME\","
+      },
+      {
+       "glob": "tests/**/*.py",
+       "find": "GLOWFIN_DATA_DIR",
+       "replace": "GLOWFIN_HOME",
+       "all": true
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/configuration.md",
+       "line": 24
+      }
+     ]
+    },
+    {
+     "name": "default port 8000 -> 8080",
+     "edits": [
+      {
+       "path": "src/glowfin/cli.py",
+       "find": "typer.Option(8000, \"--port\"",
+       "replace": "typer.Option(8080, \"--port\""
+      }
+     ],
+     "expect": [
+      {
+       "file": "README.md",
+       "line": 60
+      },
+      {
+       "file": "docs/quickstart.md",
+       "line": 71
+      },
+      {
+       "file": "docs/quickstart.md",
+       "line": 70
+      }
+     ]
+    },
+    {
+     "name": "scripts/dev.sh deleted",
+     "edits": [
+      {
+       "path": "scripts/dev.sh",
+       "delete": true
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/contributing.md",
+       "line": 11
+      },
+      {
+       "file": "CONTRIBUTING.md",
+       "line": 45
+      }
+     ]
+    },
+    {
+     "name": "high grounding cut-off 0.75 -> 0.8",
+     "edits": [
+      {
+       "path": "src/glowfin/generation/scorer.py",
+       "find": "if score >= 0.75:",
+       "replace": "if score >= 0.8:"
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/ARCHITECTURE.md",
+       "line": 244
+      }
+     ]
+    },
+    {
+     "name": "select_context renamed choose_excerpts",
+     "edits": [
+      {
+       "glob": "src/**/*.py",
+       "find": "select_context",
+       "replace": "choose_excerpts",
+       "all": true
+      },
+      {
+       "glob": "tests/**/*.py",
+       "find": "select_context",
+       "replace": "choose_excerpts",
+       "all": true
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/ARCHITECTURE.md",
+       "line": 203
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "B",
+   "mutations": [
+    {
+     "name": "glowfin serve renamed glowfin server",
+     "edits": [
+      {
+       "path": "src/glowfin/cli.py",
+       "find": "def serve(",
+       "replace": "def server("
+      }
+     ],
+     "expect": [
+      {
+       "file": "docs/api-reference.md",
+       "line": 3
+      },
+      {
+       "file": "docs/configuration.md",
+       "line": 26
+      },
+      {
+       "file": "docs/configuration.md",
+       "line": 76
+      },
+      {
+       "file": "README.md",
+       "line": 60
+      },
+      {
+       "file": "README.md",
+       "line": 75
+      },
+      {
+       "file": "docs/quickstart.md",
+       "line": 70
+      },
+      {
+       "file": "SECURITY.md",
+       "line": 21
+      },
+      {
+       "file": "SECURITY.md",
+       "line": 31
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

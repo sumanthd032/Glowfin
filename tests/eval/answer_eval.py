@@ -118,7 +118,10 @@ def _llm_factory(args: argparse.Namespace) -> Any:
         extra["legacy_params"] = True  # max_tokens, as every compatible server accepts
 
     def factory() -> Any:
-        client = OpenAIClient(api_key=key, model=args.model, base_url=args.base_url, **extra)
+        # Free tiers allow few requests per minute; wait them out rather than fail the run.
+        client = OpenAIClient(
+            api_key=key, model=args.model, base_url=args.base_url, max_retries=10, **extra
+        )
         client.effort = args.effort
         return client
 
