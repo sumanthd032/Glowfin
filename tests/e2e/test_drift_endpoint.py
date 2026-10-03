@@ -1,4 +1,4 @@
-"""End-to-end tests for the drift endpoints."""
+"""End-to-end tests for drift detection through the API (fake models and LLM)."""
 
 from __future__ import annotations
 
@@ -7,43 +7,84 @@ from pathlib import Path
 
 import httpx
 
+from glowfin.generation.llm.base import Message
 from glowfin.server import create_app
-from tests.e2e.conftest import collect_sse, index_demo, make_state
+from tests.e2e.conftest import FakeLLM, collect_sse, make_state
 
-# The fake LLM returns this verbatim as the claim-extraction response (a JSON array).
-_CLAIMS = json.dumps([{"claim": "handle_route returns resolve of the path", "line": 3}])
+# The fake LLM's verdict for the one statement the zero-token checks leave open.
+_VERDICTS = json.dumps(
+    [{"id": "S1", "verdict": "correct", "evidence": "[C1:4-5]", "reason": "It strips slashes."}]
+)
+
+README = """\
+# Demo
+
+| Key | Default | Purpose |
+|---|---|---|
+| `timeout` | `30` | Seconds before a request is abandoned. |
+
+Call `handle_routes` to dispatch a request.
+
+The `handle_route` function strips the leading and trailing "/" characters.
+"""
+
+CODE = """\
+timeout = 10
+
+
+def handle_route(path):
+    return path.strip("/")
+"""
 
 
 def client_for(app: object) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
 
 
-async def test_drift_post_returns_findings(tmp_path: Path) -> None:
-    state = make_state(tmp_path, _CLAIMS)
-    repo_id = index_demo(state, tmp_path)
+def index_drift_demo(state: object, tmp_path: Path) -> str:
+    repo = tmp_path / "drifty"
+    repo.mkdir()
+    (repo / "README.md").write_text(README, encoding="utf-8")
+    (repo / "router.py").write_text(CODE, encoding="utf-8")
+    return state.pipeline.index(repo, name="drifty").repo_id  # type: ignore[attr-defined]
+
+
+def _by_status(report: dict) -> dict[str, list[dict]]:
+    out: dict[str, list[dict]] = {}
+    for finding in report["findings"]:
+        out.setdefault(finding["status"], []).append(finding)
+    return out
+
+
+async def test_drift_finds_stale_names_wrong_values_and_checks_claims(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         resp = await client.post(f"/api/repos/{repo_id}/drift")
-
     assert resp.status_code == 200
     report = resp.json()
-    assert report["findings"], "expected at least one finding"
-    finding = report["findings"][0]
-    assert finding["status"] in {"supported", "contradicted", "not_found"}
-    # The matching claim should be supported by the handle_route code.
-    assert finding["status"] == "supported"
-    assert finding["code_file"] == "router.py"
-    assert "counts" in report
-    assert report["has_contradictions"] is False
+    found = _by_status(report)
+
+    (value,) = found["contradicted"]
+    assert value["kind"] == "value" and value["doc_line"] == 5
+    assert (value["code_file"], value["code_start"]) == ("router.py", 1)
+    assert "`30`" in value["reason"] and "`10`" in value["reason"]
+
+    (stale,) = found["stale"]
+    assert stale["kind"] == "reference" and stale["subject"] == "handle_routes"
+    assert stale["suggestion"] == "handle_route"
+
+    (claim,) = found["supported"]
+    assert claim["kind"] == "claim" and claim["code_file"] == "router.py"
+    assert report["has_contradictions"] is True
 
 
 async def test_drift_latest_after_run(tmp_path: Path) -> None:
-    state = make_state(tmp_path, _CLAIMS)
-    repo_id = index_demo(state, tmp_path)
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
-        # No report yet.
         missing = await client.get(f"/api/repos/{repo_id}/drift/latest")
         assert missing.status_code == 404
-        # Run, then it is available.
         await client.post(f"/api/repos/{repo_id}/drift")
         latest = await client.get(f"/api/repos/{repo_id}/drift/latest")
     assert latest.status_code == 200
@@ -51,20 +92,77 @@ async def test_drift_latest_after_run(tmp_path: Path) -> None:
 
 
 async def test_drift_stream_emits_progress_and_done(tmp_path: Path) -> None:
-    state = make_state(tmp_path, _CLAIMS)
-    repo_id = index_demo(state, tmp_path)
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         events = await collect_sse(client, "GET", f"/api/repos/{repo_id}/drift/stream")
-
     kinds = [e for e, _ in events]
-    assert "progress" in kinds
+    stages = [d["stage"] for e, d in events if e == "progress"]
+    assert {"references", "values", "claims"} <= set(stages)
     assert kinds[-1] == "done"
-    report = events[-1][1]
-    assert report["findings"]
+    assert events[-1][1]["findings"]
 
 
 async def test_drift_unknown_repo_404(tmp_path: Path) -> None:
-    state = make_state(tmp_path, _CLAIMS)
+    state = make_state(tmp_path, _VERDICTS)
     async with client_for(create_app(state=state)) as client:
         resp = await client.post("/api/repos/nope/drift")
     assert resp.status_code == 404
+
+
+async def test_suppressed_finding_stays_suppressed(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        first = (await client.post(f"/api/repos/{repo_id}/drift")).json()
+        (stale,) = [f for f in first["findings"] if f["status"] == "stale"]
+        resp = await client.post(
+            f"/api/repos/{repo_id}/drift/suppress", json={"fingerprint": stale["fingerprint"]}
+        )
+        assert resp.status_code == 200
+        assert resp.json()["counts"]["stale"] == 0
+        assert resp.json()["counts"]["suppressed"] == 1
+        latest = (await client.get(f"/api/repos/{repo_id}/drift/latest")).json()
+        assert latest["counts"]["suppressed"] == 1
+        again = (await client.post(f"/api/repos/{repo_id}/drift")).json()
+        (still,) = [f for f in again["findings"] if f["fingerprint"] == stale["fingerprint"]]
+        assert still["suppressed"] is True
+        assert again["has_contradictions"] is True  # the contradicted value is still open
+        await client.post(
+            f"/api/repos/{repo_id}/drift/suppress",
+            json={"fingerprint": stale["fingerprint"], "suppressed": False},
+        )
+        restored = (await client.get(f"/api/repos/{repo_id}/drift/latest")).json()
+    assert restored["counts"]["stale"] == 1 and restored["counts"]["suppressed"] == 0
+
+
+async def test_suppress_without_report_is_404(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.post(f"/api/repos/{repo_id}/drift/suppress", json={"fingerprint": "x"})
+    assert resp.status_code == 404
+
+
+class _FailingLLM(FakeLLM):
+    """An LLM whose every call fails, like a provider at its rate limit."""
+
+    def __init__(self) -> None:
+        super().__init__("")
+
+    async def stream(self, messages: list[Message], system: str | None = None):  # type: ignore[override]
+        raise RuntimeError("429 Too Many Requests: rate limit reached")
+        yield ""
+
+
+async def test_llm_failure_keeps_the_zero_token_findings(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _VERDICTS)
+    state.llm_factory = _FailingLLM  # type: ignore[assignment]
+    repo_id = index_drift_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(client, "GET", f"/api/repos/{repo_id}/drift/stream")
+    kinds = [e for e, _ in events]
+    assert "notice" in kinds and kinds[-1] == "done"
+    report = events[-1][1]
+    assert sorted(f["status"] for f in report["findings"]) == ["contradicted", "stale"]
+    assert "1 statement wasn't checked" in report["notice"]

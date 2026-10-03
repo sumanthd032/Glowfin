@@ -15,13 +15,15 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 2. **Code-native retrieval**: tree-sitter chunking along the syntax tree, a code-aware embedding
    model, dense + BM25 + exact-symbol search fused with RRF, cross-encoder reranking, and
    callers/callees resolved through imports. Docs and config files are indexed too.
-3. **Doc-drift detection**: extracts factual claims from docs, finds the related code, and
-   judges each claim against it: supported, contradicted (with the exact lines that disagree),
-   or not found.
+3. **Doc-drift detection**: reads the docs statement by statement and finds names, commands,
+   files and settings that no longer exist and documented values that differ (no LLM needed),
+   then has an LLM judge the remaining concrete statements, showing the exact lines that
+   disagree. It runs in CI as a GitHub Action.
 
 ## Where to next
 
 - [Quickstart](quickstart.md): install, index a repo, ask a question, run a drift check.
+- [Documentation drift](drift.md): what drift checks find, reports, pull requests and CI.
 - [Configuration](configuration.md): every `.glowfin.toml` option and environment variable.
 - [API reference](api-reference.md): REST endpoints and the SSE event stream.
 - [Architecture](ARCHITECTURE.md): how ingestion, retrieval, generation and drift fit together.

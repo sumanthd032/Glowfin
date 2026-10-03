@@ -70,9 +70,13 @@ glowfin index ./path/to/repo --ref v1.2.0          # index an older version to a
 ## 5. Check for documentation drift
 
 ```bash
-glowfin drift --repo <id>          # print a markdown report
-glowfin drift --repo <id> --ci     # exit non-zero if docs contradict code
+glowfin drift . --no-llm           # stale names and wrong defaults, no LLM needed
+glowfin drift --repo <id>          # also check statements with the LLM
+glowfin drift --repo <id> --ci     # exit non-zero if docs are stale or contradicted
+glowfin check "Retries default to 3." --repo <id>   # fact-check one statement
 ```
+
+See [Documentation drift](drift.md) for reports, pull requests and the GitHub Action.
 
 ## 6. Launch the web UI
 

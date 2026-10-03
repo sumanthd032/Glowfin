@@ -36,8 +36,10 @@ from the code.
   with a code-aware model, and found by meaning, exact words (BM25) and exact symbol names at
   once, then reranked, with callers and callees resolved through imports. Docs and config files
   are indexed too, for "how do I run this" questions.
-- **Doc-drift detection.** A dedicated mode flags doc claims that the code contradicts or no
-  longer supports, and it works in CI with a non-zero exit on new findings.
+- **Doc-drift detection.** Finds documentation that no longer matches the code: names, commands,
+  flags, files and environment variables that are gone, documented defaults that differ, and
+  statements the code contradicts. The first two need no LLM at all; a GitHub Action runs it on
+  pull requests.
 
 ## Quick install
 
@@ -57,14 +59,14 @@ GROQ_API_KEY=gsk_... docker compose up   # then open http://localhost:8000
 ```bash
 glowfin index ./path/to/repo      # index a local repository
 glowfin ask "how does routing work?" --repo <id>
-glowfin drift --repo <id>         # find stale documentation
+glowfin drift .                   # find stale documentation
 glowfin serve                     # launch the web UI at http://localhost:8000
 ```
 
 See the [Quickstart guide](docs/quickstart.md) for the full walkthrough.
 
-Use `--ci` with `glowfin drift` to exit non-zero when docs contradict the code, so it
-works as a pull-request check.
+Use `--ci` with `glowfin drift` to exit non-zero when docs are stale or contradict the code,
+or use the GitHub Action; see [Documentation drift](docs/drift.md).
 
 ## What it supports
 
@@ -90,7 +92,8 @@ FastAPI server
     ├── Retrieval   question router → dense + BM25 + symbol names → RRF → graph neighbours
     │               → reranker
     ├── Generation  chunks → grounded prompt → LLM → citation validator → grounding scorer
-    └── Drift       docs → claim extractor → retrieve + rerank → LLM verdict + evidence → report
+    └── Drift       docs → statements → stale names + documented values (no LLM)
+                    → LLM judge (cached) → Markdown / JSON / SARIF / annotations
 ```
 
 Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

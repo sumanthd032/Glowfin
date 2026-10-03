@@ -46,7 +46,7 @@ def test_old_database_is_migrated_in_place(tmp_path: Path) -> None:
 
     MetadataStore(tmp_path)  # opening again must not re-run migrations
     with sqlite3.connect(tmp_path / "metadata.db") as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 4
 
 
 def test_drift_reports_keep_the_latest(tmp_path: Path) -> None:

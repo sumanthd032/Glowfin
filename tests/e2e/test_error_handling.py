@@ -15,6 +15,7 @@ from glowfin.api.engine import friendly_llm_error
 from glowfin.generation.llm.base import Message
 from glowfin.server import create_app
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
+from tests.e2e.test_drift_endpoint import index_drift_demo
 
 
 def _boom_llm() -> None:
@@ -25,55 +26,61 @@ def client_for(app: object) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
 
 
-async def test_drift_post_reports_friendly_message_when_llm_unavailable(tmp_path: Path) -> None:
+async def test_drift_post_reports_friendly_notice_when_llm_unavailable(tmp_path: Path) -> None:
+    """Without an LLM the zero-token checks still run; the report says why the rest didn't."""
     state = make_state(tmp_path, "unused")
-    repo_id = index_demo(state, tmp_path)
+    repo_id = index_drift_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
 
     async with client_for(create_app(state=state)) as client:
         resp = await client.post(f"/api/repos/{repo_id}/drift")
 
-    assert resp.status_code == 502
-    detail = resp.json()["detail"]
-    assert "not set" not in detail  # the raw provider message must not leak through
-    assert "api key" in detail.lower()
+    assert resp.status_code == 200
+    report = resp.json()
+    assert sorted(f["status"] for f in report["findings"]) == ["contradicted", "stale"]
+    notice = report["notice"]
+    assert "not set" not in notice  # the raw provider message must not leak through
+    assert "api key" in notice.lower()
+    assert "Only the checks that need no LLM ran." in notice
 
 
-async def test_drift_stream_yields_error_event_when_llm_unavailable(tmp_path: Path) -> None:
+async def test_drift_stream_yields_notice_when_llm_unavailable(tmp_path: Path) -> None:
     state = make_state(tmp_path, "unused")
-    repo_id = index_demo(state, tmp_path)
+    repo_id = index_drift_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
 
     async with client_for(create_app(state=state)) as client:
         events = await collect_sse(client, "GET", f"/api/repos/{repo_id}/drift/stream")
 
     kinds = [e for e, _ in events]
-    assert kinds == ["error"]
-    message = events[0][1]["message"]
-    assert "not set" not in message
-    assert "api key" in message.lower()
+    assert "error" not in kinds and kinds[-1] == "done"
+    (notice,) = [data["message"] for event, data in events if event == "notice"]
+    assert "not set" not in notice
+    assert "api key" in notice.lower()
 
 
-def test_cli_drift_prints_friendly_message_when_llm_unavailable(
+def test_cli_drift_prints_friendly_notice_when_llm_unavailable(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     state = make_state(tmp_path, "unused")
-    repo_id = index_demo(state, tmp_path)
+    repo_id = index_drift_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
     monkeypatch.setattr(cli, "_ensure_models", lambda: None)
     monkeypatch.setattr(cli, "_preload_models", lambda: None)
-    monkeypatch.setattr(sys, "argv", ["glowfin", "drift", "--repo", repo_id])
+    monkeypatch.setattr(sys, "argv", ["glowfin", "drift", "--repo", repo_id, "--ci"])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()
 
-    assert exc_info.value.code == 1
-    out = capsys.readouterr().out
+    assert exc_info.value.code == 1  # the zero-token checks still found drift
+    captured = capsys.readouterr()
+    err = " ".join(captured.err.split())
     # The one-line WARNING log may legitimately name the raw cause for operators; what
     # matters is that the user-facing message is the friendly one and there's no traceback.
-    assert "The LLM API key is not configured on the server." in out
-    assert "Traceback" not in out
+    assert "The LLM API key is not configured on the server." in err
+    assert "Traceback" not in captured.out + captured.err
+    assert "Names something that isn't in the code" in captured.out
 
 
 def test_cli_main_turns_unexpected_crash_into_clean_panel(

@@ -72,6 +72,22 @@ still read when the new names are absent.
 - Per-sentence verification labels (`verified`, `weak`, `unsupported`) in the `grounding` event,
   calibrated on real answers; the CLI lists sentences that aren't verified.
 - Code of conduct, security policy, and issue / pull-request templates.
+- `glowfin drift <path>` checks a repository directly (indexing it first if needed), and
+  `glowfin drift --no-llm` runs the checks that need no LLM, models or index in seconds.
+- Drift reports as SARIF 2.1.0 and GitHub annotations (`--format sarif|github`); `--out` can be
+  repeated, with each file's format taken from its extension.
+- `glowfin drift --changed-since <ref>` reports only the drift a change caused, and
+  `--baseline <report.json>` hides findings that are already known.
+- A GitHub Action (`action.yml`) for documentation drift on pull requests: annotations, job
+  summary, an optional pull-request comment kept up to date, optional code-scanning upload, and
+  a cache for the index, models and verdicts.
+- `glowfin check "<statement>" --repo <id>` fact-checks any statement against the code.
+- `<!-- glowfin-ignore -->`, `<!-- glowfin-ignore-start -->` / `-end` and
+  `<!-- glowfin-ignore-file -->` exclude documentation from drift checks; dismissed findings in
+  the web app stay dismissed in later runs (`POST /api/repos/{id}/drift/suppress`).
+- The drift report page streams progress, filters findings by check and file, and lets you
+  dismiss and restore findings.
+- `[drift] max_llm_statements` caps the statements one drift run sends to the LLM.
 
 ### Changed
 - Re-indexing is incremental: only files whose content changed are parsed and embedded, and
@@ -144,18 +160,29 @@ still read when the new names are absent.
   the lines it cites, combining NLI with whether the identifiers it names appear in those lines.
 - The CLI showed answers with their inline citations stripped (Rich treated `[file:1-5]` as
   markup). Citations are now shown and highlighted, with a warning below `grounding_threshold`.
-- Unrelated code can no longer "contradict" a claim. Candidates are reranked and a claim with no
-  relevant code is reported as not found; previously NLI on whatever code came back first marked
-  more than half of all claims as contradicted.
-- Each claim is judged by the LLM against the most relevant excerpts, and a contradiction must
-  cite the exact lines that disagree; findings now include a one-line reason.
-- Claim extraction focuses on checkable statements about the code, covers long documents end to
-  end (the claim budget scales with length), and skips changelogs, contributing guides, codes of
-  conduct, licences and `.github` templates. Drift runs use low reasoning effort on models that
-  support it, to stay within free-tier daily token limits.
+- Drift detection is rebuilt (see [Documentation drift](docs/drift.md)). Documentation is read
+  as statements without an LLM, and two checks that need no LLM, models or index run first:
+  names, commands, flags, environment variables and files the docs mention that the code
+  doesn't have (with "did you mean" from near matches and git's rename record), and documented
+  defaults that differ from the literal the code assigns. Only concrete statements those leave
+  open go to the LLM, which is asked whether each is incorrect, judges several per call against
+  the definitions of the names they mention, must cite the lines behind an "incorrect" verdict,
+  and has it confirmed by a second call. Verdicts are cached, so an unchanged run costs no
+  tokens. On Glowfin's own docs with nine planted errors it finds eight (previously one) and the
+  two real errors already there, with no false alarms, and a first full run uses about a third
+  of the tokens.
+- Drift findings have a new status, `stale` (names something that isn't in the code), and say
+  which check decided them (`kind`), what the code has instead (`suggestion`) and a fingerprint
+  that doesn't change when lines move. `--ci` fails on stale as well as contradicted docs.
+- Without an LLM key, or when the provider stops answering partway, drift still reports what the
+  checks that need no LLM found, with a notice, instead of failing.
+- `glowfin drift` prints progress and messages to standard error, so a JSON or SARIF report on
+  standard output stays valid.
 
 ### Fixed
 - `[index] ignore_file` was never read; a custom ignore file name now takes effect.
+- `[drift] severity_threshold` never had an effect; it is no longer documented and is ignored
+  if set.
 - About a third of all source lines were never indexed: only functions, classes and methods
   became chunks, so module docstrings, constants, configuration tables and prompt templates
   (such as the default ignore patterns) could not be retrieved. Top-level code is now indexed

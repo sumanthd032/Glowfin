@@ -70,10 +70,12 @@ grounding_threshold = 0.5
 redact_secrets = true
 
 [drift]
-# When true, `glowfin drift --ci` exits non-zero if contradictions are found.
+# When true, `glowfin drift` always behaves as with --ci: it exits non-zero if any
+# documentation is stale or contradicted.
 ci_mode = false
-# Minimum severity reported: low | medium | high
-severity_threshold = "low"
+# Most statements the LLM check reads per run (names, commands, files and documented values
+# are always checked, without the LLM). Verdicts are cached, so later runs only pay for changes.
+max_llm_statements = 60
 
 [server]
 # `glowfin serve` accepts requests from this machine's browser only. List extra Host names

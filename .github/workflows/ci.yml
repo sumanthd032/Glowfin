@@ -66,3 +66,15 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+  docs-drift:
+    name: Documentation drift
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the history is how renamed and removed names are recognised
+      # Glowfin's own action, from this checkout: names, commands, files and documented
+      # defaults (no LLM). Fails when the docs name something the code no longer has.
+      - uses: ./

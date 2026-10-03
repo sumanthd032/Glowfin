@@ -40,6 +40,8 @@ app = typer.Typer(
     pretty_exceptions_enable=False,
 )
 console = Console()
+# Progress and messages for commands whose stdout may be a report (JSON, SARIF) read by tools.
+_stderr = Console(stderr=True, soft_wrap=True)
 models_app = typer.Typer(
     help="Download and inspect the local models Glowfin runs.", no_args_is_help=True
 )
@@ -295,15 +297,16 @@ def _print_grounding(data: dict[str, Any]) -> None:
         )
 
 
-def _print_usage(data: dict[str, Any]) -> None:
+def _print_usage(data: dict[str, Any], out: Console | None = None) -> None:
+    out = out or console
     if data.get("cached_answer"):
-        console.print("[dim]Answered from cache: no tokens used.[/dim]")
+        out.print("[dim]Answered from cache: no tokens used.[/dim]")
         return
     if not data.get("calls"):
         return
     cached = data.get("cached_tokens", 0)
     note = f" ({cached:,} from the provider's cache)" if cached else ""
-    console.print(
+    out.print(
         f"[dim]Tokens: {data['prompt_tokens']:,} in{note}, "
         f"{data['completion_tokens']:,} out, {data['calls']} call(s).[/dim]"
     )
@@ -361,33 +364,186 @@ _FREE_TIER_DAILY = {
 
 @app.command()
 def drift(
-    repo: str = typer.Option(..., "--repo", "-r", help="Repo id to check."),
-    ci: bool = typer.Option(False, "--ci", help="Exit non-zero if drift is contradicted."),
+    path: str = typer.Argument(".", help="Repository to check (indexed first if needed)."),
+    repo: str = typer.Option(None, "--repo", "-r", help="Check an indexed repository by id."),
+    ci: bool = typer.Option(
+        False, "--ci", help="Exit with code 1 if any documentation is stale or contradicted."
+    ),
+    no_llm: bool = typer.Option(
+        False,
+        "--no-llm",
+        help="Only the checks that need no LLM, models or index (names, commands, flags, "
+        "environment variables, files and documented values).",
+    ),
+    fmt: str = typer.Option(
+        "markdown", "--format", "-f", help="markdown, json, sarif or github (annotations)."
+    ),
+    out: list[Path] = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Write the report to this file (repeat for several). The format comes from the "
+        "extension (.md, .json, .sarif), else from --format.",
+    ),
+    baseline: Path = typer.Option(
+        None, "--baseline", help="A previous JSON report: findings already in it are not reported."
+    ),
+    changed_since: str = typer.Option(
+        None,
+        "--changed-since",
+        help="Only report drift in docs changed, or caused by code changed, since this git ref.",
+    ),
 ) -> None:
-    """Detect documentation drift for an indexed repository."""
-    _ensure_models()
-    _preload_models()
-    from glowfin.api.engine import (
-        IndexOutdatedError,
-        LLMUnavailableError,
-        build_state,
-        run_drift,
-    )
+    """Find documentation that no longer matches the code."""
+    if fmt not in {"markdown", "json", "sarif", "github"}:
+        _stderr.print("[red]--format must be markdown, json, sarif or github.[/red]")
+        raise typer.Exit(2)
+    reporter, root = asyncio.run(_drift_report(path, repo, no_llm))
+    if reporter.notice:
+        _stderr.print(f"[yellow]{escape(reporter.notice)}[/yellow]")
+    if changed_since:
+        from glowfin.drift.changes import ChangeError, changes_since
 
-    state = build_state()
-    record = state.metadata.get_repo(repo)
-    if record is None:
-        console.print(f"[red]Repo {escape(repr(repo))} not found.[/red]")
+        try:
+            change = changes_since(root, changed_since)
+        except ChangeError as exc:
+            _stderr.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+        known = {f.fingerprint for f in reporter.findings if not change.caused(f)}
+        reporter = reporter.without(known)
+    if baseline:
+        try:
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            _stderr.print(f"[red]Can't read the baseline {escape(str(baseline))}: {exc}[/red]")
+            raise typer.Exit(1) from None
+        reporter = reporter.without({str(f.get("fingerprint")) for f in data.get("findings", [])})
+    _write_drift(reporter, fmt, out or [])
+    if (ci or _ci_mode()) and reporter.problems:
+        _stderr.print("[red]Documentation drift found.[/red]")
         raise typer.Exit(1)
 
-    try:
-        reporter = asyncio.run(run_drift(state, record))
-    except (IndexOutdatedError, LLMUnavailableError) as exc:
-        console.print(f"[red]{escape(str(exc))}[/red]")
-        raise typer.Exit(1) from None
-    console.print(reporter.to_markdown())
-    if ci and reporter.has_contradictions():
-        console.print("[red]Drift detected: documentation contradicts code.[/red]")
+
+def _ci_mode() -> bool:
+    from glowfin.config import get_config
+
+    return get_config().drift.ci_mode
+
+
+async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any, Path]:
+    from glowfin.api.engine import IndexOutdatedError, LLMUnavailableError
+    from glowfin.drift.reporter import DriftReporter
+
+    if no_llm and repo is None:
+        from glowfin.config import get_config
+        from glowfin.drift.runner import OfflineState, detect_drift
+        from glowfin.storage.metadata import RepoRecord
+
+        root = Path(path).expanduser().resolve()
+        if not root.is_dir():
+            _stderr.print(f"[red]Not a directory: {escape(str(root))}[/red]")
+            raise typer.Exit(1)
+        record = RepoRecord(id="offline", name=root.name, source=str(root))
+        with _stderr.status("Checking the docs ..."):
+            run = await detect_drift(OfflineState(get_config(), root), record, llm=None)
+        return DriftReporter(run.findings, repo_name=root.name), root
+
+    _ensure_models()
+    _preload_models()
+    from glowfin.api.engine import build_state, run_drift
+
+    state = build_state()
+    if repo is not None:
+        record = _repo_or_exit(state, repo)
+    else:
+        with _stderr.status(f"Indexing {escape(path)} ..."):
+            indexed = state.pipeline.index(path)
+        found = state.metadata.get_repo(indexed.repo_id)
+        assert found is not None
+        record = found
+    with _stderr.status("Checking the docs ...") as spinner:
+
+        def progress(stage: str, current: int, total: int) -> None:
+            from glowfin.api.engine import _DRIFT_STAGES
+
+            spinner.update(f"{_DRIFT_STAGES.get(stage, stage)} ...")
+
+        try:
+            reporter = await run_drift(state, record, use_llm=not no_llm, progress=progress)
+        except (IndexOutdatedError, LLMUnavailableError) as exc:
+            _stderr.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+    if reporter.usage and reporter.usage.get("calls"):
+        _print_usage(reporter.usage, _stderr)
+    return reporter, Path(record.source)
+
+
+_REPORT_SUFFIXES = {".json": "json", ".sarif": "sarif", ".md": "markdown", ".markdown": "markdown"}
+
+
+def _render_drift(reporter: Any, fmt: str) -> str:
+    from glowfin import __version__
+
+    if fmt == "json":
+        return json.dumps(reporter.to_json(), indent=2) + "\n"
+    if fmt == "sarif":
+        return json.dumps(reporter.to_sarif(__version__), indent=2) + "\n"
+    if fmt == "github":
+        return str(reporter.to_github())
+    return str(reporter.to_markdown())
+
+
+def _write_drift(reporter: Any, fmt: str, outs: list[Path]) -> None:
+    """Write the report to each file (format from its extension), and to stdout when no file
+    was given; GitHub annotations always go to stdout, where the runner reads them."""
+    for path in outs:
+        path.write_text(
+            _render_drift(reporter, _REPORT_SUFFIXES.get(path.suffix.lower(), fmt)),
+            encoding="utf-8",
+        )
+        _stderr.print(f"Wrote {escape(str(path))} ({len(reporter.problems)} problem(s))")
+    if outs and fmt != "github":
+        return
+    text = _render_drift(reporter, fmt)
+    if fmt == "markdown":
+        console.print(Text(text))
+    else:
+        sys.stdout.write(text)
+
+
+@app.command()
+def check(
+    statement: str = typer.Argument(..., help="A statement about the code to verify."),
+    repo: str = typer.Option(..., "--repo", "-r", help="Repo id to check against."),
+) -> None:
+    """Fact-check a statement (from docs, a chat answer, a pull request) against the code."""
+    _ensure_models()
+    _preload_models()
+    from glowfin.api.engine import LLMUnavailableError, build_state, check_statement
+
+    state = build_state()
+    record = _repo_or_exit(state, repo)
+    with console.status("Checking against the code ..."):
+        try:
+            finding = asyncio.run(check_statement(state, record, statement))
+        except LLMUnavailableError as exc:
+            console.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+    verdict = {
+        "supported": "[green]Supported by the code[/green]",
+        "contradicted": "[red]Contradicted by the code[/red]",
+        "stale": "[red]Names something that doesn't exist in the code[/red]",
+        "not_found": "[yellow]The code doesn't settle it[/yellow]",
+    }[finding.status]
+    console.print(verdict)
+    if finding.reason:
+        console.print(Text(finding.reason))
+    if finding.code_file:
+        end = f"-{finding.code_end}" if finding.code_end != finding.code_start else ""
+        console.print(escape(f"  {finding.code_file}:{finding.code_start}{end}"))
+        if finding.code_excerpt:
+            console.print(Text(finding.code_excerpt, style="dim"))
+    if finding.status in {"contradicted", "stale"}:
         raise typer.Exit(1)
 
 

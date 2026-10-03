@@ -61,3 +61,14 @@ def test_toml_lookup_prefers_new_name(monkeypatch: pytest.MonkeyPatch, tmp_path:
 
     candidates[0].write_text("[retrieval]\ntop_k_rerank = 6\n", encoding="utf-8")
     assert Config().retrieval.top_k_rerank == 6
+
+
+def test_settings_from_older_versions_are_ignored(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    candidates = (tmp_path / ".glowfin.toml",)
+    monkeypatch.setattr(config_module, "_TOML_CANDIDATES", candidates)
+    candidates[0].write_text(
+        '[drift]\nseverity_threshold = "high"\nmax_llm_statements = 10\n', encoding="utf-8"
+    )
+    assert Config().drift.max_llm_statements == 10

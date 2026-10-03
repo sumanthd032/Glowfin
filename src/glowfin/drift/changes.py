@@ -1,0 +1,61 @@
+"""Drift a change caused, for pull requests: ``glowfin drift --changed-since <ref>``.
+
+A pull request should be held to the drift it introduces, not to everything already stale in the
+repository. Detection still runs on all the documentation (verdicts are cached, so unchanged
+statements cost nothing), and the report keeps the findings the change is responsible for:
+
+* in a documentation file the change edited;
+* pointing at code the change edited;
+* a stale reference whose name the change removed from the code.
+"""
+
+from __future__ import annotations
+
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from glowfin.drift.findings import DriftFinding
+
+
+class ChangeError(ValueError):
+    """The ref can't be compared against (message is user-facing)."""
+
+
+@dataclass(frozen=True)
+class Change:
+    files: frozenset[str]
+    removed: str  # the text of every line the change removed
+
+    def caused(self, finding: DriftFinding) -> bool:
+        if finding.doc_file in self.files:
+            return True
+        if finding.code_file and finding.code_file in self.files:
+            return True
+        return bool(
+            finding.kind == "reference" and finding.subject and finding.subject in self.removed
+        )
+
+
+def changes_since(root: str | Path, ref: str) -> Change:
+    """What changed between ``ref`` and the working tree (committed, staged, unstaged, new)."""
+
+    def git(*args: str) -> str:
+        result = subprocess.run(
+            ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+        )
+        if result.returncode != 0:
+            raise ChangeError(result.stderr.strip() or f"git {' '.join(args)} failed")
+        return result.stdout
+
+    base = git("merge-base", ref, "HEAD").strip() or ref
+    files = set(git("diff", "--name-only", base).split())
+    files |= set(git("ls-files", "--others", "--exclude-standard").split())
+    removed = "\n".join(
+        line[1:]
+        for line in git("diff", "-U0", base).splitlines()
+        if line.startswith("-") and not line.startswith("---")
+    )
+    return Change(frozenset(files), removed)

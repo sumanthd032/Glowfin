@@ -33,7 +33,6 @@ from pydantic_settings import (
 
 LLMBackend = Literal["groq", "anthropic", "openai", "openai-compatible", "ollama"]
 Effort = Literal["low", "medium", "high"]
-Severity = Literal["low", "medium", "high"]
 
 # Where Glowfin looks for a TOML config file, in priority order.
 _TOML_CANDIDATES = (
@@ -149,8 +148,12 @@ class GenerationConfig(BaseModel):
 class DriftConfig(BaseModel):
     """``[drift]``: documentation-drift detection settings."""
 
+    # `glowfin drift` always behaves as with `--ci`: exit 1 on stale or contradicted docs.
     ci_mode: bool = False
-    severity_threshold: Severity = "low"
+    # (`severity_threshold` from 0.1 was never applied; it is still accepted and ignored.)
+    # Most statements the LLM check looks at per run (the zero-token checks see them all).
+    # Values and limits come first; verdicts are cached, so later runs only pay for changes.
+    max_llm_statements: int = Field(default=60, ge=0)
 
 
 class ServerConfig(BaseModel):

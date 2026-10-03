@@ -35,10 +35,17 @@ export const api = {
     request<void>(`/api/repos/${id}`, { method: "DELETE" }),
   runDrift: (id: string) =>
     request<DriftReport>(`/api/repos/${id}/drift`, { method: "POST" }),
-  latestDrift: (id: string) => request<DriftReport>(`/api/repos/${id}/drift/latest`),
+  latestDrift: (id: string) =>
+    request<DriftReport>(`/api/repos/${id}/drift/latest`),
+  suppressDrift: (id: string, fingerprint: string, suppressed: boolean) =>
+    request<DriftReport>(`/api/repos/${id}/drift/suppress`, {
+      method: "POST",
+      body: JSON.stringify({ fingerprint, suppressed }),
+    }),
 };
 
 export const endpoints = {
   ask: (id: string) => `/api/repos/${id}/ask`,
   index: (id: string) => `/api/repos/${id}/index`,
+  driftStream: (id: string) => `/api/repos/${id}/drift/stream`,
 };

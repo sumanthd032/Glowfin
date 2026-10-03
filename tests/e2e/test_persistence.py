@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import httpx
@@ -11,9 +10,9 @@ from glowfin.models import embedder_fingerprint
 from glowfin.server import create_app
 from glowfin.storage.metadata import INDEX_FORMAT_VERSION
 from tests.e2e.conftest import collect_sse, index_demo, make_state
+from tests.e2e.test_drift_endpoint import _VERDICTS, index_drift_demo
 
 _GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."
-_CLAIMS = json.dumps([{"claim": "handle_route returns resolve of the path", "line": 3}])
 
 
 def client_for(app: object) -> httpx.AsyncClient:
@@ -72,12 +71,12 @@ async def test_unknown_or_foreign_conversation_is_404(tmp_path: Path) -> None:
 
 
 async def test_drift_report_survives_restart(tmp_path: Path) -> None:
-    state = make_state(tmp_path, _CLAIMS)
-    repo_id = index_demo(state, tmp_path)
+    state = make_state(tmp_path, _VERDICTS)
+    repo_id = index_drift_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         assert (await client.post(f"/api/repos/{repo_id}/drift")).status_code == 200
 
-    restarted = make_state(tmp_path, _CLAIMS)  # same data dir, fresh process state
+    restarted = make_state(tmp_path, _VERDICTS)  # same data dir, fresh process state
     async with client_for(create_app(state=restarted)) as client:
         latest = await client.get(f"/api/repos/{repo_id}/drift/latest")
     assert latest.status_code == 200

@@ -81,7 +81,10 @@ export interface IndexProgressEvent {
 
 // --- Drift -------------------------------------------------------------------
 
-export type DriftStatus = "supported" | "contradicted" | "not_found";
+export type DriftStatus = "supported" | "contradicted" | "stale" | "not_found";
+
+/** Which check decided: names and values need no LLM; claims were judged by the LLM. */
+export type DriftKind = "reference" | "value" | "claim";
 
 export interface DriftFinding {
   claim: string;
@@ -96,13 +99,31 @@ export interface DriftFinding {
   code_excerpt: string;
   /** One-line explanation of the verdict (empty for older reports). */
   reason?: string;
+  kind?: DriftKind;
+  /** The name or value the code has instead ("did you mean"). */
+  suggestion?: string | null;
+  /** The name or key a reference or value check is about. */
+  subject?: string | null;
+  /** Identity across runs (independent of the line), used to suppress a finding. */
+  fingerprint?: string;
+  suppressed?: boolean;
 }
 
 export interface DriftReport {
   repo: string;
-  counts: Record<DriftStatus, number>;
+  counts: Record<DriftStatus, number> & { suppressed?: number };
   has_contradictions: boolean;
   findings: DriftFinding[];
+  /** Something that went differently, e.g. no LLM was available for part of the run. */
+  notice?: string;
+}
+
+/** Progress while a drift check runs (`progress` events of the drift stream). */
+export interface DriftProgressEvent {
+  stage: "references" | "values" | "claims" | "done" | string;
+  message: string;
+  current: number;
+  total: number;
 }
 
 // --- Chat (client-side view model) -------------------------------------------

@@ -76,8 +76,10 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 
 | Key | Default | Purpose |
 |---|---|---|
-| `ci_mode` | `false` | `glowfin drift --ci` exits non-zero on contradictions. |
-| `severity_threshold` | `low` | Minimum severity reported: `low` / `medium` / `high`. |
+| `ci_mode` | `false` | `glowfin drift` always behaves as with `--ci`: it exits non-zero when documentation is stale or contradicted. |
+| `max_llm_statements` | `60` | Most statements the LLM check reads per run. Names, commands, files and documented values are always checked, without the LLM. Statements with numbers go first. |
+
+`severity_threshold` from 0.1 had no effect and is now ignored.
 
 ### `[server]`
 

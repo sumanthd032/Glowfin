@@ -115,6 +115,16 @@ _MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX IF NOT EXISTS llm_usage_by_day ON llm_usage (day, model);
     """,
+    # 4: drift findings a person dismissed (by line-independent fingerprint).
+    """
+    CREATE TABLE IF NOT EXISTS drift_suppressions (
+        repo_id      TEXT NOT NULL,
+        fingerprint  TEXT NOT NULL,
+        created_at   TEXT NOT NULL,
+        PRIMARY KEY (repo_id, fingerprint),
+        FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
+    );
+    """,
 )
 
 
@@ -322,6 +332,37 @@ class MetadataStore:
                 (repo_id,),
             ).fetchone()
         return json.loads(row["report"]) if row else None
+
+    def replace_latest_drift_report(self, repo_id: str, report: dict[str, Any]) -> None:
+        """Rewrite the latest report in place (after a finding is suppressed or restored)."""
+        with self._connect() as conn:
+            conn.execute(
+                """UPDATE drift_reports SET report=? WHERE id=(
+                       SELECT MAX(id) FROM drift_reports WHERE repo_id=?)""",
+                (json.dumps(report), repo_id),
+            )
+
+    def drift_suppressions(self, repo_id: str) -> set[str]:
+        """Fingerprints of the findings dismissed for ``repo_id``."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT fingerprint FROM drift_suppressions WHERE repo_id=?", (repo_id,)
+            ).fetchall()
+        return {row["fingerprint"] for row in rows}
+
+    def set_drift_suppressed(self, repo_id: str, fingerprint: str, suppressed: bool) -> None:
+        with self._connect() as conn:
+            if suppressed:
+                conn.execute(
+                    "INSERT OR IGNORE INTO drift_suppressions (repo_id, fingerprint, created_at) "
+                    "VALUES (?, ?, ?)",
+                    (repo_id, fingerprint, _now()),
+                )
+            else:
+                conn.execute(
+                    "DELETE FROM drift_suppressions WHERE repo_id=? AND fingerprint=?",
+                    (repo_id, fingerprint),
+                )
 
     # --- conversations -------------------------------------------------------
     def create_conversation(self, conversation_id: str, repo_id: str, title: str) -> Conversation:

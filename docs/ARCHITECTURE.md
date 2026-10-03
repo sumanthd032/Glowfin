@@ -8,7 +8,7 @@ Glowfin has three distinct operational modes sharing the same storage layer:
 |---|---|---|
 | **Index** | `glowfin index <path>` or UI "Add Repo" | walk → parse → embed → store |
 | **Ask** | `glowfin ask "..."` or UI chat | retrieve → generate → verify → stream |
-| **Drift** | `glowfin drift` or UI "Run Drift Check" | compare docs vs code → entailment → report |
+| **Drift** | `glowfin drift` or UI "Run drift check" | docs → statements → names, values, LLM judge → report |
 
 ```mermaid
 flowchart TB
@@ -35,7 +35,7 @@ flowchart TB
 
         subgraph Drift["Drift detector (drift mode)"]
             direction LR
-            DRF["claim extractor → rerank →<br/>LLM verdict + evidence → report"]
+            DRF["statements → stale names + values →<br/>LLM judge (cached) → report"]
         end
     end
 
@@ -70,12 +70,14 @@ Three pages served as a single-page application:
   indexing progress via SSE stream.
 - **Chat**: select a repo, ask questions, see streaming answers with inline citations and a
   grounding score ring.
-- **Drift Report**: view the latest drift report for a repo, filter by severity
-  (supported / contradicted / not found).
+- **Drift Report**: run a drift check with live progress; findings grouped into needs
+  attention / not settled / supported / dismissed, filtered by check and documentation file;
+  dismiss or restore a finding.
 
 ### FastAPI server (`src/glowfin/server.py`)
 - Mounts all API routers under `/api/`
-- Serves the React build (`frontend/dist/`) as static files at `/`
+- Serves the React build as static files at `/` from `src/glowfin/static/` (`scripts/build.sh`
+  copies `frontend/dist/` there)
 - Refuses cross-site requests and unknown `Host` headers (`api/security.py`); optional API token
 - Background tasks for indexing and drift detection (FastAPI `BackgroundTasks`)
 
@@ -83,7 +85,8 @@ Three pages served as a single-page application:
 All long-running operations use Server-Sent Events (SSE) via `sse-starlette`:
 - Index progress: `event: progress data: {"file": "...", "done": 23, "total": 847}`
 - Ask stream: token events → citation event → grounding event → done
-- Drift progress: `event: claim data: {"claim": "...", "status": "checking", "total": 45}`
+- Drift progress: `event: progress data: {"stage": "claims", "message": "...", "current": 10, "total": 42}`,
+  then `notice` / `usage` when relevant, then `done` with the report
 
 ---
 
@@ -201,7 +204,7 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
 - **Dense**: nearest neighbours of the question's embedding (top 20)
 - **Keywords**: BM25 over the `keywords` column plus boosted matches on `names` (top 20)
 - **Symbols**: definitions whose name the question spells out, as written (`select_context`,
-  `NonError.wrap`) or as words ("drift checker" finds `DriftChecker`)
+  `NonError.wrap`) or as words ("statement judge" finds `StatementJudge`)
 - Fused with weighted Reciprocal Rank Fusion (`Σ weight / (60 + rank)`), then scaled by the
   category weight for the question's kind
 - HyDE (an LLM-drafted code snippet embedded with the question) is available but costs an LLM
@@ -305,52 +308,69 @@ The answer is checked sentence by sentence while it streams:
 
 ```mermaid
 flowchart LR
-    D(["glowfin drift --repo &lt;id&gt; [--ci]"]) --> Ext["extractor.py<br/>LLM extracts DocClaims<br/>from README / docs / docstrings"]
-    Ext -->|"per claim"| Ret["hybrid retriever + reranker<br/>find related code"]
-    Ret -->|"nothing relevant"| NF["not_found"]
-    Ret --> Judge{"checker.py<br/>LLM verdict + evidence lines"}
-    Judge -->|"supported"| Sup["supported"]
-    Judge -->|"contradicted, with evidence"| Con["contradicted"]
-    Judge -->|"not addressed / no evidence"| NF
-    Sup --> Rep["reporter.py<br/>markdown + JSON report"]
-    Con --> Rep
+    D(["glowfin drift / Action / UI"]) --> St["statements.py<br/>sentences, list items,<br/>table rows, example lines"]
+    St --> Refs["references.py<br/>names, commands, flags,<br/>env vars, files"]
+    St --> Vals["values.py<br/>documented defaults<br/>vs code literals"]
+    Facts["facts.py<br/>what the tree defines<br/>+ git history"] --> Refs
+    Facts --> Vals
+    Refs -->|"gone"| Stale["stale"]
+    Vals -->|"differs / same"| CV["contradicted / supported"]
+    St -->|"left open, concrete"| Judge{"judge.py<br/>LLM: is it incorrect?<br/>batched, confirmed, cached"}
+    Judge --> CV
+    Judge -->|"unverifiable"| NF["not_found"]
+    Stale --> Rep["reporter.py<br/>Markdown · JSON · SARIF ·<br/>GitHub annotations"]
+    CV --> Rep
     NF --> Rep
-    Rep -->|"--ci & any contradicted"| Exit["exit code 1"]
 ```
 
-### extractor.py: Claim extractor
-- Scans the repo's documentation files (`.md`, `.rst`, `.txt`) using the same file discovery
-  as indexing, skipping changelogs, contributing guides, codes of conduct, licences and
-  `.github/` templates
-- Uses the LLM to extract checkable claims (defaults, config keys, CLI flags, endpoints,
-  behaviour) from across each document, ignoring setup steps, contributor workflow and
-  marketing. The number of claims scales with the document's length (8 to 30):
-  ```json
-  {"claim": "the default timeout is 30s", "doc_file": "README.md", "doc_line": 42}
-  ```
+`runner.py` runs the checks cheapest first; each only sees what the previous ones left open.
 
-### checker.py: Drift checker
-For each extracted claim:
-1. Retrieve 20 candidates with the hybrid retriever and rerank them with the cross-encoder
-2. If no chunk clears the relevance threshold (a cross-encoder score of -1): `status =
-   "not_found"` (no LLM call). Unrelated code can never "contradict" a claim
-3. Show the top 3 relevant excerpts, line-numbered, to the LLM, which returns a verdict
-   (`supported` / `contradicted` / `not_addressed`), the evidence lines and a one-line reason
-4. Evidence lines are clipped to the excerpts; a contradiction whose evidence doesn't overlap
-   any excerpt is downgraded to `not_found`
-5. If the LLM reply can't be parsed, fall back to NLI (`nli-deberta-v3-small`) over the relevant
-   excerpts, with a high bar (≥ 0.8) for calling a claim contradicted
+### statements.py: documentation as statements
+- Reads each documentation file (the same discovery as indexing, skipping changelogs, licences
+  and `.github/` templates) without an LLM: every sentence and list item, every table row (with
+  the table's column headers as context), and every line of a fenced example block (tagged with
+  its language). Diagram and sample-output blocks are skipped.
+- Each statement keeps its line, the headings above it and its code spans.
+- `<!-- glowfin-ignore -->` (a line), `-start` / `-end` (a block) and `-file` markers exclude text.
 
-### reporter.py: Report generator
-- Collects all claims with their status
-- Generates a structured markdown report:
-  ```markdown
-  ## Contradicted claims (3)
-  | Doc location | Claim | Code location | Code says |
-  |---|---|---|---|
-  | README.md:42 | default timeout is 30s | pkg/config.go:17 | timeout = 10 * time.Second |
-  ```
-- `--ci` flag: if any `contradicted` findings exist, exit code 1 (for CI pipelines)
+### facts.py: what the repository defines
+- Built once per run from the working tree: files and directories, every identifier, string
+  literal and `--flag` in the code, the environment variables the code reads, and the
+  command-line programs the project installs (`pyproject.toml`, `package.json`, `Cargo.toml`).
+- Asks git whether a missing name or file *used to* exist (`git log -S`, and the commit that
+  removed a file for its rename).
+
+### references.py: names that are gone (no LLM)
+- Checks code-formatted names and the commands in shell examples: subcommands of the project's
+  own programs, flags, environment variables with the project's prefix, file paths and
+  identifiers.
+- A missing name is reported only with evidence it was real (git history) or a near match now
+  ("did you mean"), so placeholders in examples are never reported.
+
+### values.py: documented values (no LLM)
+- Pairs names with values from tables with a Default/Value column, prose ("`x` defaults to 30")
+  and TOML/INI examples, and compares them with the literals the code assigns, preferring the
+  definition named like the documentation's heading.
+
+### judge.py: statements (LLM)
+- Candidates are concrete statements the first two checks couldn't settle (numbers, names,
+  quoted strings), statements with numbers first, at most `[drift] max_llm_statements`.
+- Evidence per statement: the definitions of the names it mentions, then the code the hybrid
+  retriever and reranker find most related (code only, secrets masked).
+- Several statements share a call. The model is asked whether each is *incorrect*, verdict
+  first, with "unverifiable" allowed; an "incorrect" verdict must cite lines and is confirmed by
+  a second, narrower call.
+- Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
+  stops answering, the run keeps what it has and the report carries a notice.
+
+### findings.py, reporter.py, changes.py
+- A `DriftFinding` has a status (`stale` / `contradicted` / `supported` / `not_found`), the
+  check that decided it (`reference` / `value` / `claim`), a reason, a suggestion and a
+  fingerprint that doesn't depend on the line.
+- Reports: Markdown, JSON, SARIF 2.1.0 (with the code as a related location), GitHub annotations.
+- `--changed-since <ref>` keeps the findings a change caused; `--baseline` hides known ones;
+  dismissed findings are stored per repository (`drift_suppressions`) by fingerprint.
+- `--ci`: exit code 1 when any documentation is stale or contradicted.
 
 ---
 

@@ -19,9 +19,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from glowfin.config import Config, get_config
-from glowfin.drift.checker import DriftChecker
-from glowfin.drift.extractor import ClaimExtractor
+from glowfin.drift.findings import DriftFinding
 from glowfin.drift.reporter import DriftReporter
+from glowfin.drift.runner import check_statements, detect_drift
+from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import create_llm_client
 from glowfin.generation.prompt import (
@@ -698,27 +699,32 @@ def redacts_secrets(state: AppState) -> bool:
 
 
 def _drift_llm(state: AppState) -> BaseLLMClient:
-    """An LLM client for drift: many narrow extraction/verdict calls, so low reasoning effort
-    keeps a full run within free-tier daily token limits."""
+    """An LLM client for drift: many narrow verdict calls, so low reasoning effort keeps a full
+    run within free-tier daily token limits."""
     llm = state.llm_factory()
     llm.effort = "low"
     return llm
 
 
-def _drift_checker(state: AppState, repo: RepoRecord, llm: BaseLLMClient) -> DriftChecker:
-    return DriftChecker(
-        state.build_retriever(repo.id),
-        state.scorer,
-        top_k=state.config.retrieval.top_k_rerank,
-        reranker=state.reranker,
-        relevance_threshold=state.reranker.relevance_threshold,
-        llm=llm,
-        redact_secrets=redacts_secrets(state),
-    )
+_DRIFT_STAGES = {
+    "references": "Checking the names, commands and files the docs mention",
+    "values": "Comparing documented values with the code",
+    "claims": "Checking statements against the code",
+    "done": "Writing the report",
+}
 
 
-async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
-    """Run the full drift detection for ``repo`` and cache the report on ``state``.
+async def run_drift(
+    state: AppState,
+    repo: RepoRecord,
+    *,
+    use_llm: bool = True,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> DriftReporter:
+    """Check ``repo``'s docs against its code and save the report.
+
+    Without ``use_llm`` only the zero-token checks run (stale names, paths, flags, commands,
+    environment variables and documented values).
 
     Raises:
         IndexOutdatedError: the index must be rebuilt first (user-facing message).
@@ -728,52 +734,146 @@ async def run_drift(state: AppState, repo: RepoRecord) -> DriftReporter:
     problem = index_problem(state, repo)
     if problem:
         raise IndexOutdatedError(problem)
+    llm: BaseLLMClient | None = None
+    notice: str | None = None
+    if use_llm:
+        try:
+            llm = _drift_llm(state)
+        except Exception as exc:  # no key or no backend: the zero-token checks still run
+            notice = f"{friendly_llm_error(exc)[0]} Only the checks that need no LLM ran."
     try:
-        llm = _drift_llm(state)
-        claims = await ClaimExtractor(llm).extract_repo(repo.source)
-        findings = await _drift_checker(state, repo, llm).check_all(claims)
+        run = await detect_drift(
+            state,
+            repo,
+            llm=llm,
+            cache=DiskCache(embedding_cache_dir(state.data_dir), namespace="drift"),
+            max_llm_statements=state.config.drift.max_llm_statements,
+            redact=redacts_secrets(state),
+            progress=progress,
+        )
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)
         logger.warning("Drift check failed for %s: %s", repo.id, exc)
         raise LLMUnavailableError(message) from exc
-    _record_usage(state, llm, "drift")
-    reporter = DriftReporter(findings, repo_name=repo.name)
+    finally:
+        if llm is not None:
+            _record_usage(state, llm, "drift")
+    if run.llm_error is not None:
+        reason = friendly_llm_error(run.llm_error)[0]
+        skipped = (
+            "1 statement wasn't"
+            if run.llm_skipped == 1
+            else f"{run.llm_skipped} statements weren't"
+        )
+        notice = (
+            f"The LLM stopped answering, so {skipped} checked: {reason} "
+            "Verdicts so far are cached; run again to check the rest."
+        )
+    reporter = DriftReporter(run.findings, repo_name=repo.name)
+    reporter.suppress(state.metadata.drift_suppressions(repo.id))
+    reporter.usage = llm.usage.as_dict() if llm is not None else None
+    reporter.notice = notice
     state.metadata.save_drift_report(repo.id, reporter.to_json())
     return reporter
 
 
-async def drift_events(state: AppState, repo: RepoRecord) -> AsyncIterator[dict[str, str]]:
+def suppress_drift_finding(
+    state: AppState, repo: RepoRecord, fingerprint: str, suppressed: bool = True
+) -> dict[str, Any] | None:
+    """Dismiss (or restore) a drift finding for this and later runs; returns the updated latest
+    report, or ``None`` if there is no report yet."""
+    state.metadata.set_drift_suppressed(repo.id, fingerprint, suppressed)
+    latest = state.metadata.latest_drift_report(repo.id)
+    if latest is None:
+        return None
+    reporter = DriftReporter.from_json(latest)
+    reporter.suppress(state.metadata.drift_suppressions(repo.id))
+    report = reporter.to_json()
+    state.metadata.replace_latest_drift_report(repo.id, report)
+    return report
+
+
+async def check_statement(state: AppState, repo: RepoRecord, text: str) -> DriftFinding:
+    """Fact-check one statement (from anywhere) against ``repo``'s code: the zero-token checks
+    first, then the LLM with the code the statement is about.
+
+    Raises:
+        LLMUnavailableError: only the LLM could settle it, and it can't be reached
+            (user-facing message).
+    """
+    statement = Statement("<statement>", 1, text.strip(), "", code_spans(text))
+    llm: BaseLLMClient | None = None
+    unavailable: str | None = None
+    try:
+        llm = _drift_llm(state)
+    except Exception as exc:  # the zero-token checks may still settle it
+        unavailable = friendly_llm_error(exc)[0]
+    try:
+        run = await check_statements(
+            state,
+            repo,
+            [statement],
+            llm=llm,
+            cache=DiskCache(embedding_cache_dir(state.data_dir), namespace="drift"),
+            redact=redacts_secrets(state),
+            llm_filter=lambda _s: True,
+        )
+    except Exception as exc:
+        raise LLMUnavailableError(friendly_llm_error(exc)[0]) from exc
+    finally:
+        if llm is not None:
+            _record_usage(state, llm, "check")
+    if run.llm_error is not None:
+        unavailable = friendly_llm_error(run.llm_error)[0]
+    problems = [f for f in run.findings if f.status in {"stale", "contradicted"}]
+    decided = problems or [f for f in run.findings if f.status == "supported"]
+    if decided:
+        return decided[0]
+    if unavailable:
+        raise LLMUnavailableError(unavailable)
+    if run.findings:
+        return run.findings[0]
+    return DriftFinding(
+        claim=statement.text,
+        doc_file=statement.doc_file,
+        doc_line=1,
+        status="not_found",
+        score=0.0,
+        reason="No code related to this statement was found.",
+    )
+
+
+async def drift_events(
+    state: AppState, repo: RepoRecord, *, use_llm: bool = True
+) -> AsyncIterator[dict[str, str]]:
     """Yield SSE progress events while detecting drift, ending with the full report."""
     problem = index_problem(state, repo)
     if problem:
         yield sse("error", {"message": problem, "type": "reindex_required"})
         return
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+    def on_progress(stage: str, current: int, total: int) -> None:
+        event: dict[str, Any] = {"stage": stage, "message": _DRIFT_STAGES.get(stage, stage)}
+        event |= {"current": current, "total": total}
+        loop.call_soon_threadsafe(queue.put_nowait, event)
+
+    task = asyncio.ensure_future(run_drift(state, repo, use_llm=use_llm, progress=on_progress))
+    while not task.done() or not queue.empty():
+        getter = asyncio.ensure_future(queue.get())
+        done, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
+        if getter in done:
+            yield sse("progress", getter.result())
+        else:
+            getter.cancel()
     try:
-        llm = _drift_llm(state)
-        yield sse("progress", {"stage": "extract", "message": "Extracting documentation claims"})
-        claims = await ClaimExtractor(llm).extract_repo(repo.source)
-    except Exception as exc:
-        message, etype = friendly_llm_error(exc)
-        logger.warning("Drift stream failed for %s: %s", repo.id, exc)
-        yield sse("error", {"message": message, "type": etype})
+        reporter = task.result()
+    except (IndexOutdatedError, LLMUnavailableError) as exc:
+        yield sse("error", {"message": str(exc), "type": "llm_error"})
         return
-
-    checker = _drift_checker(state, repo, llm)
-    yield sse("progress", {"stage": "check", "message": "Checking claims", "total": len(claims)})
-    findings = []
-    for i, claim in enumerate(claims, start=1):
-        try:
-            findings.append(await checker.check(claim))
-        except Exception as exc:
-            message, etype = friendly_llm_error(exc)
-            logger.warning("Drift check failed for %s: %s", repo.id, exc)
-            yield sse("error", {"message": message, "type": etype})
-            return
-        yield sse("progress", {"stage": "check", "current": i, "total": len(claims)})
-
-    _record_usage(state, llm, "drift")
-    reporter = DriftReporter(findings, repo_name=repo.name)
-    report = reporter.to_json()
-    state.metadata.save_drift_report(repo.id, report)
-    yield sse("usage", llm.usage.as_dict())
-    yield sse("done", report)
+    if reporter.notice:
+        yield sse("notice", {"message": reporter.notice})
+    if reporter.usage:
+        yield sse("usage", reporter.usage)
+    yield sse("done", reporter.to_json())
