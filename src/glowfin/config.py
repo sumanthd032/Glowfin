@@ -5,8 +5,12 @@ Values are resolved with the following precedence (highest first):
 
 1. Explicit constructor arguments.
 2. Environment variables (and a ``.env`` file).
-3. A ``.glowfin.toml`` file (project-local, or ``~/.glowfin/config.toml`` globally).
-4. The defaults declared on the models below.
+3. API keys saved from the web app or ``glowfin config set`` (``~/.glowfin/credentials.env``).
+4. The project's ``.glowfin.toml``, then the user's ``~/.glowfin/config.toml`` (a key set in
+   the project file wins over the same key in the user file).
+5. The defaults declared on the models below.
+
+``GLOWFIN_CONFIG_DIR`` moves the user files (``config.toml``, ``credentials.env``) elsewhere.
 
 Glowfin was called RepoLens before 0.2. The old names (``.repolens.toml``,
 ``~/.repolens``, ``REPOLENS_*`` variables, ``.repolensignore``) are still honoured, after
@@ -26,6 +30,7 @@ from typing import Any, Literal
 from pydantic import AliasChoices, BaseModel, Field, SecretStr, field_validator
 from pydantic_settings import (
     BaseSettings,
+    DotEnvSettingsSource,
     PydanticBaseSettingsSource,
     SettingsConfigDict,
     TomlConfigSettingsSource,
@@ -34,21 +39,43 @@ from pydantic_settings import (
 LLMBackend = Literal["groq", "anthropic", "openai", "openai-compatible", "ollama"]
 Effort = Literal["low", "medium", "high"]
 
-# Where Glowfin looks for a TOML config file, in priority order.
+# The project's config file, in priority order (the first that exists is read).
 _TOML_CANDIDATES = (
     Path(".glowfin.toml"),
     Path(".repolens.toml"),  # pre-rename name
-    Path.home() / ".glowfin" / "config.toml",
-    Path.home() / ".repolens" / "config.toml",  # pre-rename name
 )
 
 _DATA_DIR = Path("~/.glowfin")
 _LEGACY_DATA_DIR = Path("~/.repolens")
 
 
+def config_dir() -> Path:
+    """Where the user's own settings live: ``GLOWFIN_CONFIG_DIR``, else ``~/.glowfin``."""
+    custom = os.environ.get("GLOWFIN_CONFIG_DIR", "").strip()
+    return Path(custom).expanduser() if custom else Path.home() / ".glowfin"
+
+
+def user_config_path() -> Path:
+    """The user's config file (written by the web app's settings and ``glowfin config set``)."""
+    return config_dir() / "config.toml"
+
+
+def credentials_path() -> Path:
+    """API keys saved from the web app or the CLI, as ``NAME=value`` lines (mode 0600)."""
+    return config_dir() / "credentials.env"
+
+
 def _resolve_toml_path() -> Path | None:
-    """Return the first config TOML that exists, or ``None`` if there is none."""
+    """The project's config file, or ``None`` if there is none."""
     for candidate in _TOML_CANDIDATES:
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def _resolve_user_toml_path() -> Path | None:
+    """The user's config file, or ``None`` if there is none."""
+    for candidate in (user_config_path(), Path.home() / ".repolens" / "config.toml"):
         if candidate.is_file():
             return candidate
     return None
@@ -156,6 +183,17 @@ class DriftConfig(BaseModel):
     max_llm_statements: int = Field(default=60, ge=0)
 
 
+Editor = Literal["vscode", "cursor", "windsurf", "zed", "idea", "pycharm", "sublime", "none"]
+
+
+class UIConfig(BaseModel):
+    """``[ui]``: how the web app and the CLI link to code."""
+
+    # "Open in editor" links (web app) and clickable citations (CLI) open files in this editor.
+    # "none" shows plain file paths.
+    editor: Editor = "vscode"
+
+
 class ServerConfig(BaseModel):
     """``[server]``: who may use ``glowfin serve`` besides a browser on this machine.
 
@@ -217,6 +255,7 @@ class Config(BaseSettings):
     generation: GenerationConfig = Field(default_factory=GenerationConfig)
     drift: DriftConfig = Field(default_factory=DriftConfig)
     server: ServerConfig = Field(default_factory=ServerConfig)
+    ui: UIConfig = Field(default_factory=UIConfig)
 
     @field_validator("data_dir", mode="after")
     @classmethod
@@ -244,16 +283,22 @@ class Config(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        """Insert a TOML source below env/.env so env always wins over the file."""
+        """Highest priority first: arguments, env, ``.env``, saved keys, project and user TOML.
+
+        pydantic-settings merges the sources key by key, so the project file only overrides the
+        keys it sets and the rest still come from the user file.
+        """
         sources: list[PydanticBaseSettingsSource] = [
             init_settings,
             _LLMEnvSource(settings_cls),
             env_settings,
             dotenv_settings,
         ]
-        toml_path = _resolve_toml_path()
-        if toml_path is not None:
-            sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_path))
+        if credentials_path().is_file():
+            sources.append(DotEnvSettingsSource(settings_cls, env_file=credentials_path()))
+        for toml_path in (_resolve_toml_path(), _resolve_user_toml_path()):
+            if toml_path is not None:
+                sources.append(TomlConfigSettingsSource(settings_cls, toml_file=toml_path))
         sources.append(file_secret_settings)
         return tuple(sources)
 

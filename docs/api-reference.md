@@ -18,7 +18,9 @@ repo record (`201`).
 
 ### `GET /api/repos`
 
-List all repositories with their status and stats.
+List all repositories with their status and stats. Besides the stored record, each has
+`web_url` and `forge` (`github`, `gitlab`, `bitbucket` or `other`) when its `origin` remote is
+a web host, and `progress` (the latest indexing event) while it is being indexed.
 
 ### `GET /api/repos/{id}`
 
@@ -27,6 +29,11 @@ Get a single repository record. `404` if unknown.
 ### `DELETE /api/repos/{id}`
 
 Remove a repository and its on-disk index (`204`).
+
+### `POST /api/repos/{id}/reindex`
+
+Index the repository again; only files that changed are parsed and embedded (`202`). Follow
+progress with `GET /api/repos/{id}/index`. `409` while it is already being indexed.
 
 ### `GET /api/repos/{id}/index`
 
@@ -49,12 +56,15 @@ the working tree, as its own repository.
 
 ```json
 { "query": "and where is it called?", "conversation_id": "optional, to continue a conversation",
-  "focus": { "file": "pkg/router.go", "line": 42 } }
+  "focus": { "file": "pkg/router.go", "line": 42 }, "deep": false, "regenerate": false }
 ```
 
 `conversation_id` continues a conversation: the model sees the last two turns, and a short
 follow-up ("and where is it called?") is searched together with the previous question. `focus`
 (optional) puts the definition at that line, and the code it calls and is called by, first.
+`deep` searches wider and gives the LLM twice as much code (about twice the tokens).
+`regenerate` (with `conversation_id`) answers the conversation's last question again, without
+the answer cache, and replaces its last answer; `query` is ignored.
 
 Returns an SSE stream. Progress is reported from the start, and each sentence of the answer is
 sent as soon as it has been checked against the code it cites; sentences that can't be verified
@@ -70,12 +80,71 @@ event: grounding    data: {"score": 0.94, "verdict": "high", "below_threshold": 
                            "sentences": [{"text": "...", "score": 0.94, "label": "verified" | "weak" | "unsupported"}]}
 event: usage        data: {"prompt_tokens": 2310, "cached_tokens": 1024, "completion_tokens": 140, "calls": 1, "cached_answer": false}
 event: done         data: {"total_citations": 3, "dropped_sentences": 0, "cached": false}
+event: message      data: {"id": 42}
 event: error        data: {"message": "...", "type": "not_found" | "validation_failed" | "budget_exhausted" | "reindex_required" | "rate_limited" | "llm_unconfigured" | "llm_model_unavailable" | "llm_error"}
 ```
 
 The same question about the same code is answered from a local cache (`cached: true`, no tokens).
+`message` carries the saved answer's id (for feedback).
 
 Returns `409` if the repo is not `ready`, `404` if unknown, `422` for an empty query.
+
+## Conversations
+
+Every question and answer is saved per repository.
+
+| Request | Does |
+|---|---|
+| `GET /api/repos/{id}/conversations?q=` | Conversations, most recent first; `q` searches titles and messages. |
+| `GET /api/repos/{id}/conversations/{cid}` | One conversation with its messages (answers keep their citations, grounding, usage and feedback in `meta`). |
+| `PATCH /api/repos/{id}/conversations/{cid}` | Rename: `{"title": "..."}`. |
+| `GET /api/repos/{id}/conversations/{cid}/export` | The conversation as Markdown, citations linked to the indexed commit on the forge. |
+| `POST /api/repos/{id}/conversations/{cid}/messages/{mid}/feedback` | Rate an answer: `{"rating": "up" \| "down" \| null, "note": "optional"}`. Stored only on this machine. |
+| `DELETE /api/repos/{id}/conversations/{cid}` | Delete (`204`). |
+
+## Code
+
+| Request | Does |
+|---|---|
+| `GET /api/repos/{id}/file?path=&start=&end=&context=8` | Lines `start`-`end` of a file with `context` lines around them: `{path, language, start, end, first, total_lines, lines, links: {editor, permalink}}`. Paths outside the checkout, and `.git`, are `404`; a start past the end is `416`. |
+| `GET /api/repos/{id}/files?q=` | Indexed files whose path contains every word of `q`. |
+| `GET /api/repos/{id}/suggestions` | Starter questions about the most central definitions (from the repo map; no LLM). |
+| `POST /api/repos/{id}/check` | Fact-check a statement: `{"text": "..."}`. Returns a [drift finding](#drift); `503` if only an unavailable LLM could settle it. |
+
+`links.editor` opens the file in the editor chosen in settings (`[ui] editor`); `links.permalink`
+points at the indexed commit when the repository has a web `origin` remote.
+
+## Settings, usage and models
+
+### `GET /api/settings`
+
+The LLM setup and the editor, which settings are fixed by an environment variable or the
+project's `.glowfin.toml` (`locked`), and for each backend whether its API key is set and from
+where (`environment`, `saved` or `config`). Keys themselves are never returned. `llm_ready` says
+whether the configured backend can answer.
+
+### `PUT /api/settings`
+
+```json
+{ "generation": { "llm_backend": "groq", "llm_model": "openai/gpt-oss-120b", "base_url": "",
+                  "daily_token_budget": 150000 },
+  "editor": "vscode", "api_key": "gsk_...", "api_key_backend": "groq" }
+```
+
+Every field is optional. Settings are saved to `~/.glowfin/config.toml` (comments and other
+keys are kept) and take effect at once; an API key is saved to `~/.glowfin/credentials.env`,
+readable only by you. `GLOWFIN_CONFIG_DIR` moves both files. Returns the new settings; `400`
+for a value the config doesn't accept.
+
+### `GET /api/usage`
+
+Today's LLM tokens (UTC day) per backend and model, `billed_tokens` (cached prompt tokens
+excluded) and the daily `budget` (`0` for none).
+
+### `GET /api/models` and `POST /api/models/pull`
+
+The local models with whether each is downloaded; `pull` downloads the missing ones, streaming a
+`progress` event per model, then `done` (or `error`).
 
 ## Drift
 

@@ -19,6 +19,7 @@ from glowfin.api.security import is_safe_clone_url
 from glowfin.storage.paths import repo_dir
 from glowfin.storage.pipeline import IndexProgress
 from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
+from glowfin.utils.links import forge_for
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -42,6 +43,17 @@ class AddRepoRequest(BaseModel):
         if not self.path and not self.url:
             raise ValueError("either 'path' or 'url' is required")
         return self
+
+
+def repo_dict(state: AppState, record: RepoRecord) -> dict[str, Any]:
+    """A repo as the API returns it: its record, where it is hosted, and indexing progress."""
+    data = asdict(record)
+    forge = forge_for(str(Path(record.source).resolve())) if record.source else None
+    data["web_url"] = forge.web_url if forge else None
+    data["forge"] = forge.kind if forge else None
+    busy = record.status in ("pending", "indexing")
+    data["progress"] = state.index_progress.get(record.id) if busy else None
+    return data
 
 
 def _clone_dir(state: AppState, repo_id: str) -> Path:
@@ -85,13 +97,17 @@ async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> N
     loop = asyncio.get_running_loop()
 
     def on_progress(event: IndexProgress) -> None:
-        loop.call_soon_threadsafe(queue.put_nowait, asdict(event))
+        data = asdict(event)
+        state.index_progress[repo_id] = data
+        loop.call_soon_threadsafe(queue.put_nowait, data)
 
     try:
         await asyncio.to_thread(state.pipeline.index, source, repo_id, name, on_progress)
         await queue.put({"stage": "done", "message": "Indexing complete"})
     except Exception as exc:  # noqa: BLE001 - already logged + marked errored by pipeline.index()
         await queue.put({"stage": "error", "message": str(exc)})
+    finally:
+        state.index_progress.pop(repo_id, None)
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -109,17 +125,34 @@ async def add_repo(req: AddRepoRequest, state: AppState = Depends(get_state)) ->
     record = state.metadata.upsert_repo(repo_id, name, source, status="pending")
     state.index_queues[repo_id] = asyncio.Queue()
     asyncio.create_task(_run_index(state, repo_id, source, name))  # noqa: RUF006
-    return asdict(record)
+    return repo_dict(state, record)
 
 
 @router.get("")
 async def list_repos(state: AppState = Depends(get_state)) -> list[dict[str, Any]]:
-    return [asdict(r) for r in state.metadata.list_repos()]
+    return [repo_dict(state, r) for r in state.metadata.list_repos()]
 
 
 @router.get("/{repo_id}")
-async def get_repo_details(repo: RepoRecord = Depends(get_repo)) -> dict[str, Any]:
-    return asdict(repo)
+async def get_repo_details(
+    repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
+) -> dict[str, Any]:
+    return repo_dict(state, repo)
+
+
+@router.post("/{repo_id}/reindex", status_code=status.HTTP_202_ACCEPTED)
+async def reindex_repo(
+    repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
+) -> dict[str, Any]:
+    """Index the repository again (only files that changed are re-read)."""
+    if repo.status in ("pending", "indexing"):
+        raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
+    if not Path(repo.source).is_dir():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{repo.source} no longer exists")
+    record = state.metadata.upsert_repo(repo.id, repo.name, repo.source, status="pending")
+    state.index_queues[repo.id] = asyncio.Queue()
+    asyncio.create_task(_run_index(state, repo.id, repo.source, repo.name))  # noqa: RUF006
+    return repo_dict(state, record)
 
 
 @router.delete("/{repo_id}", status_code=status.HTTP_204_NO_CONTENT, response_model=None)

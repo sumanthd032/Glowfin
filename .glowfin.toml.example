@@ -83,3 +83,8 @@ max_llm_statements = 60
 allowed_hosts = []
 # Browser origins allowed to call the API from a separately hosted frontend.
 allowed_origins = []
+
+[ui]
+# Where "Open in editor" links and clickable CLI citations open files:
+# vscode | cursor | windsurf | zed | idea | pycharm | sublime | none
+editor = "vscode"

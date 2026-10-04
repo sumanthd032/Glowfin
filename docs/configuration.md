@@ -1,10 +1,17 @@
 # Configuration
 
-Glowfin is configured from three sources, highest precedence first:
+Glowfin is configured from these sources, highest precedence first:
 
 1. Environment variables (and a `.env` file).
-2. A `.glowfin.toml` file: project-local, or `~/.glowfin/config.toml` globally.
-3. Built-in defaults.
+2. API keys saved from the web app's settings (`~/.glowfin/credentials.env`, readable only by
+   you).
+3. The project's `.glowfin.toml`, then your own `~/.glowfin/config.toml`. Both are read; a key
+   set in the project file wins over the same key in yours.
+4. Built-in defaults.
+
+The web app's **Settings** writes to `~/.glowfin/config.toml` and `credentials.env`, keeping
+any comments and keys you wrote by hand. A setting fixed by an environment variable or the
+project file is shown there as read-only. `GLOWFIN_CONFIG_DIR` moves both files.
 
 Copy the example files to get started:
 
@@ -26,6 +33,7 @@ cp .glowfin.toml.example .glowfin.toml
 | `GLOWFIN_API_TOKEN` | none | Require this token on every API call of `glowfin serve`. Set it whenever the server listens on a network address. |
 | `GLOWFIN_LLM_BACKEND`, `GLOWFIN_LLM_MODEL`, `GLOWFIN_LLM_BASE_URL` | none | Override `llm_backend`, `llm_model` and `base_url` from `[generation]`, for one shell or container. |
 | `GLOWFIN_LLM_API_KEY` | none | API key for the `openai-compatible` backend (local servers don't need one). |
+| `GLOWFIN_CONFIG_DIR` | `~/.glowfin` | Where your own `config.toml` and saved API keys (`credentials.env`) live. |
 | `HF_HOME` | `~/.cache/huggingface` | Where the local model files are cached (standard Hugging Face location). |
 
 The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_LEVEL`,
@@ -90,6 +98,12 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 
 By default the server only answers requests from this machine's own web app: other web pages
 can't call it, and DNS-rebinding tricks are refused.
+
+### `[ui]`
+
+| Key | Default | Purpose |
+|---|---|---|
+| `editor` | `"vscode"` | Where "Open in editor" links (web app) and clickable citations (CLI) open files: `vscode`, `cursor`, `windsurf`, `zed`, `idea`, `pycharm`, `sublime` or `none`. |
 
 ## Ignoring files
 

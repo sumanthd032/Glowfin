@@ -2,7 +2,9 @@
 
 Every question and answer is saved to a conversation (a new one unless ``conversation_id`` is
 given), so history survives reloads and restarts. The stream opens with a ``conversation``
-event carrying the conversation id.
+event carrying the conversation id, and a ``message`` event with the saved answer's id follows
+``done`` (for feedback). ``regenerate`` answers the conversation's last question again, in
+place of its last answer.
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from glowfin.utils.logger import get_logger
 if TYPE_CHECKING:
     from collections.abc import AsyncIterator
 
-    from glowfin.storage.metadata import Conversation, RepoRecord
+    from glowfin.storage.metadata import Conversation, Message, RepoRecord
 
 logger = get_logger("api.ask")
 
@@ -40,6 +42,10 @@ class AskRequest(BaseModel):
     query: str
     conversation_id: str | None = None
     focus: FocusRequest | None = None
+    # Search wider and read twice as much code (about twice the tokens).
+    deep: bool = False
+    # Answer the conversation's last question again (needs conversation_id; query is ignored).
+    regenerate: bool = False
 
     @field_validator("query")
     @classmethod
@@ -62,17 +68,54 @@ async def ask(
             f"Repo {repo.id!r} is not ready (status: {repo.status})",
         )
     conversation = _conversation_for(state, repo, req)
-    history = _history(state, conversation.id)
-    state.metadata.add_message(conversation.id, "user", req.query)
+    query = req.query
+    if req.regenerate:
+        query = _drop_last_answer(state, conversation.id)
+        history = _history_before_last(state, conversation.id)
+    else:
+        history = _history(state, conversation.id)
+        state.metadata.add_message(conversation.id, "user", query)
     focus = Focus(req.focus.file, req.focus.line) if req.focus else None
-    return EventSourceResponse(_recorded(state, repo, conversation.id, req.query, history, focus))
+    return EventSourceResponse(
+        _recorded(
+            state,
+            repo,
+            conversation.id,
+            query,
+            history,
+            focus,
+            deep=req.deep,
+            fresh=req.regenerate,
+        )
+    )
+
+
+def _drop_last_answer(state: AppState, conversation_id: str) -> str:
+    """Remove the conversation's last answer and return the question it answered."""
+    messages = state.metadata.list_messages(conversation_id)
+    if messages and messages[-1].role == "assistant":
+        state.metadata.delete_message(messages[-1].id)
+        messages = messages[:-1]
+    if not messages or messages[-1].role != "user":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "There is no question to answer again")
+    return messages[-1].content
+
+
+def _history_before_last(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
+    """The answered turns before the conversation's last question."""
+    messages = state.metadata.list_messages(conversation_id)
+    return _turns(messages[:-1])
 
 
 def _history(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
     """Earlier answered turns of the conversation as ``(question, answer)``, oldest first."""
+    return _turns(state.metadata.list_messages(conversation_id))
+
+
+def _turns(messages: list[Message]) -> list[tuple[str, str]]:
     turns: list[tuple[str, str]] = []
     question: str | None = None
-    for message in state.metadata.list_messages(conversation_id):
+    for message in messages:
         if message.role == "user":
             question = message.content
         elif question is not None and message.content and not message.meta.get("error"):
@@ -88,6 +131,8 @@ def _conversation_for(state: AppState, repo: RepoRecord, req: AskRequest) -> Con
         if conversation is None or conversation.repo_id != repo.id:
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Conversation not found")
         return conversation
+    if req.regenerate:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "regenerate needs a conversation_id")
     title = " ".join(req.query.split())[:80]
     return state.metadata.create_conversation(str(uuid.uuid4()), repo.id, title)
 
@@ -99,13 +144,21 @@ async def _recorded(
     query: str,
     history: list[tuple[str, str]],
     focus: Focus | None = None,
+    *,
+    deep: bool = False,
+    fresh: bool = False,
 ) -> AsyncIterator[dict[str, str]]:
     """Stream the answer, then save it with its citations and grounding."""
     yield sse("conversation", {"id": conversation_id})
     text: list[str] = []
     meta: dict[str, Any] = {"citations": []}
+    if deep:
+        meta["deep"] = True
+    saved = False
     try:
-        async for event in answer_events(state, repo, query, history=history, focus=focus):
+        async for event in answer_events(
+            state, repo, query, history=history, focus=focus, deep=deep, fresh=fresh
+        ):
             kind, data = event["event"], json.loads(event["data"])
             if kind == "token":
                 text.append(data["text"])
@@ -113,9 +166,17 @@ async def _recorded(
                 meta["citations"].append(data)
             elif kind in ("grounding", "error", "usage", "notice"):
                 meta[kind] = data
+            elif kind == "status" and "excerpts" in data:
+                meta["read"] = {"excerpts": data["excerpts"], "files": data.get("files")}
             yield event
+        message = state.metadata.add_message(
+            conversation_id, "assistant", "".join(text).strip(), meta
+        )
+        saved = True
+        yield sse("message", {"id": message.id})
     finally:
         # Also runs when the client disconnects mid-answer; mark what was cut short.
-        if "grounding" not in meta and "error" not in meta:
-            meta["incomplete"] = True
-        state.metadata.add_message(conversation_id, "assistant", "".join(text).strip(), meta)
+        if not saved:
+            if "grounding" not in meta and "error" not in meta:
+                meta["incomplete"] = True
+            state.metadata.add_message(conversation_id, "assistant", "".join(text).strip(), meta)

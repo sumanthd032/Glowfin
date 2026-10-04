@@ -574,15 +574,9 @@ def serve(
 def _configured_models() -> list[ModelSpec]:
     """The models the current configuration uses: embedder, rerankers, NLI checker."""
     from glowfin.config import get_config
-    from glowfin.models import NLI, resolve
+    from glowfin.models import configured_models
 
-    config = get_config()
-    rerankers = [config.retrieval.reranker, config.retrieval.precise_reranker]
-    return [
-        resolve(config.index.embedding_model, "embedder"),
-        *(resolve(name, "cross-encoder") for name in rerankers if name),
-        NLI,
-    ]
+    return configured_models(get_config())
 
 
 def _ensure_models() -> None:

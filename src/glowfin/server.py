@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from glowfin import __version__
-from glowfin.api import ask, conversations, drift, repos
+from glowfin.api import ask, code, conversations, drift, repos, settings
 from glowfin.api.engine import AppState, build_state
 from glowfin.api.security import AccessGuard, is_loopback
 from glowfin.config import Config, get_config
@@ -53,7 +53,7 @@ def create_app(
             CORSMiddleware,
             allow_origins=config.server.allowed_origins,
             allow_credentials=True,
-            allow_methods=["GET", "POST", "DELETE"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
             allow_headers=["Content-Type", "Authorization", "Accept"],
         )
     token = config.api_token.get_secret_value() if config.api_token else None
@@ -68,6 +68,8 @@ def create_app(
     app.include_router(ask.router)
     app.include_router(drift.router)
     app.include_router(conversations.router)
+    app.include_router(code.router)
+    app.include_router(settings.router)
 
     _mount_frontend(app)
     return app

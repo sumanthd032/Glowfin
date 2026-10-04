@@ -1,0 +1,177 @@
+"""End-to-end tests for the API the web app uses beyond asking: code excerpts, file search,
+suggestions, fact-checks, settings, usage, conversations (search, rename, export, feedback)
+and regenerate."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+import httpx
+import pytest
+
+import glowfin.config as config_module
+from glowfin.server import create_app
+from tests.e2e.conftest import collect_sse, index_demo, make_state
+
+_GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."
+
+
+def client_for(app: object) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost")
+
+
+@pytest.fixture(autouse=True)
+def _no_project_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config_module, "_TOML_CANDIDATES", (tmp_path / ".glowfin.toml",))
+    for var in ("GROQ_API_KEY", "GLOWFIN_LLM_BACKEND", "GLOWFIN_LLM_MODEL", "GLOWFIN_LLM_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
+async def test_file_excerpt_with_context_and_links(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    demo = tmp_path / "demo"
+    subprocess.run(["git", "init", "-q", str(demo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(demo), "remote", "add", "origin", "git@github.com:o/demo.git"],
+        check=True,
+    )
+    state.metadata.upsert_repo(repo_id, "demo", str(demo), status="ready", head_sha="abc123")
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.get(
+            f"/api/repos/{repo_id}/file", params={"path": "router.py", "start": 5, "context": 2}
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert (body["first"], body["start"], body["end"]) == (3, 5, 5)
+        assert body["lines"][2] == "def resolve(path):"
+        assert body["language"] == "python"
+        assert body["links"]["permalink"] == "https://github.com/o/demo/blob/abc123/router.py#L5"
+        assert body["links"]["editor"].startswith("vscode://file")
+
+        for bad in ("../outside.txt", "/etc/passwd", ".git/config", "missing.py"):
+            resp = await client.get(f"/api/repos/{repo_id}/file", params={"path": bad})
+            assert resp.status_code == 404, bad
+        resp = await client.get(
+            f"/api/repos/{repo_id}/file", params={"path": "router.py", "start": 99}
+        )
+        assert resp.status_code == 416
+
+
+async def test_file_search_and_suggestions(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        files = (await client.get(f"/api/repos/{repo_id}/files", params={"q": "rout"})).json()
+        assert [f["path"] for f in files] == ["router.py"]
+        resp = await client.get(f"/api/repos/{repo_id}/suggestions")
+    assert resp.status_code == 200
+    for item in resp.json():
+        assert item["prompt"] and item["title"]
+
+
+async def test_check_a_statement(tmp_path: Path) -> None:
+    state = make_state(tmp_path, "[]")
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.post(
+            f"/api/repos/{repo_id}/check", json={"text": "Call `handle_routes()` to route."}
+        )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "stale"
+    assert body["suggestion"] == "handle_route"
+
+
+async def test_settings_save_apply_and_never_leak_keys(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    async with client_for(create_app(state=state)) as client:
+        before = (await client.get("/api/settings")).json()
+        assert before["keys"]["groq"]["set"] is False
+        assert before["llm_ready"] is False
+
+        resp = await client.put(
+            "/api/settings",
+            json={
+                "generation": {"llm_model": "openai/gpt-oss-20b", "daily_token_budget": 50000},
+                "editor": "zed",
+                "api_key": "gsk_not_shown",
+            },
+        )
+        assert resp.status_code == 200, resp.text
+        after = resp.json()
+        assert "gsk_not_shown" not in resp.text
+        assert after["keys"]["groq"] == {"variable": "GROQ_API_KEY", "set": True, "source": "saved"}
+        assert after["generation"]["llm_model"] == "openai/gpt-oss-20b"
+        assert after["ui"]["editor"] == "zed"
+        assert after["llm_ready"] is True
+        # Applied to the running server without a restart.
+        assert state.config.generation.daily_token_budget == 50000
+
+        bad = await client.put("/api/settings", json={"generation": {"llm_backend": "nope"}})
+        assert bad.status_code == 422
+        usage = (await client.get("/api/usage")).json()
+        assert usage["budget"] == 50000 and usage["billed_tokens"] == 0
+
+
+async def test_conversations_search_rename_export_feedback_regenerate(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": "how does routing work"}
+        )
+        conversation_id = events[0][1]["id"]
+        message_id = events[-1][1]["id"]
+        base = f"/api/repos/{repo_id}/conversations"
+
+        assert [c["id"] for c in (await client.get(base, params={"q": "dispatches"})).json()] == [
+            conversation_id
+        ]
+        assert (await client.get(base, params={"q": "nothing like this"})).json() == []
+
+        renamed = await client.patch(f"{base}/{conversation_id}", json={"title": "Routing"})
+        assert renamed.json()["title"] == "Routing"
+
+        rated = await client.post(
+            f"{base}/{conversation_id}/messages/{message_id}/feedback", json={"rating": "down"}
+        )
+        assert rated.json()["meta"]["feedback"]["rating"] == "down"
+
+        export = await client.get(f"{base}/{conversation_id}/export")
+        assert export.headers["content-type"].startswith("text/markdown")
+        assert "# Routing" in export.text and "**Question:** how does routing work" in export.text
+
+        again = await collect_sse(
+            client,
+            "POST",
+            f"/api/repos/{repo_id}/ask",
+            json={"query": "ignored", "conversation_id": conversation_id, "regenerate": True},
+        )
+        assert "token" in [e for e, _ in again]
+        # The new answer replaced the old one; the cache was bypassed.
+        assert next(d for e, d in again if e == "done")["cached"] is False
+        messages = (await client.get(f"{base}/{conversation_id}")).json()["messages"]
+        assert [m["role"] for m in messages] == ["user", "assistant"]
+        assert messages[1]["id"] != message_id
+
+
+async def test_deep_search_and_reindex(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _GROUNDED)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(
+            client,
+            "POST",
+            f"/api/repos/{repo_id}/ask",
+            json={"query": "how does routing work", "deep": True},
+        )
+        assert "grounding" in [e for e, _ in events]
+        resp = await client.post(f"/api/repos/{repo_id}/reindex")
+        assert resp.status_code == 202
+        final = await collect_sse(client, "GET", f"/api/repos/{repo_id}/index")
+        assert final[-1][1]["stage"] == "done"
+        repo = (await client.get(f"/api/repos/{repo_id}")).json()
+    assert repo["status"] == "ready" and repo["progress"] is None

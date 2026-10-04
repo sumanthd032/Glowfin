@@ -51,7 +51,9 @@ async def test_ask_streams_grounded_answer(tmp_path: Path) -> None:
     assert "token" in kinds
     assert "citation" in kinds
     assert "grounding" in kinds
-    assert kinds[-1] == "done"
+    # The saved answer's id follows `done`, so the app can rate it straight away.
+    assert kinds[-2:] == ["done", "message"]
+    assert isinstance(events[-1][1]["id"], int)
 
     # The streamed tokens reconstruct the answer.
     text = "".join(d["text"] for e, d in events if e == "token")

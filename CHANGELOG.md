@@ -88,8 +88,19 @@ still read when the new names are absent.
 - The drift report page streams progress, filters findings by check and file, and lets you
   dismiss and restore findings.
 - `[drift] max_llm_statements` caps the statements one drift run sends to the LLM.
+- Settings without editing files: `PUT /api/settings` saves the LLM backend, model, endpoint,
+  daily budget, editor and API keys (keys go to `~/.glowfin/credentials.env`, readable only by
+  you, and are never sent back); `GLOWFIN_CONFIG_DIR` moves these files.
+- API for the app: code excerpts with "open in editor" links and permalinks to the indexed
+  commit, file search, suggested questions from the repo map, fact-checks
+  (`POST /api/repos/{id}/check`), token usage, model downloads with progress, re-indexing, and
+  conversation search, rename, Markdown export and answer feedback.
+- `"deep": true` on `/ask` searches wider and reads twice as much code; `"regenerate": true`
+  answers a conversation's last question again.
 
 ### Changed
+- A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project
+  file winning key by key; before, only the first file found was used.
 - Re-indexing is incremental: only files whose content changed are parsed and embedded, and
   the chunks of changed and deleted files are replaced. Unchanged repositories re-index in
   seconds. Indexes built by earlier versions are rebuilt once (`glowfin index <path>`).

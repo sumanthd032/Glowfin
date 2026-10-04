@@ -8,6 +8,19 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _isolated_user_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[None]:
+    """Keep the developer's own ~/.glowfin/config.toml and saved keys out of every test."""
+    from glowfin.config import get_config
+
+    mp = pytest.MonkeyPatch()
+    mp.setenv("GLOWFIN_CONFIG_DIR", str(tmp_path_factory.mktemp("user-config")))
+    get_config.cache_clear()
+    yield
+    mp.undo()
+    get_config.cache_clear()
+
+
 @pytest.fixture
 def temp_repo(tmp_path: Path) -> Path:
     """Create a tiny fake repository tree on disk and return its root.

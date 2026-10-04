@@ -11,6 +11,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Iterable
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from glowfin.models.onnx import OnnxCrossEncoder, OnnxEmbedder, create_session, load_tokenizer
 from glowfin.models.registry import (
@@ -26,6 +27,9 @@ from glowfin.models.registry import (
 from glowfin.models.store import ModelNotAvailableError, download, is_cached, locate
 from glowfin.utils.logger import get_logger
 
+if TYPE_CHECKING:
+    from glowfin.config import Config
+
 logger = get_logger("models")
 
 __all__ = [
@@ -38,6 +42,7 @@ __all__ = [
     "ModelSpec",
     "OnnxCrossEncoder",
     "OnnxEmbedder",
+    "configured_models",
     "download",
     "embedder_fingerprint",
     "fingerprint",
@@ -47,6 +52,17 @@ __all__ = [
     "preload",
     "resolve",
 ]
+
+
+def configured_models(config: Config) -> list[ModelSpec]:
+    """The models ``config`` uses: embedder, rerankers and the NLI checker."""
+    rerankers = [config.retrieval.reranker, config.retrieval.precise_reranker]
+    return [
+        resolve(config.index.embedding_model, "embedder"),
+        *(resolve(name, "cross-encoder") for name in rerankers if name),
+        NLI,
+    ]
+
 
 # One lock per model, so a background preload and a foreground request never load it twice.
 _LOCKS: dict[str, threading.Lock] = {}

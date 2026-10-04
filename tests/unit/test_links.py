@@ -1,0 +1,54 @@
+"""Tests for permalinks and editor links."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from glowfin.generation.export import link_citations
+from glowfin.utils.links import Forge, editor_url, forge_kind, permalink, web_url_from_remote
+
+
+@pytest.mark.parametrize(
+    ("remote", "web"),
+    [
+        ("git@github.com:owner/repo.git", "https://github.com/owner/repo"),
+        ("https://github.com/owner/repo.git", "https://github.com/owner/repo"),
+        ("https://user:token@gitlab.com/group/sub/repo", "https://gitlab.com/group/sub/repo"),
+        ("ssh://git@bitbucket.org:22/team/repo.git", "https://bitbucket.org/team/repo"),
+        ("/srv/git/repo.git", None),
+        ("", None),
+    ],
+)
+def test_web_url_from_remote(remote: str, web: str | None) -> None:
+    assert web_url_from_remote(remote) == web
+
+
+def test_permalinks_per_forge() -> None:
+    gh = Forge("https://github.com/o/r", forge_kind("https://github.com/o/r"))
+    assert (
+        permalink(gh, "abc", "src/a b.py", 3, 5)
+        == "https://github.com/o/r/blob/abc/src/a%20b.py#L3-L5"
+    )
+    assert permalink(gh, "abc", "a.py", 3) == "https://github.com/o/r/blob/abc/a.py#L3"
+    gl = Forge("https://gitlab.com/g/r", "gitlab")
+    assert permalink(gl, "abc", "a.py", 3, 5) == "https://gitlab.com/g/r/-/blob/abc/a.py#L3-5"
+    bb = Forge("https://bitbucket.org/t/r", "bitbucket")
+    assert permalink(bb, "abc", "a.py", 3, 5) == "https://bitbucket.org/t/r/src/abc/a.py#lines-3:5"
+
+
+def test_editor_urls(tmp_path: Path) -> None:
+    file = tmp_path / "x.py"
+    assert editor_url("vscode", file, 7) == f"vscode://file{file.resolve().as_posix()}:7"
+    assert editor_url("idea", file, 7).endswith("&line=7")  # type: ignore[union-attr]
+    assert editor_url("none", file, 7) is None
+
+
+def test_citations_become_links() -> None:
+    forge = Forge("https://github.com/o/r", "github")
+    text = "It resolves the path [router.py:1-2] and strips it [router.py:5]."
+    linked = link_citations(text, forge, "abc")
+    assert "[router.py:1-2](https://github.com/o/r/blob/abc/router.py#L1-L2)" in linked
+    assert "[router.py:5](https://github.com/o/r/blob/abc/router.py#L5)" in linked
+    assert link_citations(text, None, "abc") == text

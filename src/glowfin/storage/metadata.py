@@ -429,6 +429,56 @@ class MetadataStore:
             for row in rows
         ]
 
+    def search_conversations(self, repo_id: str, text: str) -> list[Conversation]:
+        """Conversations whose title or any message contains ``text`` (case-insensitive)."""
+        pattern = "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT * FROM conversations c WHERE c.repo_id=? AND (c.title LIKE ? ESCAPE '\\' "
+                "OR EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id=c.id "
+                "AND m.content LIKE ? ESCAPE '\\')) ORDER BY c.updated_at DESC",
+                (repo_id, pattern, pattern),
+            ).fetchall()
+        return [self._to_conversation(row) for row in rows]
+
+    def rename_conversation(self, conversation_id: str, title: str) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute(
+                "UPDATE conversations SET title=? WHERE id=?", (title, conversation_id)
+            )
+        return cur.rowcount > 0
+
+    def get_message(self, message_id: int) -> Message | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT * FROM messages WHERE id=?", (message_id,)).fetchone()
+        if row is None:
+            return None
+        return Message(
+            id=row["id"],
+            conversation_id=row["conversation_id"],
+            role=row["role"],
+            content=row["content"],
+            meta=json.loads(row["meta"]),
+            created_at=row["created_at"],
+        )
+
+    def update_message_meta(self, message_id: int, updates: dict[str, Any]) -> Message | None:
+        """Merge ``updates`` into a message's metadata (a ``None`` value removes the key)."""
+        message = self.get_message(message_id)
+        if message is None:
+            return None
+        meta = {**message.meta, **updates}
+        meta = {k: v for k, v in meta.items() if v is not None}
+        with self._connect() as conn:
+            conn.execute("UPDATE messages SET meta=? WHERE id=?", (json.dumps(meta), message_id))
+        message.meta = meta
+        return message
+
+    def delete_message(self, message_id: int) -> bool:
+        with self._connect() as conn:
+            cur = conn.execute("DELETE FROM messages WHERE id=?", (message_id,))
+        return cur.rowcount > 0
+
     # --- files ---------------------------------------------------------------
     # --- LLM usage ---------------------------------------------------------------------------
 

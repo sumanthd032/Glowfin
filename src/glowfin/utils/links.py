@@ -1,0 +1,110 @@
+"""Links to code: permalinks on the repository's forge and "open in editor" URLs.
+
+A permalink points at the indexed commit, so it shows the exact lines an answer cites even
+after the branch moves on. Editor links use each editor's URL scheme with the file's absolute
+path on this machine.
+"""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from urllib.parse import quote
+
+_SCP_RE = re.compile(r"^(?:[\w.-]+@)?([\w.-]+):(?!//)(.+)$")  # git@github.com:owner/repo.git
+
+
+@dataclass(frozen=True)
+class Forge:
+    """Where a repository is hosted: its web URL and the kind of forge (for link formats)."""
+
+    web_url: str
+    kind: str  # "github" | "gitlab" | "bitbucket" | "other"
+
+
+def web_url_from_remote(remote: str) -> str | None:
+    """The browsable https URL for a git remote URL, or ``None`` if it isn't a web host."""
+    remote = remote.strip()
+    if not remote:
+        return None
+    if remote.startswith(("https://", "http://", "ssh://", "git://")):
+        rest = remote.split("://", 1)[1]
+        host_path = rest.split("@", 1)[-1]  # drop user[:token]@
+        host, _, path = host_path.partition("/")
+        host = host.split(":", 1)[0]  # drop :port (ssh ports aren't the web port)
+    else:
+        match = _SCP_RE.match(remote)
+        if not match:
+            return None
+        host, path = match.group(1), match.group(2)
+    path = path.strip("/").removesuffix(".git")
+    if not host or not path or "." not in host:
+        return None
+    return f"https://{host}/{path}"
+
+
+def forge_kind(web_url: str) -> str:
+    host = web_url.split("://", 1)[-1].split("/", 1)[0].lower()
+    if host == "github.com" or host.startswith("github."):
+        return "github"
+    if "gitlab" in host:
+        return "gitlab"
+    if "bitbucket" in host:
+        return "bitbucket"
+    return "other"
+
+
+@lru_cache(maxsize=256)
+def forge_for(source: str) -> Forge | None:
+    """The forge of the checkout at ``source`` (from its ``origin`` remote), if any."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", source, "config", "--get", "remote.origin.url"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    web = web_url_from_remote(result.stdout) if result.returncode == 0 else None
+    return Forge(web, forge_kind(web)) if web else None
+
+
+def permalink(forge: Forge, commit: str, path: str, start: int, end: int | None = None) -> str:
+    """A link to ``path`` lines ``start``-``end`` at ``commit``."""
+    end = end or start
+    file = quote(path)
+    if forge.kind == "gitlab":
+        lines = f"L{start}" if end == start else f"L{start}-{end}"
+        return f"{forge.web_url}/-/blob/{commit}/{file}#{lines}"
+    if forge.kind == "bitbucket":
+        lines = f"lines-{start}" if end == start else f"lines-{start}:{end}"
+        return f"{forge.web_url}/src/{commit}/{file}#{lines}"
+    lines = f"L{start}" if end == start else f"L{start}-L{end}"
+    return f"{forge.web_url}/blob/{commit}/{file}#{lines}"
+
+
+_EDITOR_SCHEMES = {
+    "vscode": "vscode://file{path}:{line}",
+    "cursor": "cursor://file{path}:{line}",
+    "windsurf": "windsurf://file{path}:{line}",
+    "zed": "zed://file{path}:{line}",
+    "idea": "idea://open?file={path}&line={line}",
+    "pycharm": "pycharm://open?file={path}&line={line}",
+    "sublime": "subl://open?url=file://{path}&line={line}",
+}
+
+
+def editor_url(editor: str, file: Path, line: int = 1) -> str | None:
+    """A URL that opens ``file`` at ``line`` in ``editor``, or ``None`` for ``"none"``."""
+    template = _EDITOR_SCHEMES.get(editor)
+    if template is None:
+        return None
+    path = quote(file.resolve().as_posix(), safe="/:")
+    if not path.startswith("/"):  # Windows drive paths: vscode://file/C:/...
+        path = "/" + path
+    return template.format(path=path, line=max(line, 1))

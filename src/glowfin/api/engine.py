@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from glowfin.config import Config, get_config
+from glowfin.config import Config, RetrievalConfig, get_config
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.reporter import DriftReporter
 from glowfin.drift.runner import check_statements, detect_drift
@@ -86,6 +86,8 @@ class AppState:
     llm_factory: LLMFactory
     precise_reranker: CrossEncoderReranker | None = None
     index_queues: dict[str, asyncio.Queue[dict[str, Any]]] = field(default_factory=dict)
+    # repo id -> latest progress event while it is being indexed (for the repo list).
+    index_progress: dict[str, dict[str, Any]] = field(default_factory=dict)
     # repo id -> (symbols.db modification time, loaded table); reloaded after a re-index.
     _symbols: dict[str, tuple[float, SymbolTable]] = field(default_factory=dict)
 
@@ -107,14 +109,17 @@ class AppState:
         return cached[1]
 
     def build_retriever(
-        self, repo_id: str, llm_client: BaseLLMClient | None = None
+        self,
+        repo_id: str,
+        llm_client: BaseLLMClient | None = None,
+        config: Config | None = None,
     ) -> HybridRetriever:
         return HybridRetriever(
             store=ChunkStore(repo_id, self.data_dir),
             embedder=self.embedder,
             symbols=self.symbol_table(repo_id),
             llm_client=llm_client,
-            config=self.config,
+            config=config or self.config,
         )
 
 
@@ -139,17 +144,17 @@ def build_state(
             config.retrieval.precise_reranker, max_chars=PRECISE_RERANK_CHARS
         )
     scorer = scorer or GroundingScorer()
-    llm_factory = llm_factory or (lambda: create_llm_client(config))
-    return AppState(
+    state = AppState(
         config=config,
         metadata=MetadataStore(config.data_dir),
         pipeline=IndexingPipeline(data_dir=config.data_dir, config=config, embedder=embedder),
         embedder=embedder,
         reranker=reranker,
         scorer=scorer,
-        llm_factory=llm_factory,
+        llm_factory=llm_factory or (lambda: create_llm_client(state.config)),
         precise_reranker=precise_reranker,
     )
+    return state
 
 
 def _match_symbol(
@@ -300,17 +305,20 @@ async def retrieve_context(
     query: str,
     llm: BaseLLMClient | None = None,
     focus: Focus | None = None,
+    deep: bool = False,
 ) -> RetrievedContext:
     """Find the code that answers ``query``: hybrid search, rerank, graph expansion, budget.
 
     ``ask`` and the retrieval benchmark both go through here, so the benchmark measures exactly
     what users get. ``llm`` enables query expansion (HyDE); without it no tokens are spent.
     With ``focus``, the definition at that line (and the code it calls and is called by) comes
-    first, whatever the search ranks.
+    first, whatever the search ranks. ``deep`` searches wider and reads twice as much code
+    (about twice the tokens).
     """
-    retrieval = state.config.retrieval
+    retrieval = deepened(state.config.retrieval) if deep else state.config.retrieval
+    config = state.config.model_copy(update={"retrieval": retrieval}) if deep else state.config
     plan = plan_query(query)
-    retriever = state.build_retriever(repo_id, llm_client=llm)
+    retriever = state.build_retriever(repo_id, llm_client=llm, config=config)
     candidates = await retriever.retrieve(query, top_k=retrieval.top_k_dense, plan=plan)
     pool = list(candidates)
     if candidates and retrieval.graph_expansion_hops > 0 and retriever.symbols is not None:
@@ -320,7 +328,7 @@ async def retrieve_context(
         pool = _merge_unique(await asyncio.to_thread(_overview_chunks, state, repo_id), pool)
     chunks: list[IndexChunk] = []
     if pool:
-        chunks = await asyncio.to_thread(_rerank, state, query, pool, plan)
+        chunks = await asyncio.to_thread(_rerank, state, query, pool, plan, retrieval)
     if focus is not None:
         _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
         chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
@@ -341,15 +349,33 @@ SUPPORTING_CAP = 2
 PRECISE_RERANK_CHARS = 1000
 
 
+def deepened(retrieval: RetrievalConfig) -> RetrievalConfig:
+    """Settings for a deep search: twice the candidates, neighbours, and code for the LLM."""
+    return retrieval.model_copy(
+        update={
+            "top_k_dense": retrieval.top_k_dense * 2,
+            "top_k_bm25": retrieval.top_k_bm25 * 2,
+            "top_k_rerank": retrieval.top_k_rerank * 2,
+            "precise_rerank_top": retrieval.precise_rerank_top * 2,
+            "graph_expansion_hops": max(retrieval.graph_expansion_hops, 1),
+            "max_context_tokens": retrieval.max_context_tokens * 2,
+        }
+    )
+
+
 def _rerank(
-    state: AppState, query: str, pool: list[IndexChunk], plan: QueryPlan
+    state: AppState,
+    query: str,
+    pool: list[IndexChunk],
+    plan: QueryPlan,
+    retrieval: RetrievalConfig | None = None,
 ) -> list[IndexChunk]:
     """Order ``pool`` for ``query`` and keep the best ``top_k_rerank``.
 
     The fast reranker scores everything; the precise one, when configured, re-scores the best
     few. Both scores get the question's prior for each kind of chunk.
     """
-    retrieval = state.config.retrieval
+    retrieval = retrieval or state.config.retrieval
     ranked = _by_prior(state.reranker.rerank_with_scores(query, pool, len(pool)), plan)
     if state.precise_reranker is not None:
         head, tail = ranked[: retrieval.precise_rerank_top], ranked[retrieval.precise_rerank_top :]
@@ -455,6 +481,8 @@ async def answer_events(
     *,
     history: list[tuple[str, str]] | None = None,
     focus: Focus | None = None,
+    deep: bool = False,
+    fresh: bool = False,
 ) -> AsyncIterator[dict[str, str]]:
     """Yield SSE events answering ``query`` against ``repo``.
 
@@ -462,7 +490,9 @@ async def answer_events(
     a ``token`` (with its ``citation`` events) as soon as it passes verification; ``grounding``
     scores the verified answer per sentence; ``usage`` reports the tokens it cost; ``done`` ends
     the stream. ``notice`` and ``error`` explain anything that went differently. ``history``
-    holds earlier ``(question, answer)`` turns of the conversation, oldest first.
+    holds earlier ``(question, answer)`` turns of the conversation, oldest first. ``deep``
+    searches wider (see :func:`retrieve_context`); ``fresh`` asks the LLM again even when the
+    same question with the same code was answered before (regenerate).
     """
     yield sse("status", {"stage": "searching", "message": "Searching the code"})
     problem = index_problem(state, repo)
@@ -490,7 +520,7 @@ async def answer_events(
         return
 
     searched = search_query(query, history)
-    context = await retrieve_context(state, repo.id, searched, focus=focus)
+    context = await retrieve_context(state, repo.id, searched, focus=focus, deep=deep)
     if not context.chunks:
         yield sse(
             "error",
@@ -521,7 +551,7 @@ async def answer_events(
     while attempt < attempts:
         attempt += 1
         stream = SentenceStream(excerpts, validator, [e.span for e in excerpts])
-        if attempt == 1 and (cached_answer := cache.get(cache_key)) is not None:
+        if attempt == 1 and not fresh and (cached_answer := cache.get(cache_key)) is not None:
             for sentence in cached_answer:
                 stream.kept.append(sentence)
                 for event in _sentence_events(sentence, context.chunks, symbols, emitted_citations):
@@ -557,7 +587,9 @@ async def answer_events(
                     "status",
                     {"stage": "searching", "message": f"Looking for {', '.join(names)}"},
                 )
-                retry = await retrieve_context(state, repo.id, f"{searched} {' '.join(names)}")
+                retry = await retrieve_context(
+                    state, repo.id, f"{searched} {' '.join(names)}", deep=deep
+                )
                 known = {c.chunk_id for c in context.chunks}
                 if retry.chunks and not {c.chunk_id for c in retry.chunks} <= known:
                     context = retry
