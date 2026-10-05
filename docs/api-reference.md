@@ -108,6 +108,7 @@ Every question and answer is saved per repository.
 |---|---|
 | `GET /api/repos/{id}/file?path=&start=&end=&context=8` | Lines `start`-`end` of a file with `context` lines around them: `{path, language, start, end, first, total_lines, lines, links: {editor, permalink}}`. Paths outside the checkout, and `.git`, are `404`; a start past the end is `416`. |
 | `GET /api/repos/{id}/files?q=` | Indexed files whose path contains every word of `q`. |
+| `GET /api/repos/{id}/symbols?q=` | Definitions whose name contains `q` (exact names first): `[{name, kind, file, start, end, signature}]`. Pass one as `focus` to `/ask` to ask about it. |
 | `GET /api/repos/{id}/suggestions` | Starter questions about the most central definitions (from the repo map; no LLM). |
 | `POST /api/repos/{id}/check` | Fact-check a statement: `{"text": "..."}`. Returns a [drift finding](#drift); `503` if only an unavailable LLM could settle it. |
 

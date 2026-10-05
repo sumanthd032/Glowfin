@@ -38,9 +38,7 @@ async def test_secrets_are_masked_for_hosted_backends_only(
     repo = tmp_path / "svc"
     repo.mkdir()
     (repo / "client.py").write_text(
-        "def make_client():\n"
-        f'    api_key = "{KEY}"\n'
-        "    return Client(api_key=api_key)\n",
+        f'def make_client():\n    api_key = "{KEY}"\n    return Client(api_key=api_key)\n',
         encoding="utf-8",
     )
     llm = CapturingLLM(ANSWER)

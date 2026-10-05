@@ -92,7 +92,7 @@ async def test_ask_llm_rate_limited_emits_clean_error(tmp_path: Path) -> None:
     state = make_state(tmp_path, _GROUNDED)
     repo_id = index_demo(state, tmp_path)
 
-    class _RateLimit(Exception):
+    class _RateLimitError(Exception):
         status_code = 429
 
     class RateLimitedLLM(BaseLLMClient):
@@ -100,7 +100,7 @@ async def test_ask_llm_rate_limited_emits_clean_error(tmp_path: Path) -> None:
             super().__init__("fake")
 
         async def stream(self, messages, system=None):  # type: ignore[no-untyped-def]
-            raise _RateLimit("rate limit reached")
+            raise _RateLimitError("rate limit reached")
             yield ""  # unreachable; makes this an async generator
 
     state.llm_factory = lambda: RateLimitedLLM()
@@ -159,9 +159,7 @@ async def _ask(
     state.llm_factory = lambda: llm  # type: ignore[assignment]
     repo_id = index_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
-        return await collect_sse(
-            client, "POST", f"/api/repos/{repo_id}/ask", json={"query": query}
-        )
+        return await collect_sse(client, "POST", f"/api/repos/{repo_id}/ask", json={"query": query})
 
 
 def _text(events: list[tuple[str, dict]]) -> str:

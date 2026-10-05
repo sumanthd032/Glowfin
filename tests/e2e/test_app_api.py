@@ -66,6 +66,9 @@ async def test_file_search_and_suggestions(tmp_path: Path) -> None:
     async with client_for(create_app(state=state)) as client:
         files = (await client.get(f"/api/repos/{repo_id}/files", params={"q": "rout"})).json()
         assert [f["path"] for f in files] == ["router.py"]
+        defs = (await client.get(f"/api/repos/{repo_id}/symbols", params={"q": "resolve"})).json()
+        assert defs[0]["name"] == "resolve" and defs[0]["file"] == "router.py"
+        assert defs[0]["start"] <= defs[0]["end"]
         resp = await client.get(f"/api/repos/{repo_id}/suggestions")
     assert resp.status_code == 200
     for item in resp.json():

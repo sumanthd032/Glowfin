@@ -1,8 +1,6 @@
 // Server-Sent-Events over fetch. EventSource only supports GET without a body, but /ask is a
 // POST with a JSON payload, so we stream the response body ourselves and parse SSE frames. The
-// same helper drives both the ask stream (POST) and the index/drift progress streams (GET).
-
-import { useEffect, useRef } from "react";
+// same helper drives the ask stream, the drift and model-download progress streams.
 
 export interface SSEFrame {
   event: string;
@@ -32,12 +30,18 @@ function parseFrame(raw: string): SSEFrame | null {
 }
 
 /** Stream an SSE endpoint, invoking `onEvent` for every frame until the stream closes. */
-export async function streamSSE(url: string, options: StreamOptions): Promise<void> {
+export async function streamSSE(
+  url: string,
+  options: StreamOptions,
+): Promise<void> {
   const { method = "GET", body, signal, onEvent } = options;
   const response = await fetch(url, {
     method,
     signal,
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "text/event-stream",
+    },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   if (!response.ok || !response.body) {
@@ -64,26 +68,4 @@ export async function streamSSE(url: string, options: StreamOptions): Promise<vo
       boundary = buffer.indexOf("\n\n");
     }
   }
-}
-
-/** Subscribe to a GET SSE endpoint for the component's lifetime (e.g. indexing progress). */
-export function useEventStream(
-  url: string | null,
-  onEvent: (frame: SSEFrame) => void,
-  enabled = true,
-): void {
-  const handler = useRef(onEvent);
-  handler.current = onEvent;
-
-  useEffect(() => {
-    if (!url || !enabled) return;
-    const controller = new AbortController();
-    streamSSE(url, {
-      signal: controller.signal,
-      onEvent: (frame) => handler.current(frame),
-    }).catch((error) => {
-      if (!controller.signal.aborted) console.error("SSE stream error:", error);
-    });
-    return () => controller.abort();
-  }, [url, enabled]);
 }

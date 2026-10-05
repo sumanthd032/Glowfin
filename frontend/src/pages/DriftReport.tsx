@@ -1,4 +1,4 @@
-// Drift Report page: runs a drift check with live progress (or loads the latest report), then
+// Doc drift page: runs a drift check with live progress (or loads the latest report), then
 // shows findings in tabs (needs attention / not settled / supported / dismissed), filterable by
 // the check that decided them and by documentation file. Findings can be dismissed and restored.
 
@@ -82,7 +82,7 @@ function RunProgress({
     : undefined;
   return (
     <div
-      className="mb-6 rounded-lg border border-border-subtle bg-muted/50 p-4 backdrop-blur-glass"
+      className="mb-6 rounded-lg border border-border-subtle bg-muted/50 p-4"
       role="status"
       aria-live="polite"
     >
@@ -248,7 +248,7 @@ export function DriftReport() {
 
   if (latest.isLoading) {
     return (
-      <div className="mx-auto max-w-4xl px-8 py-8">
+      <div className="mx-auto max-w-4xl px-4 pb-12 pt-2 sm:px-8">
         <div className="h-40 animate-pulse rounded-2xl bg-muted" />
       </div>
     );
@@ -263,10 +263,7 @@ export function DriftReport() {
 
   if (!report) {
     return (
-      <div className="mx-auto max-w-4xl px-8 py-8">
-        <h1 className="mb-6 text-xl font-medium text-text-primary">
-          Drift Report
-        </h1>
+      <div className="mx-auto max-w-4xl px-4 pb-12 pt-2 sm:px-8">
         {errorPanel}
         {running ? (
           <RunProgress
@@ -285,16 +282,18 @@ export function DriftReport() {
   );
 
   return (
-    <div className="mx-auto max-w-4xl px-8 py-8">
+    <div className="mx-auto max-w-4xl px-4 pb-12 pt-2 sm:px-8">
       <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-medium text-text-primary">
-            Drift Report
-          </h1>
+          <h2 className="text-lg font-medium text-text-primary">
+            Latest check
+          </h2>
           <p className="text-sm text-text-secondary">
             {repo?.name ?? report.repo} · {report.findings.length} findings
             {usage && usage.calls > 0
-              ? ` · ${(usage.prompt_tokens + usage.completion_tokens).toLocaleString()} tokens this run`
+              ? ` · ${(
+                  usage.prompt_tokens + usage.completion_tokens
+                ).toLocaleString()} tokens this run`
               : usage
                 ? " · no tokens used this run"
                 : ""}

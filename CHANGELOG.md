@@ -97,6 +97,16 @@ still read when the new names are absent.
   conversation search, rename, Markdown export and answer feedback.
 - `"deep": true` on `/ask` searches wider and reads twice as much code; `"regenerate": true`
   answers a conversation's last question again.
+- A new web app laid out like a chat app. Conversations live in a sidebar, grouped by date,
+  searchable (Ctrl K or ⌘K), renamable, exportable as Markdown and deletable. Answers stream
+  with their search and verification steps and per-sentence labels. Numbered citation pills
+  open the cited lines, highlighted, in a side panel with Open in editor, a permalink and "Ask
+  about". You can copy, regenerate and rate answers, turn on Deep search, focus a question on
+  one definition and fact-check a statement. There is also a first-run setup guide, a
+  repositories page with progress and time left, settings for the model, API keys, daily
+  budget, editor and local models, and keyboard shortcuts (press `?`). Old `/repos/{id}/chat`
+  and `/repos/{id}/drift` links redirect.
+- `GET /api/repos/{id}/symbols?q=` finds definitions by name.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project

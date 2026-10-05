@@ -79,7 +79,14 @@ async def test_groq_usage_field_and_reasoning_settings() -> None:
     client.effort = "low"
     completions = _install(
         client,
-        [_Stream([_chunk("ok"), _chunk(x_groq={"usage": {"prompt_tokens": 50, "completion_tokens": 5}})])],
+        [
+            _Stream(
+                [
+                    _chunk("ok"),
+                    _chunk(x_groq={"usage": {"prompt_tokens": 50, "completion_tokens": 5}}),
+                ]
+            )
+        ],
     )
     await client.complete([{"role": "user", "content": "hi"}], system="rules")
     request = completions.requests[0]
@@ -150,7 +157,9 @@ def test_llm_env_vars_override_the_generation_table(monkeypatch: pytest.MonkeyPa
 
 
 async def test_servers_that_reject_stream_usage_still_answer() -> None:
-    client = OpenAIClient("key", "local-model", base_url="http://localhost:1/v1", legacy_params=True)
+    client = OpenAIClient(
+        "key", "local-model", base_url="http://localhost:1/v1", legacy_params=True
+    )
     request = httpx.Request("POST", "http://localhost:1/v1/chat/completions")
     rejected = openai.BadRequestError(
         "Unrecognized request argument supplied: stream_options",

@@ -14,12 +14,18 @@ export interface Repo {
   error: string | null;
   created_at: string;
   updated_at: string;
+  /** Browsable URL of the `origin` remote, when it is a web host. */
+  web_url?: string | null;
+  forge?: "github" | "gitlab" | "bitbucket" | "other" | null;
+  /** Latest indexing event while the repo is being indexed. */
+  progress?: IndexProgressEvent | null;
 }
 
 export interface AddRepoRequest {
   name?: string;
   path?: string;
   url?: string;
+  ref?: string;
 }
 
 // --- Ask SSE events ----------------------------------------------------------
@@ -42,6 +48,7 @@ export interface SentenceCheck {
 export interface Grounding {
   score: number;
   verdict: GroundingVerdict;
+  below_threshold?: boolean;
   sentences?: SentenceCheck[];
 }
 
@@ -60,7 +67,16 @@ export type AskErrorType =
   | "llm_error"
   | "rate_limited"
   | "llm_unconfigured"
-  | "llm_model_unavailable";
+  | "llm_model_unavailable"
+  | "budget_exhausted"
+  | "reindex_required"
+  | "network"
+  | "request_failed";
+
+export interface AskError {
+  message: string;
+  type: AskErrorType;
+}
 
 export type AskEvent =
   | { event: "token"; data: { text: string } }
@@ -126,17 +142,179 @@ export interface DriftProgressEvent {
   total: number;
 }
 
-// --- Chat (client-side view model) -------------------------------------------
+// --- Conversations -------------------------------------------------------------
 
-export interface ChatMessage {
+export interface Conversation {
   id: string;
+  repo_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface MessageMeta {
+  citations?: Citation[];
+  grounding?: Grounding;
+  usage?: Usage;
+  error?: AskError;
+  notice?: { message: string };
+  read?: { excerpts: number; files: number | null };
+  feedback?: { rating: "up" | "down"; note?: string | null; at: string };
+  deep?: boolean;
+  incomplete?: boolean;
+  seconds?: number;
+}
+
+export interface StoredMessage {
+  id: number;
+  conversation_id: string;
   role: "user" | "assistant";
+  content: string;
+  meta: MessageMeta;
+  created_at: string;
+}
+
+export interface ConversationDetail extends Conversation {
+  messages: StoredMessage[];
+}
+
+/** One answer as the chat shows it, whether it is streaming in or was loaded from history. */
+export interface AnswerView {
   content: string;
   citations: Citation[];
   grounding: Grounding | null;
-  error: string | null;
+  usage: Usage | null;
+  error: AskError | null;
+  notice: string | null;
+  /** Progress messages seen so far ("Searching the code", "Reading 6 excerpts ..."). */
+  steps: string[];
+  read: { excerpts: number; files: number | null } | null;
   streaming: boolean;
-  status?: string | null; // latest progress message while the answer is on its way
-  notice?: string | null;
-  usage?: Usage | null;
+  incomplete: boolean;
+  deep: boolean;
+  seconds: number | null;
+  messageId: number | null;
+  feedback: "up" | "down" | null;
+}
+
+// --- Code ----------------------------------------------------------------------
+
+export interface CodeLinks {
+  editor: string | null;
+  permalink: string | null;
+}
+
+export interface FileExcerpt {
+  path: string;
+  language: string;
+  start: number;
+  end: number;
+  first: number;
+  total_lines: number;
+  lines: string[];
+  links: CodeLinks;
+}
+
+export interface FileHit {
+  path: string;
+  language: string;
+}
+
+/** A definition to focus a question on (from the symbol search). */
+export interface SymbolHit {
+  name: string;
+  kind: string;
+  file: string;
+  start: number;
+  end: number;
+  signature: string;
+}
+
+export interface Suggestion {
+  title: string;
+  detail: string;
+  prompt: string;
+}
+
+export interface Focus {
+  file: string;
+  line: number;
+}
+
+// --- Settings, usage, models ---------------------------------------------------
+
+export type LLMBackend =
+  | "groq"
+  | "anthropic"
+  | "openai"
+  | "openai-compatible"
+  | "ollama";
+export type EditorName =
+  | "vscode"
+  | "cursor"
+  | "windsurf"
+  | "zed"
+  | "idea"
+  | "pycharm"
+  | "sublime"
+  | "none";
+
+export interface KeyStatus {
+  variable: string;
+  set: boolean;
+  source: "environment" | "saved" | "config" | null;
+}
+
+export interface Settings {
+  generation: {
+    llm_backend: LLMBackend;
+    llm_model: string;
+    base_url: string | null;
+    fallback_model: string | null;
+    daily_token_budget: number;
+  };
+  ui: { editor: EditorName };
+  keys: Record<Exclude<LLMBackend, "ollama">, KeyStatus>;
+  /** "section.key" -> what sets it instead (an environment variable or the project file). */
+  locked: Record<string, string>;
+  files: { config: string; credentials: string };
+  llm_ready: boolean;
+}
+
+export interface SettingsChanges {
+  generation?: Partial<{
+    llm_backend: LLMBackend;
+    llm_model: string;
+    base_url: string;
+    daily_token_budget: number;
+  }>;
+  editor?: EditorName;
+  api_key?: string;
+  api_key_backend?: LLMBackend;
+}
+
+export interface UsageRow {
+  backend: string;
+  model: string;
+  prompt_tokens: number;
+  cached_tokens: number;
+  completion_tokens: number;
+  calls: number;
+}
+
+export interface UsageToday {
+  billed_tokens: number;
+  budget: number;
+  models: UsageRow[];
+}
+
+export interface ModelStatus {
+  name: string;
+  role: string;
+  ready: boolean;
+  bytes: number;
+}
+
+export interface CheckResult extends DriftFinding {
+  links?: CodeLinks;
 }

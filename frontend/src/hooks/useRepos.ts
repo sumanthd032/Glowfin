@@ -14,7 +14,9 @@ import type { AddRepoRequest, Repo } from "../lib/types";
 const REPOS_KEY = ["repos"] as const;
 
 function anyIndexing(repos: Repo[] | undefined): boolean {
-  return (repos ?? []).some((r) => r.status === "pending" || r.status === "indexing");
+  return (repos ?? []).some(
+    (r) => r.status === "pending" || r.status === "indexing",
+  );
 }
 
 export function useRepos(): UseQueryResult<Repo[]> {

@@ -10,6 +10,7 @@ place of its last answer.
 from __future__ import annotations
 
 import json
+import time
 import uuid
 from typing import TYPE_CHECKING, Any
 
@@ -150,6 +151,7 @@ async def _recorded(
 ) -> AsyncIterator[dict[str, str]]:
     """Stream the answer, then save it with its citations and grounding."""
     yield sse("conversation", {"id": conversation_id})
+    started = time.monotonic()
     text: list[str] = []
     meta: dict[str, Any] = {"citations": []}
     if deep:
@@ -169,6 +171,7 @@ async def _recorded(
             elif kind == "status" and "excerpts" in data:
                 meta["read"] = {"excerpts": data["excerpts"], "files": data.get("files")}
             yield event
+        meta["seconds"] = round(time.monotonic() - started, 1)
         message = state.metadata.add_message(
             conversation_id, "assistant", "".join(text).strip(), meta
         )

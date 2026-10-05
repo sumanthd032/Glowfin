@@ -6,24 +6,6 @@ export function cn(...inputs: ClassValue[]): string {
   return twMerge(clsx(inputs));
 }
 
-// Map tree-sitter / file-extension language names to the Observatory language colours.
-const LANGUAGE_COLORS: Record<string, string> = {
-  python: "var(--lang-py)",
-  typescript: "var(--lang-ts)",
-  javascript: "var(--lang-js)",
-  go: "var(--lang-go)",
-  rust: "var(--lang-rs)",
-  c: "var(--lang-c)",
-  cpp: "var(--lang-c)",
-  java: "var(--lang-java)",
-  markdown: "var(--lang-md)",
-};
-
-export function languageColor(language?: string | null): string {
-  if (!language) return "var(--text-secondary)";
-  return LANGUAGE_COLORS[language.toLowerCase()] ?? "var(--text-secondary)";
-}
-
 const EXTENSION_LANGUAGES: Record<string, string> = {
   py: "python",
   pyi: "python",
@@ -49,15 +31,6 @@ export function languageForFile(path: string): string {
   return EXTENSION_LANGUAGES[ext] ?? "text";
 }
 
-/** Deterministic hue (0-359) from a string, used for each repo's signature orb. */
-export function hashHue(value: string): number {
-  let hash = 0;
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash * 31 + value.charCodeAt(i)) >>> 0;
-  }
-  return hash % 360;
-}
-
 /** Compact relative time ("just now", "5m", "3h", "2d") from an ISO timestamp. */
 export function relativeTime(iso?: string | null): string {
   if (!iso) return "-";
@@ -73,7 +46,78 @@ export function relativeTime(iso?: string | null): string {
   return `${days}d`;
 }
 
-/** Short repo basename for display (strips trailing slashes and .git). */
-export function repoBasename(source: string): string {
-  return source.replace(/\/+$/, "").replace(/\.git$/, "").split("/").pop() ?? source;
+/** Which history group a conversation falls in, by when it was last active. */
+export function dateGroup(iso: string, now = new Date()): string {
+  const then = new Date(iso);
+  if (Number.isNaN(then.getTime())) return "Older";
+  const startOfDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const day = 86_400_000;
+  const t = then.getTime();
+  if (t >= startOfDay) return "Today";
+  if (t >= startOfDay - day) return "Yesterday";
+  if (t >= startOfDay - 7 * day) return "Previous 7 days";
+  if (t >= startOfDay - 30 * day) return "Previous 30 days";
+  return "Older";
+}
+
+/** Save text as a file through the browser's normal download. */
+export function downloadText(
+  filename: string,
+  text: string,
+  type = "text/markdown",
+): void {
+  const url = URL.createObjectURL(
+    new Blob([text], { type: `${type};charset=utf-8` }),
+  );
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A file name from a title: "How routing works" -> "how-routing-works". */
+export function slugify(title: string): string {
+  return (
+    title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 60) || "conversation"
+  );
+}
+
+/** "about 3 min left" from seconds. */
+export function formatEta(seconds?: number | null): string | null {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds))
+    return null;
+  if (seconds < 60) return "less than a minute left";
+  const minutes = Math.round(seconds / 60);
+  if (minutes < 60) return `about ${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  return `about ${hours} h ${minutes % 60} min left`;
+}
+
+/** "1.2 GB", "340 MB" from bytes. */
+export function formatBytes(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(1)} GB`;
+  if (bytes >= 1e6) return `${Math.round(bytes / 1e6)} MB`;
+  if (bytes >= 1e3) return `${Math.round(bytes / 1e3)} kB`;
+  return `${bytes} B`;
+}
+
+/** Copy text to the clipboard; resolves false when the browser refuses. */
+export async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
 }

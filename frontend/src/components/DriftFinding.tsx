@@ -1,7 +1,7 @@
 // A single drift finding: the documentation statement (left, amber) beside the code that settles
 // it (right, blue), with its status, which check decided it, and a dismiss/restore action.
 
-import { Prism as SyntaxHighlighter } from "react-syntax-highlighter";
+import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
 import { coldarkDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 

@@ -3,7 +3,13 @@
 
 import { useId } from "react";
 
-export function GlowfinMark({ size = 28, className }: { size?: number; className?: string }) {
+export function GlowfinMark({
+  size = 28,
+  className,
+}: {
+  size?: number;
+  className?: string;
+}) {
   const id = useId().replace(/:/g, "");
   const body = `${id}-body`;
   const glow = `${id}-glow`;
@@ -22,7 +28,13 @@ export function GlowfinMark({ size = 28, className }: { size?: number; className
           <stop offset="0" stopColor="#7B61FF" />
           <stop offset="1" stopColor="#4C7DFF" />
         </linearGradient>
-        <radialGradient id={glow} cx="52" cy="16.5" r="13" gradientUnits="userSpaceOnUse">
+        <radialGradient
+          id={glow}
+          cx="52"
+          cy="16.5"
+          r="13"
+          gradientUnits="userSpaceOnUse"
+        >
           <stop offset="0" stopColor="#FFE27A" stopOpacity="0.8" />
           <stop offset="1" stopColor="#FFE27A" stopOpacity="0" />
         </radialGradient>
@@ -41,7 +53,10 @@ export function GlowfinMark({ size = 28, className }: { size?: number; className
         fill="#D4DAFF"
         opacity="0.45"
       />
-      <path d="M31 42.5C27 41.5 22 44 21.5 48.5C25.5 50 29.5 48.5 31.5 46.5Z" fill="#A8B6FF" />
+      <path
+        d="M31 42.5C27 41.5 22 44 21.5 48.5C25.5 50 29.5 48.5 31.5 46.5Z"
+        fill="#A8B6FF"
+      />
       <circle cx="39.5" cy="33.5" r="5.6" fill="#FFFFFF" />
       <circle cx="40.6" cy="34.1" r="3.1" fill="#1A1240" />
       <circle cx="41.9" cy="32.6" r="1.25" fill="#FFFFFF" />
@@ -61,7 +76,12 @@ export function GlowfinMark({ size = 28, className }: { size?: number; className
       />
       <circle cx="52" cy="16.5" r="5.2" fill="#FFD45C" />
       <circle cx="52" cy="16.5" r="3.4" fill="#FFF7DC" />
-      <path d="M49.7 16.5h4.6" stroke="#FF9F43" strokeWidth="1.5" strokeLinecap="round" />
+      <path
+        d="M49.7 16.5h4.6"
+        stroke="#FF9F43"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
     </svg>
   );
 }

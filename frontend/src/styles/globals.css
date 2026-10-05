@@ -2,47 +2,6 @@
 @tailwind components;
 @tailwind utilities;
 
-:root {
-  /* Backgrounds */
-  --bg-void: #070b0f; /* True space: page background */
-  --bg-base: #0d1117; /* Primary surface */
-  --bg-elevated: #161b22; /* Cards, panels */
-  --bg-muted: #1c2128; /* Input backgrounds, subtle surfaces */
-  --bg-glass: rgba(22, 27, 34, 0.7); /* Glass morphism panels */
-
-  /* Borders */
-  --border-subtle: #21262d; /* Separators */
-  --border-default: #30363d; /* Card borders, input borders */
-  --border-strong: #3d444d; /* Hover states */
-
-  /* Text */
-  --text-primary: #e6edf3;
-  --text-secondary: #8b949e;
-  --text-muted: #484f58;
-  --text-inverse: #0d1117; /* Text on light/gradient backgrounds */
-
-  /* Accent: the Observatory signature */
-  --accent-purple: #8b5cf6;
-  --accent-blue: #3b82f6;
-  --accent-grad: linear-gradient(135deg, #8b5cf6 0%, #3b82f6 100%);
-
-  /* Semantic */
-  --color-success: #3fb950;
-  --color-warning: #d29922;
-  --color-danger: #f85149;
-  --color-info: #58a6ff;
-
-  /* Language colours, used in CitationCard and file tree */
-  --lang-py: #60a5fa; /* Python blue */
-  --lang-ts: #34d399; /* TypeScript teal */
-  --lang-go: #67e8f9; /* Go cyan */
-  --lang-rs: #fb923c; /* Rust orange */
-  --lang-js: #fbbf24; /* JavaScript amber */
-  --lang-c: #a78bfa; /* C/C++ purple */
-  --lang-java: #f472b6; /* Java pink */
-  --lang-md: #94a3b8; /* Markdown grey */
-}
-
 @layer base {
   html {
     color-scheme: dark;
@@ -51,37 +10,124 @@
   body {
     margin: 0;
     min-height: 100vh;
-    font-family: "Inter", system-ui, sans-serif;
-    color: var(--text-primary);
-    /* The "observatory dome": a faint purple glow at the top of the screen. */
-    background: radial-gradient(
-      ellipse 80% 60% at 50% -10%,
-      #12082a 0%,
-      #070b0f 60%
-    );
-    background-attachment: fixed;
+    font-family: "Inter Variable", Inter, system-ui, sans-serif;
+    font-feature-settings: "cv11", "ss01";
+    color: #e6edf3;
+    background: #0b0f14;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
   code,
-  pre {
-    font-family: "JetBrains Mono", "Fira Code", monospace;
+  pre,
+  kbd {
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+  }
+
+  /* One visible focus style everywhere, for keyboard users only. */
+  :focus-visible {
+    outline: 2px solid #8b7cff;
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background: #3b2f78;
+  }
+
+  /* Thin, dark scrollbars that don't fight the content. */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #30363d transparent;
   }
 }
 
 @layer components {
-  /* Glass morphism: only for elements that float above the content layer. */
-  .glass {
-    background: rgba(22, 27, 34, 0.7);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    border: 1px solid rgba(48, 54, 61, 0.6);
+  /* Buttons: one primary action per view, quiet secondary ones, and a red one for deletes. */
+  .btn-primary {
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-text-primary px-4 text-sm font-medium text-text-inverse transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl border border-border-default px-4 text-sm text-text-soft transition-colors hover:border-border-strong hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .btn-danger {
+    @apply inline-flex min-h-[38px] items-center justify-center gap-2 rounded-xl bg-[#b62324] px-4 text-sm font-medium text-white transition-colors hover:bg-[#a01f20] disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .icon-btn {
+    @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40;
+  }
+  .field {
+    @apply w-full rounded-xl border border-border-default bg-base px-3 py-2 text-sm text-text-primary placeholder:text-text-muted focus:border-accent-purple focus:outline-none disabled:cursor-not-allowed disabled:opacity-60;
+  }
+  .field-label {
+    @apply mb-1.5 block text-sm font-medium text-text-soft;
+  }
+  .card {
+    @apply rounded-2xl border border-border-subtle bg-base;
   }
 
-  /* Entry animation for citation cards / expanding panels. */
   .animate-in {
-    animation: fadeSlideIn 0.2s ease-out;
+    animation: fadeSlideIn 0.18s ease-out;
+  }
+
+  .sr-only-focusable:not(:focus) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  /* Answer prose: plain reading text, code in mono, lists with room to breathe. */
+  .answer-prose {
+    font-size: 15.5px;
+    line-height: 1.75;
+    color: #e6edf3;
+    overflow-wrap: anywhere;
+  }
+  .answer-prose p {
+    margin: 0 0 0.75em;
+  }
+  .answer-prose p:last-child {
+    margin-bottom: 0;
+  }
+  .answer-prose ul,
+  .answer-prose ol {
+    margin: 0 0 0.75em;
+    padding-left: 1.4em;
+  }
+  .answer-prose ul {
+    list-style: disc;
+  }
+  .answer-prose ol {
+    list-style: decimal;
+  }
+  .answer-prose li {
+    margin: 0.2em 0;
+  }
+  .answer-prose :not(pre) > code {
+    border-radius: 6px;
+    background: #1c2128;
+    padding: 0.1em 0.35em;
+    font-size: 0.86em;
+  }
+  .answer-prose pre {
+    margin: 0 0 0.75em;
+    overflow-x: auto;
+    border: 1px solid #21262d;
+    border-radius: 12px;
+    background: #0d1117;
+    padding: 12px 14px;
+    font-size: 13px;
+    line-height: 1.6;
+  }
+  .answer-prose a {
+    color: #c4b5fd;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .answer-prose strong {
+    font-weight: 600;
   }
 }
 
@@ -96,7 +142,6 @@
   }
 }
 
-/* Respect reduced-motion preferences: disable animations when requested. */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -104,5 +149,6 @@
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

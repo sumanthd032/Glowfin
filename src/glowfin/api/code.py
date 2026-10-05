@@ -1,5 +1,5 @@
-"""Reading a repository's code for the app: excerpts, file search, suggested questions and
-fact-checks.
+"""Reading a repository's code for the app: excerpts, file and definition search, suggested
+questions and fact-checks.
 
 ``/file`` serves the lines around a citation for the side panel, with an "open in editor" link
 and a permalink. Paths are confined to the repository's checkout. ``/suggestions`` turns the
@@ -116,6 +116,41 @@ async def find_files(
             hits.append((not name_hit, len(record.path), record))
     hits.sort(key=lambda h: (h[0], h[1], h[2].path))
     return [{"path": r.path, "language": r.language} for *_, r in hits[:limit]]
+
+
+@router.get("/{repo_id}/symbols")
+async def find_symbols(
+    q: str = Query(..., min_length=1, max_length=200),
+    limit: int = Query(20, ge=1, le=100),
+    repo: RepoRecord = Depends(get_repo),
+    state: AppState = Depends(get_state),
+) -> list[dict[str, Any]]:
+    """Definitions whose name contains ``q`` (exact names first, then prefixes), to focus a
+    question on one of them."""
+    symbols = await asyncio.to_thread(state.symbol_table, repo.id)
+    if symbols is None:
+        return []
+    wanted = q.strip().lower()
+    hits = []
+    for defs in symbols.by_file.values():
+        for d in defs:
+            name = d.name.lower()
+            if wanted not in name and wanted not in d.qualified_name.lower():
+                continue
+            rank = 0 if name == wanted else 1 if name.startswith(wanted) else 2
+            hits.append((rank, is_test_path(d.file), len(d.name), d.file, d.start, d))
+    hits.sort(key=lambda h: h[:5])
+    return [
+        {
+            "name": d.qualified_name,
+            "kind": d.kind,
+            "file": d.file,
+            "start": d.start,
+            "end": d.end,
+            "signature": d.signature,
+        }
+        for *_, d in hits[:limit]
+    ]
 
 
 _SUGGEST_KINDS = {"class", "struct", "interface", "trait", "function", "method", "type"}
