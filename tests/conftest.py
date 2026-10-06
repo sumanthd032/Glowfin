@@ -15,6 +15,9 @@ def _isolated_user_config(tmp_path_factory: pytest.TempPathFactory) -> Iterator[
 
     mp = pytest.MonkeyPatch()
     mp.setenv("GLOWFIN_CONFIG_DIR", str(tmp_path_factory.mktemp("user-config")))
+    # Never answer through a `glowfin serve` the developer happens to be running (port 9 is
+    # the discard port: nothing listens there, so the CLI answers in-process at once).
+    mp.setenv("GLOWFIN_SERVER_URL", "http://127.0.0.1:9")
     get_config.cache_clear()
     yield
     mp.undo()

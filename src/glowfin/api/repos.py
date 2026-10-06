@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -16,9 +15,15 @@ from sse_starlette.sse import EventSourceResponse
 from glowfin.api.deps import get_repo, get_state
 from glowfin.api.engine import AppState, sse
 from glowfin.api.security import is_safe_clone_url
-from glowfin.storage.paths import repo_dir
 from glowfin.storage.pipeline import IndexProgress
-from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
+from glowfin.storage.snapshots import SnapshotError, checkout_ref
+from glowfin.storage.sources import (
+    CloneError,
+    clone_dir,
+    clone_repository,
+    remove_repo,
+    repo_name_from_url,
+)
 from glowfin.utils.links import forge_for
 
 if TYPE_CHECKING:
@@ -56,10 +61,6 @@ def repo_dict(state: AppState, record: RepoRecord) -> dict[str, Any]:
     return data
 
 
-def _clone_dir(state: AppState, repo_id: str) -> Path:
-    return Path(state.data_dir) / "clones" / repo_id
-
-
 async def _resolve_source(state: AppState, req: AddRepoRequest, repo_id: str) -> tuple[str, str]:
     """Return ``(source_path, name)`` for the request, cloning a URL if needed."""
     if req.path:
@@ -74,21 +75,18 @@ async def _resolve_source(state: AppState, req: AddRepoRequest, repo_id: str) ->
             return str(snapshot), req.name or f"{root.name}@{req.ref}"
         return str(root), req.name or root.name
 
-    from git import GitError, Repo  # local import: only needed for URL clones
-
     assert req.url is not None  # guaranteed by AddRepoRequest validator
     if not is_safe_clone_url(req.url):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "Only https://, ssh:// and git@host:path URLs can be cloned.",
         )
-    target = _clone_dir(state, repo_id)
+    target = clone_dir(state.data_dir, repo_id)
     try:
-        await asyncio.to_thread(Repo.clone_from, req.url, target)
-    except GitError as exc:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Clone failed: {exc}") from exc
-    name = req.name or req.url.rstrip("/").split("/")[-1].removesuffix(".git")
-    return str(target), name
+        await asyncio.to_thread(clone_repository, req.url, target)
+    except CloneError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, str(exc)) from exc
+    return str(target), req.name or repo_name_from_url(req.url)
 
 
 async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> None:
@@ -159,12 +157,8 @@ async def reindex_repo(
 async def delete_repo(
     repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
 ) -> None:
-    state.metadata.delete_repo(repo.id)
     state.index_queues.pop(repo.id, None)
-    shutil.rmtree(repo_dir(state.data_dir, repo.id), ignore_errors=True)
-    shutil.rmtree(_clone_dir(state, repo.id), ignore_errors=True)
-    if is_snapshot(repo.source, state.data_dir):
-        shutil.rmtree(repo.source, ignore_errors=True)
+    await asyncio.to_thread(remove_repo, state.metadata, state.data_dir, repo)
 
 
 @router.get("/{repo_id}/index")

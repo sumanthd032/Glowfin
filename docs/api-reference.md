@@ -3,6 +3,14 @@
 The `glowfin serve` process exposes a JSON + SSE API under `/api` and serves the web UI from `/`.
 Base URL in development: `http://localhost:8000`.
 
+## Server
+
+### `GET /api/health`
+
+`{"name": "Glowfin", "version": "...", "data": "<16 hex characters>"}`. `data` identifies the
+data folder without revealing its path; `glowfin ask` answers through a running server only when
+the version and data folder match its own.
+
 ## Repositories
 
 ### `POST /api/repos`

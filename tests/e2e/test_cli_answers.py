@@ -9,6 +9,7 @@ import pytest
 from typer.testing import CliRunner
 
 from glowfin import cli
+from glowfin.cli import _common
 from glowfin.config import get_config
 from tests.e2e.conftest import index_demo, make_state
 
@@ -20,8 +21,8 @@ def cli_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str
     state = make_state(tmp_path, _ANSWER)
     repo_id = index_demo(state, tmp_path)
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
-    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
-    monkeypatch.setattr(cli, "_preload_models", lambda: None)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
     return state, repo_id
 
 

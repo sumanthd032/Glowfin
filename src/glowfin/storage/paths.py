@@ -48,3 +48,12 @@ def repomap_path(data_dir: str | Path, repo_id: str) -> Path:
 def legacy_index_files(data_dir: str | Path, repo_id: str) -> list[Path]:
     """Files written by index format 1 (pickled BM25, call graph), removed on rebuild."""
     return [repo_dir(data_dir, repo_id) / name for name in ("bm25.pkl", "graph.db")]
+
+
+def data_fingerprint(data_dir: str | Path) -> str:
+    """A short id for a data directory, so a CLI can tell whether a running server uses the same
+    indexes without the server revealing the path."""
+    import hashlib
+
+    resolved = str(data_root(data_dir).resolve())
+    return hashlib.sha256(resolved.encode("utf-8")).hexdigest()[:16]

@@ -11,6 +11,7 @@ import pytest
 from typer.testing import CliRunner
 
 from glowfin import cli
+from glowfin.cli import _common
 from tests.e2e.conftest import make_state
 from tests.e2e.test_drift_endpoint import _VERDICTS, CODE, README, index_drift_demo
 
@@ -112,8 +113,8 @@ def indexed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str]:
     state = make_state(tmp_path, _VERDICTS)
     repo_id = index_drift_demo(state, tmp_path)
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
-    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
-    monkeypatch.setattr(cli, "_preload_models", lambda: None)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
     return state, repo_id
 
 

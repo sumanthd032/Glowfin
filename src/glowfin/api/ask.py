@@ -74,11 +74,11 @@ async def ask(
         query = _drop_last_answer(state, conversation.id)
         history = _history_before_last(state, conversation.id)
     else:
-        history = _history(state, conversation.id)
+        history = conversation_history(state, conversation.id)
         state.metadata.add_message(conversation.id, "user", query)
     focus = Focus(req.focus.file, req.focus.line) if req.focus else None
     return EventSourceResponse(
-        _recorded(
+        recorded_events(
             state,
             repo,
             conversation.id,
@@ -108,7 +108,7 @@ def _history_before_last(state: AppState, conversation_id: str) -> list[tuple[st
     return _turns(messages[:-1])
 
 
-def _history(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
+def conversation_history(state: AppState, conversation_id: str) -> list[tuple[str, str]]:
     """Earlier answered turns of the conversation as ``(question, answer)``, oldest first."""
     return _turns(state.metadata.list_messages(conversation_id))
 
@@ -134,11 +134,16 @@ def _conversation_for(state: AppState, repo: RepoRecord, req: AskRequest) -> Con
         return conversation
     if req.regenerate:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "regenerate needs a conversation_id")
-    title = " ".join(req.query.split())[:80]
+    return start_conversation(state, repo, req.query)
+
+
+def start_conversation(state: AppState, repo: RepoRecord, question: str) -> Conversation:
+    """A new conversation, titled after its first question."""
+    title = " ".join(question.split())[:80]
     return state.metadata.create_conversation(str(uuid.uuid4()), repo.id, title)
 
 
-async def _recorded(
+async def recorded_events(
     state: AppState,
     repo: RepoRecord,
     conversation_id: str,

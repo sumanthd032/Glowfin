@@ -41,14 +41,14 @@ from glowfin.generation.validator import (
     split_answer,
 )
 from glowfin.ingestion.embedder import CodeEmbedder
-from glowfin.models import embedder_fingerprint
 from glowfin.retrieval.expander import GraphExpander
 from glowfin.retrieval.hybrid import HybridRetriever
 from glowfin.retrieval.repomap import RepoMap
 from glowfin.retrieval.reranker import CrossEncoderReranker
 from glowfin.retrieval.router import QueryPlan, is_test_path, plan_query
 from glowfin.storage.chunks import ChunkStore
-from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRecord
+from glowfin.storage.health import index_problem as stored_index_problem
+from glowfin.storage.metadata import MetadataStore, RepoRecord
 from glowfin.storage.paths import embedding_cache_dir, repomap_path, symbols_db_path
 from glowfin.storage.pipeline import IndexingPipeline
 from glowfin.storage.symbols import SymbolStore, SymbolTable
@@ -192,30 +192,9 @@ class IndexOutdatedError(RuntimeError):
     """The repository's index must be rebuilt before it can answer (message is user-facing)."""
 
 
-def _model_label(model_fingerprint: str) -> str:
-    name, _, rest = model_fingerprint.partition("@")
-    return f"{name} (8-bit)" if "quant" in rest or "int8" in rest else name
-
-
 def index_problem(state: AppState, repo: RepoRecord) -> str | None:
     """Why ``repo``'s index can't serve questions as it is, or ``None`` when it is current."""
-    rebuild = f"Rebuild it with: glowfin index {repo.source}"
-    if repo.index_version > INDEX_FORMAT_VERSION:
-        return f"{repo.name} was indexed by a newer Glowfin release. Upgrade Glowfin, or {rebuild[0].lower()}{rebuild[1:]}"
-    if repo.index_version < INDEX_FORMAT_VERSION and repo.status == "ready":
-        return (
-            f"{repo.name} was indexed by an older Glowfin release, before search was upgraded. "
-            f"{rebuild}"
-        )
-    built_with = repo.embedder
-    current = embedder_fingerprint(state.config.index.embedding_model)
-    if built_with and built_with != current:
-        return (
-            f"{repo.name} was indexed with a different embedding model "
-            f"({_model_label(built_with)}, now {_model_label(current)}), so its vectors can't be "
-            f"compared with new questions. {rebuild}"
-        )
-    return None
+    return stored_index_problem(state.config, repo)
 
 
 class LLMUnavailableError(RuntimeError):

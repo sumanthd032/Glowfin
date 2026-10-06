@@ -9,9 +9,20 @@ Glowfin is configured from these sources, highest precedence first:
    set in the project file wins over the same key in yours.
 4. Built-in defaults.
 
-The web app's **Settings** writes to `~/.glowfin/config.toml` and `credentials.env`, keeping
-any comments and keys you wrote by hand. A setting fixed by an environment variable or the
-project file is shown there as read-only. `GLOWFIN_CONFIG_DIR` moves both files.
+The web app's **Settings** and `glowfin config` write to `~/.glowfin/config.toml` and
+`credentials.env`, keeping any comments and keys you wrote by hand. A setting fixed by an
+environment variable or the project file is shown there as read-only. `GLOWFIN_CONFIG_DIR`
+moves both files.
+
+```bash
+glowfin config show                        # every setting in effect, and what fixes it
+glowfin config set generation.llm_model openai/gpt-oss-20b
+glowfin config set budget 150000           # short names: backend, model, endpoint, budget, editor
+glowfin config unset model                 # back to the default
+glowfin config set-key groq                # save an API key (asked for, never echoed)
+```
+
+`glowfin config set` checks a value against the settings schema before writing it.
 
 Copy the example files to get started:
 
@@ -34,6 +45,7 @@ cp .glowfin.toml.example .glowfin.toml
 | `GLOWFIN_LLM_BACKEND`, `GLOWFIN_LLM_MODEL`, `GLOWFIN_LLM_BASE_URL` | none | Override `llm_backend`, `llm_model` and `base_url` from `[generation]`, for one shell or container. |
 | `GLOWFIN_LLM_API_KEY` | none | API key for the `openai-compatible` backend (local servers don't need one). |
 | `GLOWFIN_CONFIG_DIR` | `~/.glowfin` | Where your own `config.toml` and saved API keys (`credentials.env`) live. |
+| `GLOWFIN_SERVER_URL` | `http://127.0.0.1:8000` | The `glowfin serve` that `glowfin ask` answers through when it runs the same version on the same data. |
 | `HF_HOME` | `~/.cache/huggingface` | Where the local model files are cached (standard Hugging Face location). |
 
 The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_LEVEL`,

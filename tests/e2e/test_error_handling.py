@@ -12,6 +12,7 @@ import pytest
 
 from glowfin import cli
 from glowfin.api.engine import friendly_llm_error
+from glowfin.cli import _common
 from glowfin.generation.llm.base import Message
 from glowfin.server import create_app
 from tests.e2e.conftest import FakeLLM, collect_sse, index_demo, make_state
@@ -66,8 +67,8 @@ def test_cli_drift_prints_friendly_notice_when_llm_unavailable(
     repo_id = index_drift_demo(state, tmp_path)
     state.llm_factory = _boom_llm  # type: ignore[assignment]
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
-    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
-    monkeypatch.setattr(cli, "_preload_models", lambda: None)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "drift", "--repo", repo_id, "--ci"])
 
     with pytest.raises(SystemExit) as exc_info:
@@ -112,17 +113,17 @@ def test_cli_main_passes_through_typer_exit_cleanly(
     get caught and re-wrapped by the generic crash handler."""
     state = make_state(tmp_path, "unused")
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
-    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
-    monkeypatch.setattr(cli, "_preload_models", lambda: None)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "hello", "--repo", "nope"])
 
     with pytest.raises(SystemExit) as exc_info:
         cli.main()
 
     assert exc_info.value.code == 1
-    out = capsys.readouterr().out
-    assert "not found" in out.lower()
-    assert "Traceback" not in out
+    captured = capsys.readouterr()
+    assert "no indexed repository matches 'nope'" in captured.err.lower()
+    assert "Traceback" not in captured.out + captured.err
 
 
 class _ProviderError(Exception):
@@ -170,8 +171,8 @@ def test_cli_ask_exits_nonzero_with_actionable_message_for_retired_model(
     repo_id = index_demo(state, tmp_path)
     state.llm_factory = lambda: _RetiredModelLLM("unused")  # type: ignore[assignment]
     monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
-    monkeypatch.setattr(cli, "_ensure_models", lambda: None)
-    monkeypatch.setattr(cli, "_preload_models", lambda: None)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
     monkeypatch.setattr(sys, "argv", ["glowfin", "ask", "how does it work?", "--repo", repo_id])
 
     with pytest.raises(SystemExit) as exc_info:

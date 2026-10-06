@@ -107,6 +107,27 @@ still read when the new names are absent.
   budget, editor and local models, and keyboard shortcuts (press `?`). Old `/repos/{id}/chat`
   and `/repos/{id}/drift` links redirect.
 - `GET /api/repos/{id}/symbols?q=` finds definitions by name.
+- CLI commands find their repository by name, folder, clone URL, `owner/repo` or the first
+  characters of its id, and without one, from the current folder. Inside a git checkout that
+  isn't indexed yet, they offer to index it.
+- `glowfin index <url>` clones a repository (indexing it again pulls the latest commits), and
+  `glowfin index <name>` re-indexes a known one.
+- `glowfin list`, `glowfin status` (commit, contents, whether the checkout moved on,
+  conversations, last docs check) and `glowfin remove` (asks first; a folder of yours is never
+  deleted).
+- `glowfin chat`: a conversation in the terminal with follow-up questions, Deep search
+  (`/deep`), new conversations (`/new`) and `--continue`. Questions from `ask`, `chat` and
+  `explain` are saved as conversations and appear in the web app.
+- `glowfin doctor` checks the settings, the API key (against the provider's model list, no
+  tokens), local models, disk space, every index and the web app; `--fix` downloads missing
+  models and rebuilds out-of-date indexes.
+- `glowfin config show`, `set`, `unset` and `set-key` (asks for the key without showing it).
+- `--json` on `ask`, `check`, `index`, `list`, `status`, `usage`, `doctor` and `config show`.
+- Citations in the terminal are links that open the cited line in your editor.
+- Shell completion of repository names (`glowfin --install-completion`).
+- `glowfin ask` answers through a running `glowfin serve` with the same version and data,
+  skipping model loading (about 4 s instead of 9 s for a cached answer); `--local` opts out and
+  `GLOWFIN_SERVER_URL` points at another port. `GET /api/health` supports this.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project
@@ -201,6 +222,12 @@ still read when the new names are absent.
   standard output stays valid.
 
 ### Fixed
+- Indexing a repository again by id (the web app's Index again, `glowfin index <name>` or a
+  clone URL) renamed it after its folder; it now keeps its name.
+- Log lines went to stdout, mixing with JSON and report output; they go to stderr, and CLI
+  commands only show warnings unless `--verbose` or `GLOWFIN_LOG_LEVEL` is set.
+- Some models mark inline code with invisible characters instead of backticks; answers now
+  show it as code.
 - `[index] ignore_file` was never read; a custom ignore file name now takes effect.
 - `[drift] severity_threshold` never had an effect; it is no longer documented and is ignored
   if set.

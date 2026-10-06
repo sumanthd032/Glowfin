@@ -88,3 +88,8 @@ def test_sentences_naming_code_that_was_never_shown_are_dropped(tmp_path: Path) 
     stream.feed("`load` calls `read` [C1:11].")
     assert stream.finish() == ["`load` calls `read` [cfg.py:11]."]
     assert "lru_cache_store" in stream.dropped[0].reason
+
+
+def test_invisible_code_markers_become_backticks() -> None:
+    raw = "The ⁠ validate ⁠ method reads​ the file."
+    assert SentenceStream._clean(raw) == "The `validate` method reads the file."

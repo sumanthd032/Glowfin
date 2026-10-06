@@ -23,11 +23,20 @@ Glowfin uses **Groq** by default, a free, OpenAI-compatible hosted tier. Get a k
 [console.groq.com/keys](https://console.groq.com/keys) and export it:
 
 ```bash
-export GROQ_API_KEY=gsk_...
+glowfin config set-key groq     # asks for the key without showing it
+# or: export GROQ_API_KEY=gsk_...
 ```
 
-To use another backend, set `llm_backend` in `.glowfin.toml` to `anthropic`, `openai`, or
-`ollama` (fully local) and provide the matching key. See [Configuration](configuration.md).
+To use another backend, switch it and save its key the same way:
+
+```bash
+glowfin config set backend anthropic    # or openai, openai-compatible, ollama (fully local)
+glowfin config set model claude-sonnet-5-5
+glowfin config set-key anthropic
+```
+
+`glowfin config show` lists every setting and where it comes from. See
+[Configuration](configuration.md).
 
 !!! note "Local models stay local"
     Embeddings, reranking, and the NLI grounding model all run on your machine. The only network
@@ -40,9 +49,20 @@ glowfin index ./path/to/repo
 ```
 
 This walks the repo (code plus docs and config files), parses it with tree-sitter, embeds the
-chunks, and builds the full-text index, symbol table and repo map under `~/.glowfin/`. The command
-prints the repo **id** you'll use to query it. Run it again after editing code: only the files that
-changed are processed (`--full` rebuilds everything).
+chunks, and builds the full-text index, symbol table and repo map under `~/.glowfin/`. Run it
+again after editing code: only the files that changed are processed (`--full` rebuilds
+everything). `glowfin index https://github.com/owner/repo` clones a repository first; indexing
+the same URL again pulls the latest commits.
+
+Every command finds its repository from the current folder, or from `--repo` (or a positional
+argument) given as a name, a folder, a clone URL, `owner/repo`, or the first characters of its
+id. Inside a git checkout that isn't indexed yet, Glowfin offers to index it.
+
+```bash
+glowfin list                 # every indexed repository, with its status
+glowfin status               # the current one: commit, contents, conversations, last docs check
+glowfin remove my-repo       # forget its index and conversations (your files stay)
+```
 
 The first command that needs the local models downloads them once (`glowfin models pull` does it
 up front, `glowfin models list` shows what is cached). After that Glowfin runs without network
@@ -52,28 +72,36 @@ place.
 ## 4. Ask a question
 
 ```bash
-glowfin ask "how does request routing work?" --repo <id>
+glowfin ask "how does request routing work?"
 ```
 
 Sentences appear as soon as each has been checked: every one cites a `file:line-range` span that
-is re-read from disk, and sentences that can't be verified are left out. A grounding score (and
-any weakly supported sentence) and the tokens the answer cost are printed at the end. If the code
-can't answer, Glowfin says so rather than guessing.
+is re-read from disk, and sentences that can't be verified are left out. In terminals that
+support links, citations open the cited line in your editor (`glowfin config set editor zed`).
+How many sentences were verified, the cited code and the tokens the answer cost are printed at
+the end. If the code can't answer, Glowfin says so rather than guessing; `--deep` searches wider.
 
 ```bash
-glowfin explain src/app/router.py:42 --repo <id>   # the function at that line, explained
-glowfin guide --repo <id> --out GUIDE.md           # a verified tour of the repository
-glowfin usage                                      # tokens used today, per model
-glowfin index ./path/to/repo --ref v1.2.0          # index an older version to ask about it
+glowfin chat                            # follow-up questions; /help lists the commands
+glowfin chat --continue                 # pick up the latest conversation
+glowfin ask "..." --json                # answer, citations and checks as JSON, for scripts
+glowfin explain src/app/router.py:42    # the function at that line, explained
+glowfin guide --out GUIDE.md            # a verified tour of the repository
+glowfin usage                           # tokens used today, per model
+glowfin index . --ref v1.2.0            # index an older version to ask about it
 ```
+
+Questions from `ask`, `chat` and `explain` are saved as conversations, which the web app shows
+too. While `glowfin serve` is running, `glowfin ask` answers through it, so the local models
+don't have to load again (`--local` answers in the command itself).
 
 ## 5. Check for documentation drift
 
 ```bash
 glowfin drift . --no-llm           # stale names and wrong defaults, no LLM needed
-glowfin drift --repo <id>          # also check statements with the LLM
-glowfin drift --repo <id> --ci     # exit non-zero if docs are stale or contradicted
-glowfin check "Retries default to 3." --repo <id>   # fact-check one statement
+glowfin drift .                    # also check statements with the LLM
+glowfin drift . --ci               # exit non-zero if docs are stale or contradicted
+glowfin check "Retries default to 3."   # fact-check one statement
 ```
 
 See [Documentation drift](drift.md) for reports, pull requests and the GitHub Action.
@@ -85,8 +113,19 @@ glowfin serve
 # open http://localhost:8000
 ```
 
-The Observatory UI gives you repository management, streaming chat with expandable citation cards
-and a grounding ring, and the drift report, all from one process on one port.
+The web app has a conversation list per repository, answers whose numbered citations open the
+cited lines in a side panel, a repositories page, settings for the model and keys, and the drift
+report, all from one process on one port.
+
+## 7. When something doesn't work
+
+```bash
+glowfin doctor          # settings, API key, local models, disk, indexes, web app
+glowfin doctor --fix    # download missing models, rebuild out-of-date indexes
+```
+
+`glowfin doctor` tries the API key against the provider's model list, which costs no tokens
+(`--offline` skips that).
 
 ## Next steps
 

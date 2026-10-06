@@ -333,6 +333,15 @@ class MetadataStore:
             ).fetchone()
         return json.loads(row["report"]) if row else None
 
+    def latest_drift_report_time(self, repo_id: str) -> str | None:
+        """When the latest drift report was made (ISO 8601, UTC), if there is one."""
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT created_at FROM drift_reports WHERE repo_id=? ORDER BY id DESC LIMIT 1",
+                (repo_id,),
+            ).fetchone()
+        return str(row["created_at"]) if row else None
+
     def replace_latest_drift_report(self, repo_id: str, report: dict[str, Any]) -> None:
         """Rewrite the latest report in place (after a finding is suppressed or restored)."""
         with self._connect() as conn:

@@ -1,0 +1,100 @@
+"""How CLI commands find the repository they are about: id, name, folder, URL or cwd."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from glowfin.cli import _common
+from glowfin.cli._common import AmbiguousRepoError, indexable, match_repo
+from glowfin.storage.metadata import RepoRecord
+
+
+def _repo(repo_id: str, name: str, source: Path, updated: str = "2026-10-01") -> RepoRecord:
+    return RepoRecord(id=repo_id, name=name, source=str(source), updated_at=updated)
+
+
+@pytest.fixture
+def repos(tmp_path: Path) -> list[RepoRecord]:
+    for name in ("api", "web", "web-fork", "tools/inner"):
+        (tmp_path / name).mkdir(parents=True)
+    return [
+        _repo("a1b2c3d4-0000", "api", tmp_path / "api"),
+        _repo("e5f6a7b8-0000", "Web", tmp_path / "web"),
+        _repo("e5f6ffff-0000", "web-fork", tmp_path / "web-fork"),
+        _repo("99990000-0000", "tools", tmp_path / "tools"),
+        _repo("88880000-0000", "inner", tmp_path / "tools" / "inner"),
+    ]
+
+
+def test_matches_by_id_prefix_and_case_insensitive_name(
+    repos: list[RepoRecord], tmp_path: Path
+) -> None:
+    assert match_repo(repos, "a1b2c3d4-0000", tmp_path).name == "api"  # type: ignore[union-attr]
+    assert match_repo(repos, "a1b2", tmp_path).name == "api"  # type: ignore[union-attr]
+    assert match_repo(repos, "web", tmp_path).name == "Web"  # type: ignore[union-attr]
+    assert match_repo(repos, "nothing", tmp_path) is None
+    with pytest.raises(AmbiguousRepoError) as raised:
+        match_repo(repos, "e5f6", tmp_path)
+    assert {r.name for r in raised.value.matches} == {"Web", "web-fork"}
+
+
+def test_matches_the_innermost_folder_containing_a_path_or_the_cwd(
+    repos: list[RepoRecord], tmp_path: Path
+) -> None:
+    (tmp_path / "tools" / "inner" / "src").mkdir()
+    deep = tmp_path / "tools" / "inner" / "src"
+    assert match_repo(repos, None, deep).name == "inner"  # type: ignore[union-attr]
+    assert match_repo(repos, None, tmp_path / "tools").name == "tools"  # type: ignore[union-attr]
+    assert match_repo(repos, str(deep), tmp_path).name == "inner"  # type: ignore[union-attr]
+    assert match_repo(repos, None, tmp_path) is None
+
+
+def test_an_existing_unindexed_folder_still_matches_by_name(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    (elsewhere / "api").mkdir(parents=True)
+    monkeypatch.chdir(elsewhere)  # ./api exists here but isn't the indexed api
+    assert match_repo(repos, "api", elsewhere).source == str(tmp_path / "api")  # type: ignore[union-attr]
+
+
+def test_same_name_and_folder_picks_the_latest(tmp_path: Path) -> None:
+    twins = [
+        _repo("11110000", "app", tmp_path, updated="2026-10-01"),
+        _repo("22220000", "app", tmp_path, updated="2026-10-05"),
+    ]
+    assert match_repo(twins, "app", tmp_path / "x").id == "22220000"  # type: ignore[union-attr]
+
+
+def test_matches_clone_urls_and_owner_repo(
+    repos: list[RepoRecord], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hosted = {str(tmp_path / "api"): "github.com/acme/api"}
+    monkeypatch.setattr(
+        _common, "_repo_web_key", lambda repo: hosted.get(str(Path(repo.source).resolve()))
+    )
+    for target in (
+        "https://github.com/acme/api",
+        "https://github.com/Acme/api.git",
+        "git@github.com:acme/api.git",
+        "acme/api",
+    ):
+        assert match_repo(repos, target, tmp_path).name == "api", target  # type: ignore[union-attr]
+    assert match_repo(repos, "https://github.com/other/api", tmp_path) is None
+
+
+def test_indexable_offers_the_git_checkout_or_a_safe_url(tmp_path: Path) -> None:
+    checkout = tmp_path / "checkout"
+    (checkout / ".git").mkdir(parents=True)
+    (checkout / "src").mkdir()
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    assert indexable(None, checkout / "src") == str(checkout)
+    assert indexable(None, plain) is None  # never offer to index an arbitrary folder
+    assert indexable(str(checkout / "src"), tmp_path) == str(checkout)
+    assert indexable(str(plain), tmp_path) == str(plain)  # named explicitly: fine
+    assert indexable("https://github.com/acme/api", tmp_path) == "https://github.com/acme/api"
+    assert indexable("file:///etc", tmp_path) is None
+    assert indexable("some-name", tmp_path) is None

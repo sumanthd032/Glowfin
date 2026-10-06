@@ -141,11 +141,11 @@ class IndexingPipeline:
         if repo_id is None:
             existing = self.metadata.find_repo_by_source(str(root))
             repo_id = existing.id if existing else str(uuid.uuid4())
-            name = name or (existing.name if existing else None)
-        name = name or root.name
+        previous = self.metadata.get_repo(repo_id)
+        # Indexing again keeps the name the repository already has.
+        name = name or (previous.name if previous else None) or root.name
         progress = on_progress or (lambda _e: None)
 
-        previous = self.metadata.get_repo(repo_id)
         self.metadata.upsert_repo(repo_id, name, str(root), status="indexing")
         try:
             return self._run(root, repo_id, name, progress, full, previous)

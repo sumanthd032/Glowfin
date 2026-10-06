@@ -57,10 +57,13 @@ GROQ_API_KEY=gsk_... docker compose up   # then open http://localhost:8000
 ## Quickstart
 
 ```bash
-glowfin index ./path/to/repo      # index a local repository
-glowfin ask "how does routing work?" --repo <id>
+glowfin index ./path/to/repo      # index a folder (or a clone URL)
+cd ./path/to/repo
+glowfin ask "how does routing work?"   # the repository is found from the current folder
+glowfin chat                      # a conversation, with follow-up questions
 glowfin drift .                   # find stale documentation
-glowfin serve                     # launch the web UI at http://localhost:8000
+glowfin serve                     # launch the web app at http://localhost:8000
+glowfin doctor                    # check the setup when something doesn't work
 ```
 
 See the [Quickstart guide](docs/quickstart.md) for the full walkthrough.
@@ -75,7 +78,7 @@ or use the GitHub Action; see [Documentation drift](docs/drift.md).
 | **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java |
 | **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · Ollama (fully local) |
 | **Runs locally** | embeddings, BM25, reranking, NLI grounding, all indexes (`~/.glowfin/`) |
-| **Interfaces** | CLI · web UI (`glowfin serve`) · REST + SSE API · Docker |
+| **Interfaces** | CLI · web app (`glowfin serve`) · REST + SSE API · Docker |
 
 Only the LLM call leaves your machine, and with Ollama nothing does. The local models are
 downloaded from Hugging Face on first use. Backend and retrieval settings are documented in

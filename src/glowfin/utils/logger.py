@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from rich.console import Console
 from rich.logging import RichHandler
 
 if TYPE_CHECKING:
@@ -37,7 +38,9 @@ def configure_logging(level: str | int = "INFO", *, force: bool = False) -> None
     for handler in list(logger.handlers):
         logger.removeHandler(handler)
 
+    # On stderr, so command output (JSON, reports) on stdout stays clean.
     handler = RichHandler(
+        console=Console(stderr=True),
         rich_tracebacks=True,
         show_time=True,
         show_path=False,

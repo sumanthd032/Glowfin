@@ -56,7 +56,7 @@ Every finding has a status:
 ```bash
 glowfin drift .                     # index the repository if needed, then check its docs
 glowfin drift . --no-llm            # names and values only: no LLM, no models, no index
-glowfin drift --repo <id>           # check a repository you indexed earlier
+glowfin drift --repo my-repo        # check a repository you indexed earlier, by name
 glowfin drift . --ci                # exit 1 if any documentation is stale or contradicted
 ```
 
@@ -72,7 +72,7 @@ and can be filtered by check and by documentation file.
 ### Fact-check one statement
 
 ```bash
-glowfin check "The default timeout is 30 seconds." --repo <id>
+glowfin check "The default timeout is 30 seconds."    # in the repository's folder
 ```
 
 `glowfin check` runs the same checks on any statement: a sentence from a pull request, an answer

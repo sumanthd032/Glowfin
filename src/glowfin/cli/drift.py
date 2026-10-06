@@ -1,0 +1,174 @@
+"""``glowfin drift``: find documentation that no longer matches the code.
+
+Reports go to stdout (or files) in Markdown, JSON, SARIF or GitHub annotation format;
+progress and messages go to stderr so a report can be piped or redirected.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+import typer
+from rich.markup import escape
+from rich.text import Text
+
+from glowfin.cli import _common
+from glowfin.cli._app import DOCS, app, console, err
+from glowfin.cli._common import REPO_HELP, complete_repo, print_usage
+
+
+@app.command(rich_help_panel=DOCS)
+def drift(
+    path: str = typer.Argument(".", help="Repository folder to check (indexed first if needed)."),
+    repo: str = typer.Option(
+        None,
+        "--repo",
+        "-r",
+        help=f"Check an indexed repository instead of a folder. {REPO_HELP.split('. ')[0]}.",
+        autocompletion=complete_repo,
+    ),
+    ci: bool = typer.Option(
+        False, "--ci", help="Exit with code 1 if any documentation is stale or contradicted."
+    ),
+    no_llm: bool = typer.Option(
+        False,
+        "--no-llm",
+        help="Only the checks that need no LLM, models or index (names, commands, flags, "
+        "environment variables, files and documented values).",
+    ),
+    fmt: str = typer.Option(
+        "markdown", "--format", "-f", help="markdown, json, sarif or github (annotations)."
+    ),
+    out: list[Path] = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Write the report to this file (repeat for several). The format comes from the "
+        "extension (.md, .json, .sarif), else from --format.",
+    ),
+    baseline: Path = typer.Option(
+        None, "--baseline", help="A previous JSON report: findings already in it are not reported."
+    ),
+    changed_since: str = typer.Option(
+        None,
+        "--changed-since",
+        help="Only report drift in docs changed, or caused by code changed, since this git ref.",
+    ),
+) -> None:
+    """Find documentation that no longer matches the code."""
+    if fmt not in {"markdown", "json", "sarif", "github"}:
+        err.print("[red]--format must be markdown, json, sarif or github.[/red]")
+        raise typer.Exit(2)
+    reporter, root = asyncio.run(_drift_report(path, repo, no_llm))
+    if reporter.notice:
+        err.print(f"[yellow]{escape(reporter.notice)}[/yellow]")
+    if changed_since:
+        from glowfin.drift.changes import ChangeError, changes_since
+
+        try:
+            change = changes_since(root, changed_since)
+        except ChangeError as exc:
+            err.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+        known = {f.fingerprint for f in reporter.findings if not change.caused(f)}
+        reporter = reporter.without(known)
+    if baseline:
+        try:
+            data = json.loads(baseline.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            err.print(f"[red]Can't read the baseline {escape(str(baseline))}: {exc}[/red]")
+            raise typer.Exit(1) from None
+        reporter = reporter.without({str(f.get("fingerprint")) for f in data.get("findings", [])})
+    _write_drift(reporter, fmt, out or [])
+    if (ci or _ci_mode()) and reporter.problems:
+        err.print("[red]Documentation drift found.[/red]")
+        raise typer.Exit(1)
+
+
+def _ci_mode() -> bool:
+    from glowfin.config import get_config
+
+    return get_config().drift.ci_mode
+
+
+async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any, Path]:
+    from glowfin.api.engine import IndexOutdatedError, LLMUnavailableError
+    from glowfin.drift.reporter import DriftReporter
+
+    if no_llm and repo is None:
+        from glowfin.config import get_config
+        from glowfin.drift.runner import OfflineState, detect_drift
+        from glowfin.storage.metadata import RepoRecord
+
+        root = Path(path).expanduser().resolve()
+        if not root.is_dir():
+            err.print(f"[red]Not a directory: {escape(str(root))}[/red]")
+            raise typer.Exit(1)
+        record = RepoRecord(id="offline", name=root.name, source=str(root))
+        with err.status("Checking the docs ..."):
+            run = await detect_drift(OfflineState(get_config(), root), record, llm=None)
+        return DriftReporter(run.findings, repo_name=root.name), root
+
+    _common.ensure_models()
+    _common.preload_models()
+    from glowfin.api.engine import _DRIFT_STAGES, build_state, run_drift
+
+    state = build_state()
+    if repo is not None:
+        record = _common.resolve_repo(repo, state.metadata)
+    else:
+        with err.status(f"Indexing {escape(path)} ..."):
+            indexed = state.pipeline.index(path)
+        found = state.metadata.get_repo(indexed.repo_id)
+        assert found is not None
+        record = found
+    with err.status("Checking the docs ...") as spinner:
+
+        def progress(stage: str, current: int, total: int) -> None:
+            spinner.update(f"{_DRIFT_STAGES.get(stage, stage)} ...")
+
+        try:
+            reporter = await run_drift(state, record, use_llm=not no_llm, progress=progress)
+        except (IndexOutdatedError, LLMUnavailableError) as exc:
+            err.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+    if reporter.usage and reporter.usage.get("calls"):
+        print_usage(reporter.usage, err)
+    return reporter, Path(record.source)
+
+
+_REPORT_SUFFIXES = {".json": "json", ".sarif": "sarif", ".md": "markdown", ".markdown": "markdown"}
+
+
+def _render_drift(reporter: Any, fmt: str) -> str:
+    from glowfin import __version__
+
+    if fmt == "json":
+        return json.dumps(reporter.to_json(), indent=2) + "\n"
+    if fmt == "sarif":
+        return json.dumps(reporter.to_sarif(__version__), indent=2) + "\n"
+    if fmt == "github":
+        return str(reporter.to_github())
+    return str(reporter.to_markdown())
+
+
+def _write_drift(reporter: Any, fmt: str, outs: list[Path]) -> None:
+    """Write the report to each file (format from its extension), and to stdout when no file
+    was given; GitHub annotations always go to stdout, where the runner reads them."""
+    for path in outs:
+        path.write_text(
+            _render_drift(reporter, _REPORT_SUFFIXES.get(path.suffix.lower(), fmt)),
+            encoding="utf-8",
+        )
+        err.print(f"Wrote {escape(str(path))} ({len(reporter.problems)} problem(s))")
+    if outs and fmt != "github":
+        return
+    text = _render_drift(reporter, fmt)
+    if fmt == "markdown":
+        console.print(Text(text))
+    else:
+        sys.stdout.write(text)

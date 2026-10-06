@@ -38,6 +38,13 @@ _LOOK_FOR_RE = re.compile(r"look\s*for\s*:\s*(.+)", re.IGNORECASE)
 # An identifier, not a word: has an underscore or an inner capital letter.
 _CODE_SHAPED = re.compile(r"_|[a-z0-9][A-Z]")
 _LENTICULAR = str.maketrans({"【": "[", "】": "]"})
+# Some models (seen with Gemini) mark inline code with a word joiner and a narrow no-break space
+# instead of backticks: "\u2060\u202fvalidate\u202f\u2060". Restore the backticks, then drop
+# invisible characters and turn no-break spaces into plain ones.
+_JOINED_CODE = re.compile(r"\u2060[\u202f\u00a0]?([^\u2060\s]+?)[\u202f\u00a0]?\u2060")
+_INVISIBLE = str.maketrans(
+    {"\u2060": None, "\u200b": None, "\ufeff": None, "\u202f": " ", "\u00a0": " "}
+)
 
 
 @dataclass
@@ -132,6 +139,7 @@ class SentenceStream:
 
     @staticmethod
     def _clean(text: str) -> str:
+        text = _JOINED_CODE.sub(r"`\1`", text).translate(_INVISIBLE)
         return normalize_citations(text.translate(_LENTICULAR))
 
     def _decide(self, raws: list[str]) -> list[str]:

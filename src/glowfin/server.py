@@ -21,6 +21,7 @@ from glowfin.api import ask, code, conversations, drift, repos, settings
 from glowfin.api.engine import AppState, build_state
 from glowfin.api.security import AccessGuard, is_loopback
 from glowfin.config import Config, get_config
+from glowfin.storage.paths import data_fingerprint
 
 if TYPE_CHECKING:
     from typing import Any
@@ -63,6 +64,15 @@ def create_app(
         extra_origins=frozenset(config.server.allowed_origins),
         token=token,
     )
+
+    @app.get("/api/health", tags=["server"])
+    async def health() -> dict[str, str]:
+        """Who is answering: lets ``glowfin ask`` reuse this server's loaded models."""
+        return {
+            "name": "Glowfin",
+            "version": __version__,
+            "data": data_fingerprint(state.data_dir),
+        }
 
     app.include_router(repos.router)
     app.include_router(ask.router)
