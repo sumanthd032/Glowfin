@@ -42,6 +42,15 @@ def test_unknown_ids_are_dropped_and_several_ids_in_one_bracket_work() -> None:
     assert result.unknown_refs == ["C9"]
 
 
+def test_line_numbers_without_an_id_go_to_the_one_excerpt_holding_them() -> None:
+    result = resolve_sentence("`parse` ends with `toml.loads` [C36-37].", _excerpts())
+    assert result.text == "`parse` ends with `toml.loads` [cfg.py:36-37]."
+    # Lines no excerpt holds are left out, not shown as text.
+    missing = resolve_sentence("It is cached [C80-90].", _excerpts())
+    assert missing.text == "It is cached."
+    assert missing.unknown_refs == ["[C80-90]"]
+
+
 def test_wide_citations_are_narrowed_to_the_lines_named() -> None:
     result = resolve_sentence("`parse` ends by calling `toml.loads` [C2].", _excerpts())
     assert result.text == "`parse` ends by calling `toml.loads` [cfg.py:37]."

@@ -1,0 +1,168 @@
+"""Diagrams and code tours through the API and the CLI (fake models and LLM)."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+import glowfin.config as config_module
+from glowfin import cli
+from glowfin.cli import _common
+from glowfin.server import create_app
+from tests.e2e.conftest import collect_sse, index_demo, make_state
+from tests.e2e.test_app_api import client_for
+
+# The demo repo: router.py has handle_route (lines 1-2) calling resolve (lines 5-6).
+_TOUR = (
+    "### Overview\n`handle_route` returns `resolve` of the `path` [C1:1-2].\n"
+    "### C1\n`handle_route` returns `resolve` of the `path` [C1:1-2].\n"
+    "### C2\n`resolve` strips the `path` [C2:5-6].\n"
+)
+
+
+@pytest.fixture(autouse=True)
+def _no_project_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(config_module, "_TOML_CANDIDATES", (tmp_path / ".glowfin.toml",))
+    for var in ("GROQ_API_KEY", "GLOWFIN_LLM_BACKEND", "GLOWFIN_LLM_MODEL", "GLOWFIN_LLM_BASE_URL"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.chdir(tmp_path)
+
+
+async def test_call_and_module_diagrams(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    demo = tmp_path / "demo"
+    subprocess.run(["git", "init", "-q", str(demo)], check=True)
+    subprocess.run(
+        ["git", "-C", str(demo), "remote", "add", "origin", "https://github.com/o/demo"],
+        check=True,
+    )
+    state.metadata.upsert_repo(repo_id, "demo", str(demo), status="ready", head_sha="abc123")
+    async with client_for(create_app(state=state)) as client:
+        base = f"/api/repos/{repo_id}/diagram"
+        by_name = (await client.get(f"{base}/calls", params={"symbol": "handle_route"})).json()
+        by_line = (
+            await client.get(f"{base}/calls", params={"file": "router.py", "line": 2})
+        ).json()
+        assert by_name == by_line
+        nodes = {n["name"]: n for n in by_name["nodes"]}
+        assert nodes["handle_route"]["role"] == "focus"
+        assert nodes["resolve"]["role"] == "callee"
+        assert by_name["edges"] == [
+            {"source": nodes["handle_route"]["id"], "target": nodes["resolve"]["id"], "count": 1}
+        ]
+        assert 'href "https://github.com/o/demo/blob/abc123/router.py#L5-L6"' in by_name["mermaid"]
+
+        missing = await client.get(f"{base}/calls", params={"symbol": "nothing"})
+        assert missing.status_code == 404 and "nothing" in missing.json()["detail"]
+        assert (await client.get(f"{base}/calls")).status_code == 422
+
+        modules = (await client.get(f"{base}/modules")).json()
+        assert [n["file"] for n in modules["nodes"]] == ["router.py"]
+        assert (await client.get(f"{base}/modules", params={"path": "lib"})).status_code == 404
+
+
+async def test_tour_streams_progress_then_the_verified_tour(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/tour", json={"topic": "how routing works"}
+        )
+        kinds = [k for k, _ in events]
+        assert kinds[0] == "status" and kinds[-1] == "tour"
+        assert "usage" in kinds
+        tour = events[-1][1]
+        assert [s["symbol"] for s in tour["steps"]] == ["handle_route", "resolve"]
+        assert tour["steps"][1]["note"] == "`resolve` strips the `path` [router.py:5-6]."
+        assert tour["codetour"]["steps"][0]["file"] == "router.py"
+        assert tour["markdown"].startswith("# Tour: how routing works")
+
+        # The same tour again comes from the cache.
+        again = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/tour", json={"topic": "how routing works"}
+        )
+        usage = next(d for k, d in again if k == "usage")
+        assert usage["cached_answer"] is True
+
+        bad = await client.post(f"/api/repos/{repo_id}/tour", json={"topic": "  "})
+        assert bad.status_code == 422
+
+
+async def test_tour_without_an_llm_is_the_reading_path(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _TOUR)
+
+    def broken() -> Any:
+        raise ValueError("GROQ_API_KEY is not set")
+
+    state.llm_factory = broken
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        events = await collect_sse(
+            client, "POST", f"/api/repos/{repo_id}/tour", json={"topic": "routing"}
+        )
+    notices = [d["message"] for k, d in events if k == "notice"]
+    assert notices and "without notes" in notices[0]
+    tour = events[-1][1]
+    assert not tour["written"] and len(tour["steps"]) == 2
+    assert all(s["note"] == "" for s in tour["steps"])
+
+
+@pytest.fixture
+def cli_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Any, str]:
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    monkeypatch.setattr("glowfin.api.engine.build_state", lambda: state)
+    monkeypatch.setattr(_common, "ensure_models", lambda: None)
+    monkeypatch.setattr(_common, "preload_models", lambda: None)
+    monkeypatch.setenv("GLOWFIN_DATA_DIR", str(tmp_path / "data"))
+    config_module.get_config.cache_clear()
+    return state, repo_id
+
+
+def test_cli_diagram(cli_state: tuple[Any, str], tmp_path: Path) -> None:
+    _, repo_id = cli_state
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["diagram", "handle_route", "-r", repo_id])
+    assert result.exit_code == 0, result.output
+    assert "handle_route  router.py:1" in result.output
+    assert "Calls" in result.output and "resolve  router.py:5" in result.output
+
+    mermaid = runner.invoke(cli.app, ["diagram", "router.py:5", "-r", repo_id, "--mermaid"])
+    assert mermaid.output.startswith("flowchart LR")
+
+    out = tmp_path / "flow.md"
+    saved = runner.invoke(cli.app, ["diagram", "handle_route", "-r", repo_id, "-o", str(out)])
+    assert saved.exit_code == 0, saved.output
+    assert "```mermaid\nflowchart LR" in out.read_text()
+
+    data = json.loads(runner.invoke(cli.app, ["diagram", "-r", repo_id, "--json"]).output)
+    assert data["kind"] == "modules"
+
+    missing = runner.invoke(cli.app, ["diagram", "nothing", "-r", repo_id])
+    assert missing.exit_code == 1 and "No function" in missing.output
+
+
+def test_cli_tour(cli_state: tuple[Any, str], tmp_path: Path) -> None:
+    _, repo_id = cli_state
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["tour", "how routing works", "-r", repo_id])
+    assert result.exit_code == 0, result.output
+    assert "Tour: how routing works" in result.output
+    assert "1. handle_route" in result.output and "2. resolve" in result.output
+    assert "strips the path [router.py:5-6]." in result.output
+
+    saved = tmp_path / ".tours" / "routing.tour"
+    saved.parent.mkdir()
+    written = runner.invoke(cli.app, ["tour", "how routing works", "-r", repo_id, "-o", str(saved)])
+    assert written.exit_code == 0, written.output
+    assert json.loads(saved.read_text())["$schema"] == "https://aka.ms/codetour-schema"
+
+    plain = runner.invoke(cli.app, ["tour", "routing", "-r", repo_id, "--no-llm", "--json"])
+    data = json.loads(plain.output)
+    assert data["written"] is False and data["usage"] is None

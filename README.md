@@ -36,6 +36,9 @@ from the code.
   with a code-aware model, and found by meaning, exact words (BM25) and exact symbol names at
   once, then reranked, with callers and callees resolved through imports. Docs and config files
   are indexed too, for "how do I run this" questions.
+- **Find your way around.** Code tours walk through a feature stop by stop, with verified
+  notes, and export to VS Code's CodeTour or Markdown. Call-flow and module diagrams come
+  straight from the index, with no LLM, and render as Mermaid on GitHub.
 - **Doc-drift detection.** Finds documentation that no longer matches the code: names, commands,
   flags, files and environment variables that are gone, documented defaults that differ, and
   statements the code contradicts. The first two need no LLM at all; a GitHub Action runs it on
@@ -61,6 +64,8 @@ glowfin index ./path/to/repo      # index a folder (or a clone URL)
 cd ./path/to/repo
 glowfin ask "how does routing work?"   # the repository is found from the current folder
 glowfin chat                      # a conversation, with follow-up questions
+glowfin tour "how a request is authenticated"   # the code behind a feature, in reading order
+glowfin diagram handle_request    # its callers and callees, as a tree or Mermaid
 glowfin drift .                   # find stale documentation
 glowfin serve                     # launch the web app at http://localhost:8000
 glowfin doctor                    # check the setup when something doesn't work

@@ -1,6 +1,7 @@
 // Where questions are written: a growing text box, "+" to focus the answer on a function or
 // class, Deep search, the model in use, and send (or stop while an answer streams in). Enter
-// sends, Shift Enter starts a new line. In check mode the text is fact-checked instead.
+// sends, Shift Enter starts a new line. In check mode the text is fact-checked instead, and in
+// tour mode it names the feature a code tour walks through.
 
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -10,6 +11,7 @@ import {
   Crosshair,
   Loader2,
   Plus,
+  Route,
   ScanSearch,
   ShieldCheck,
   Square,
@@ -20,6 +22,38 @@ import { useSettings } from "../../hooks/useSettings";
 import { api } from "../../lib/api";
 import type { Focus, SymbolHit } from "../../lib/types";
 import { cn } from "../../lib/utils";
+
+export type ComposerMode = "ask" | "check" | "tour";
+
+const MODE_TEXT: Record<
+  ComposerMode,
+  {
+    label: string;
+    placeholder: (repo: string) => string;
+    send: string;
+    max: number;
+  }
+> = {
+  ask: {
+    label: "Ask about the repository",
+    placeholder: (repo) => `Ask anything about ${repo}`,
+    send: "Send",
+    max: 8000,
+  },
+  check: {
+    label: "Statement to check",
+    placeholder: () => "Paste a statement from the docs, a PR or a chatbot",
+    send: "Check",
+    max: 2000,
+  },
+  tour: {
+    label: "Feature to tour",
+    placeholder: () =>
+      "Name a feature or flow, e.g. how a request is authenticated",
+    send: "Start the tour",
+    max: 500,
+  },
+};
 
 export interface FocusChoice extends Focus {
   /** What to call it in the chip: a definition's name or `file:line`. */
@@ -37,9 +71,11 @@ interface Props {
   onDeep: (deep: boolean) => void;
   focus: FocusChoice | null;
   onFocus: (focus: FocusChoice | null) => void;
-  mode?: "ask" | "check";
-  onExitCheck?: () => void;
-  checking?: boolean;
+  mode?: ComposerMode;
+  /** Leave check or tour mode (back to asking). */
+  onExitMode?: () => void;
+  /** A fact-check or tour is being made. */
+  working?: boolean;
   placeholder?: string;
   rows?: number;
 }
@@ -77,7 +113,7 @@ function FocusPicker({
     enabled: debounced.length > 0,
     placeholderData: (previous) => previous,
   });
-  const hits: SymbolHit[] = debounced ? results.data ?? [] : [];
+  const hits: SymbolHit[] = debounced ? (results.data ?? []) : [];
 
   function pick(hit: SymbolHit) {
     onPick({ file: hit.file, line: hit.start, label: hit.name });
@@ -178,8 +214,8 @@ export function Composer({
   focus,
   onFocus,
   mode = "ask",
-  onExitCheck,
-  checking,
+  onExitMode,
+  working,
   placeholder,
   rows = 1,
 }: Props) {
@@ -195,7 +231,7 @@ export function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 240)}px`;
   }, [text]);
 
-  const busy = streaming || checking;
+  const busy = streaming || working;
   const canSend = text.trim().length > 0 && !disabled && !busy;
 
   function send() {
@@ -216,10 +252,10 @@ export function Composer({
       className="relative"
     >
       <label htmlFor="composer" className="sr-only">
-        {mode === "check" ? "Statement to check" : `Ask about ${repoName}`}
+        {mode === "ask" ? `Ask about ${repoName}` : MODE_TEXT[mode].label}
       </label>
       <div className="flex flex-col gap-2 rounded-[26px] border border-border-default bg-elevated py-3 pl-[18px] pr-3 transition-colors focus-within:border-border-strong">
-        {(focus || mode === "check") && (
+        {(focus || mode !== "ask") && (
           <div className="flex flex-wrap gap-1.5">
             {mode === "check" && (
               <span className="inline-flex items-center gap-1.5 rounded-full bg-success/10 py-1 pl-2.5 pr-1 text-xs text-[#7ee2a0]">
@@ -227,7 +263,21 @@ export function Composer({
                 Checking a statement against the code
                 <button
                   type="button"
-                  onClick={onExitCheck}
+                  onClick={onExitMode}
+                  aria-label="Ask a question instead"
+                  className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10"
+                >
+                  <X size={12} />
+                </button>
+              </span>
+            )}
+            {mode === "tour" && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-pill py-1 pl-2.5 pr-1 text-xs text-pill-ink">
+                <Route size={13} aria-hidden="true" />
+                Touring a feature, stop by stop
+                <button
+                  type="button"
+                  onClick={onExitMode}
                   aria-label="Ask a question instead"
                   className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-white/10"
                 >
@@ -270,12 +320,11 @@ export function Composer({
             }
           }}
           placeholder={
-            placeholder ??
-            (mode === "check"
-              ? "Paste a statement from the docs, a PR or a chatbot"
-              : `Ask anything about ${repoName}`)
+            mode === "ask"
+              ? (placeholder ?? MODE_TEXT.ask.placeholder(repoName))
+              : MODE_TEXT[mode].placeholder(repoName)
           }
-          maxLength={mode === "check" ? 2000 : 8000}
+          maxLength={MODE_TEXT[mode].max}
           className="max-h-[240px] w-full resize-none bg-transparent py-1 text-[16px] leading-normal text-text-primary outline-none placeholder:text-text-muted"
         />
         <div className="flex items-center gap-1.5">
@@ -352,10 +401,11 @@ export function Composer({
             <button
               type="submit"
               disabled={!canSend}
-              aria-label={mode === "check" ? "Check" : "Send"}
+              aria-label={MODE_TEXT[mode].send}
+              title={mode === "ask" ? undefined : MODE_TEXT[mode].send}
               className="flex h-9 w-9 items-center justify-center rounded-full bg-text-primary text-text-inverse transition-opacity disabled:opacity-30"
             >
-              {checking ? (
+              {working ? (
                 <Loader2 size={16} className="animate-spin" />
               ) : (
                 <ArrowUp size={17} strokeWidth={2.4} />

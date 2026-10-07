@@ -33,6 +33,8 @@ FILES = {
         "import { fetchJson } from './http.js';\nexport const load = () => fetchJson('/a');\n"
     ),
     "web/http.ts": "export function fetchJson(url: string) {\n  return fetch(url);\n}\n",
+    # `serve` here is a method of some object, not the Python function of that name.
+    "web/view.ts": "export const show = (app: any) => app.serve('/');\n",
 }
 
 
@@ -66,6 +68,12 @@ def test_ambiguous_method_names_stay_unresolved(tmp_path: Path) -> None:
     table = _table(tmp_path)
     # `get` is defined twice (Store.get and util.get); `store.get` can't be told apart by name.
     assert table.resolve(_ref(table, "pkg/service.py", "get")) is None  # type: ignore[arg-type]
+
+
+def test_calls_never_resolve_into_another_language(tmp_path: Path) -> None:
+    table = _table(tmp_path)
+    assert table.resolve(_ref(table, "web/view.ts", "serve")) is None  # type: ignore[arg-type]
+    assert ("web/view.ts", "pkg/service.py") not in table.file_edges()
 
 
 def test_callers_and_callees(tmp_path: Path) -> None:

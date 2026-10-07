@@ -181,6 +181,7 @@ class SymbolTable:
         for f in self.files:
             self._dirs[posixpath.dirname(f)].append(f)
         self._module_cache: dict[tuple[str, str], list[str]] = {}
+        self._file_edges: Counter[tuple[str, str]] | None = None
 
     # --- lookups --------------------------------------------------------------------------------
 
@@ -233,7 +234,7 @@ class SymbolTable:
 
     def resolve(self, ref: RefRow) -> DefRow | None:
         """The definition a call site refers to, or ``None`` when it can't be told apart."""
-        candidates = self.by_name.get(ref.name)
+        candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
@@ -260,7 +261,11 @@ class SymbolTable:
             module, original = imported[ref.name]
             files = set(self.module_files(module, ref.file))
             wanted = original if original and original != "default" else ref.name
-            found = [d for d in self.by_name.get(wanted, candidates) if d.file in files]
+            found = [
+                d
+                for d in _same_language(self.by_name.get(wanted, candidates), ref.file)
+                if d.file in files
+            ]
             if found:
                 return found[0]
         same_dir = [
@@ -316,6 +321,11 @@ class SymbolTable:
 
     def file_edges(self) -> Counter[tuple[str, str]]:
         """How often each file uses another: resolved calls plus resolved imports."""
+        if self._file_edges is None:
+            self._file_edges = self._count_file_edges()
+        return Counter(self._file_edges)
+
+    def _count_file_edges(self) -> Counter[tuple[str, str]]:
         edges: Counter[tuple[str, str]] = Counter()
         for ref in self.refs:
             target = self.resolve(ref)
@@ -342,3 +352,34 @@ def _segment_match(path: str, dotted: str) -> bool:
     """``dotted`` must match whole path segments (``a/b`` matches ``src/a/b.py``, not ``xa/b.py``)."""
     index = path.rfind(dotted)
     return index == 0 or path[index - 1] == "/"
+
+
+# Source files whose code can call each other's definitions, by extension. A call in one family
+# never resolves to a definition in another (`text.replace(...)` in TypeScript is not a Python
+# function that happens to be called `replace`).
+_LANGUAGE_FAMILIES = {
+    **dict.fromkeys((".py", ".pyi", ".pyx", ".ipynb"), "python"),
+    **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"), "js"),
+    **dict.fromkeys((".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".m"), "c"),
+    **dict.fromkeys((".java", ".kt", ".kts", ".scala"), "jvm"),
+    **dict.fromkeys((".sh", ".bash", ".zsh"), "shell"),
+    ".go": "go",
+    ".rs": "rust",
+    ".rb": "ruby",
+    ".php": "php",
+    ".cs": "csharp",
+    ".swift": "swift",
+    ".sql": "sql",
+}
+
+
+def _language_family(path: str) -> str | None:
+    return _LANGUAGE_FAMILIES.get(posixpath.splitext(path)[1].lower())
+
+
+def _same_language(candidates: list[DefRow], from_file: str) -> list[DefRow]:
+    """The candidates a call in ``from_file`` can reach: same language family (or not code)."""
+    family = _language_family(from_file)
+    if family is None:
+        return candidates
+    return [d for d in candidates if _language_family(d.file) in (family, None)]

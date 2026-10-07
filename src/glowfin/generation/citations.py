@@ -34,6 +34,8 @@ _REF_GROUP_RE = re.compile(
     r"\[\s*(C\d+(?:\s*:\s*\d+(?:\s*[-–]\s*\d+)?)?(?:\s*[,;]\s*C\d+(?:\s*:\s*\d+(?:\s*[-–]\s*\d+)?)?)*)\s*\]"
 )
 _REF_RE = re.compile(r"(C\d+)(?:\s*:\s*(\d+)(?:\s*[-–]\s*(\d+))?)?")
+# A slip some models make: line numbers with no excerpt id ([C155-160] for [C2:155-160]).
+BARE_LINES_RE = re.compile(r"\[\s*C(\d+)\s*[-–]\s*(\d+)\s*\]")
 _WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
 # A citation wider than this many lines is narrowed to the lines the sentence talks about.
 WIDE_SPAN_LINES = 12
@@ -63,6 +65,17 @@ def resolve_sentence(sentence: str, excerpts: Sequence[ContextExcerpt]) -> Resol
     """Rewrite the excerpt-id citations in ``sentence`` as ``[path:start-end]`` spans."""
     by_ref = {label(i): e for i, e in enumerate(excerpts)}
     result = Resolution(text=sentence)
+
+    def bare(match: re.Match[str]) -> str:
+        # Point it at the one excerpt holding those lines; leave it out when that is unclear.
+        start, end = sorted((int(match.group(1)), int(match.group(2))))
+        homes = [i for i, e in enumerate(excerpts) if e.start_line <= start and end <= e.end_line]
+        if len(homes) == 1:
+            return f"[{label(homes[0])}:{start}-{end}]"
+        result.unknown_refs.append(match.group(0))
+        return ""
+
+    sentence = BARE_LINES_RE.sub(bare, sentence)
     body = _REF_GROUP_RE.sub("", sentence)
 
     def rewrite(group: re.Match[str]) -> str:

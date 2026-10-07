@@ -95,7 +95,29 @@ Questions from `ask`, `chat` and `explain` are saved as conversations, which the
 too. While `glowfin serve` is running, `glowfin ask` answers through it, so the local models
 don't have to load again (`--local` answers in the command itself).
 
-## 5. Check for documentation drift
+## 5. Find your way around
+
+```bash
+glowfin tour "how a request is authenticated"     # the code behind a feature, stop by stop
+glowfin tour "..." --out .tours/auth.tour         # as a VS Code CodeTour (or .md for Markdown)
+glowfin tour "..." --no-llm                       # just the reading path, no tokens
+glowfin diagram handle_request                    # what calls it and what it calls
+glowfin diagram src/app/router.py:42 --mermaid    # the definition at that line, as Mermaid
+glowfin diagram --path src/app --out map.md       # how the files under src/app depend on each other
+```
+
+A tour searches for the code behind a feature, picks up to six definitions (`--steps` up to 12)
+and puts them in reading order, callers before what they call. The LLM then writes a short note
+for each stop; every note sentence cites the stop's lines and is checked like an answer, and
+sentences the code doesn't support are left out. A tour costs one LLM call (about 4k tokens)
+and the same tour again is free.
+
+Diagrams come straight from the index, with no LLM: a call flow shows a definition's callers and
+two levels of what it calls, and a module map shows the most central files and their
+dependencies. Calls to names defined in several places are left out rather than guessed. Every
+box links to its code in the Mermaid output, which GitHub renders in Markdown.
+
+## 6. Check for documentation drift
 
 ```bash
 glowfin drift . --no-llm           # stale names and wrong defaults, no LLM needed
@@ -106,7 +128,7 @@ glowfin check "Retries default to 3."   # fact-check one statement
 
 See [Documentation drift](drift.md) for reports, pull requests and the GitHub Action.
 
-## 6. Launch the web UI
+## 7. Launch the web UI
 
 ```bash
 glowfin serve
@@ -115,9 +137,11 @@ glowfin serve
 
 The web app has a conversation list per repository, answers whose numbered citations open the
 cited lines in a side panel, a repositories page, settings for the model and keys, and the drift
-report, all from one process on one port.
+report, all from one process on one port. Under the question box, **Tour a feature** and **Map
+the code** do what `glowfin tour` and `glowfin diagram` do; any definition open in the side
+panel has a **Call flow** button, and a box in a diagram opens its code.
 
-## 7. When something doesn't work
+## 8. When something doesn't work
 
 ```bash
 glowfin doctor          # settings, API key, local models, disk, indexes, web app

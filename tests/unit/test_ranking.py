@@ -36,3 +36,25 @@ def test_prior_reorders_close_scores() -> None:
         [(test_chunk, 2.0), (code_chunk, 1.5)], plan_query("how are retries scheduled"), top_k=2
     )
     assert chosen == [code_chunk, test_chunk]
+
+
+def test_starter_questions_skip_private_and_nested_helpers() -> None:
+    from glowfin.api.code import suggestions_from_map
+    from glowfin.retrieval.repomap import MapFile, MapSymbol, RepoMap
+
+    repo_map = RepoMap(
+        files=[
+            MapFile(
+                "src/app/tours.py",
+                1.0,
+                [
+                    MapSymbol("_linked.replace", "function", 9, "def replace(m)", 51),
+                    MapSymbol("useQuery.update", "function", 12, "const update", 20),
+                    MapSymbol("Tour", "class", 20, "class Tour", 7),
+                ],
+            ),
+            MapFile("src/app/cache.py", 0.5, [MapSymbol("_hidden", "function", 3, "", 9)]),
+        ]
+    )
+    titles = [s["title"] for s in suggestions_from_map(repo_map)]
+    assert titles == ["How does the `Tour` class work?"]

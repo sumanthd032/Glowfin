@@ -128,6 +128,20 @@ still read when the new names are absent.
 - `glowfin ask` answers through a running `glowfin serve` with the same version and data,
   skipping model loading (about 4 s instead of 9 s for a cached answer); `--local` opts out and
   `GLOWFIN_SERVER_URL` points at another port. `GET /api/health` supports this.
+- Code tours: `glowfin tour "<feature>"` finds the code behind a feature, orders it for reading
+  (callers before what they call) and adds a short note per stop whose sentences cite the code
+  and are checked like answers. One LLM call, cached; `--no-llm` gives the reading path alone.
+  Export with `--out` as a VS Code CodeTour (`.tour`) or Markdown (`.md`), or use `--json`.
+  API: `POST /api/repos/{id}/tour` (SSE).
+- Diagrams from the index, with no LLM: `glowfin diagram <name|FILE:LINE>` shows what calls a
+  definition and what it calls (`--depth`), and `glowfin diagram --path <folder>` maps how the
+  most central files depend on each other. `--mermaid` prints, and `--out diagram.md` saves, a
+  Mermaid diagram whose boxes link to the code. API:
+  `GET /api/repos/{id}/diagram/calls` and `/diagram/modules`.
+- In the web app, **Tour a feature** and **Map the code** under the question box; tours show
+  each stop with its verified note, open the code beside it and download as CodeTour or
+  Markdown. Diagrams open in a dialog (zoom, drag to pan, copy as Mermaid) and a box opens its
+  code; the code panel has a **Call flow** button for the definition it shows.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project
@@ -229,6 +243,12 @@ still read when the new names are absent.
 - Some models mark inline code with invisible characters instead of backticks; answers now
   show it as code.
 - `[index] ignore_file` was never read; a custom ignore file name now takes effect.
+- Citations written as line numbers without an excerpt id (`[C155-160]`, a slip seen with
+  Gemini) showed up as text; they now count when exactly one excerpt holds those lines.
+- A call was linked to a definition in another language when the name was unique (a TypeScript
+  `text.replace()` to a Python function named `replace`), skewing the repo map, starter
+  questions and related code. Calls now resolve within their own language.
+- Starter questions no longer suggest helpers nested inside other functions.
 - `[drift] severity_threshold` never had an effect; it is no longer documented and is ignored
   if set.
 - About a third of all source lines were never indexed: only functions, classes and methods

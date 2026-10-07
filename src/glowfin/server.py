@@ -17,7 +17,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from glowfin import __version__
-from glowfin.api import ask, code, conversations, drift, repos, settings
+from glowfin.api import ask, code, conversations, drift, explore, repos, settings
 from glowfin.api.engine import AppState, build_state
 from glowfin.api.security import AccessGuard, is_loopback
 from glowfin.config import Config, get_config
@@ -79,6 +79,7 @@ def create_app(
     app.include_router(drift.router)
     app.include_router(conversations.router)
     app.include_router(code.router)
+    app.include_router(explore.router)
     app.include_router(settings.router)
 
     _mount_frontend(app)

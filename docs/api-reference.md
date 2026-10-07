@@ -123,6 +123,50 @@ Every question and answer is saved per repository.
 `links.editor` opens the file in the editor chosen in settings (`[ui] editor`); `links.permalink`
 points at the indexed commit when the repository has a web `origin` remote.
 
+## Tours and diagrams
+
+### `GET /api/repos/{id}/diagram/calls`
+
+The call flow of one definition, from the symbol table (no LLM). Name it with `symbol` (a name
+or `Parent.name`) or with `file` and `line`; `depth` (1-4, default 2) is how many levels of
+callees to follow.
+
+Returns `{kind: "calls", title, nodes, edges, notes, truncated, mermaid}`. Each node is
+`{id, name, kind, file, start, end, role}` with `role` `focus`, `caller` or `callee` (a caller
+of kind `file` is top-level code); each edge is `{source, target, count}`, `count` being the
+number of call sites. `notes` explain what was left out. `mermaid` is the diagram as a Mermaid
+flowchart whose boxes link to the code at the indexed commit when there is a web remote.
+
+Errors: `422` without `symbol` or `file`+`line`; `404` when nothing is defined there; `409`
+when the name is defined in several places (`detail.candidates` lists them as `file:line`) or
+the repository has no symbol table yet (re-index it).
+
+### `GET /api/repos/{id}/diagram/modules?path=&limit=18`
+
+The most central code files (from the repo map, tests left out) and how they depend on each
+other: `{kind: "modules", ...}` as above, with one node per file (`role` `module`) and edges
+weighted by calls and imports. `path` limits it to one folder; `limit` is 2-60.
+
+### `POST /api/repos/{id}/tour`
+
+Body: `{"topic": "how a request is authenticated", "steps": 6, "fresh": false}` (`steps` 2-12;
+`fresh` skips the cached notes). Answers with an SSE stream:
+
+```
+event: status   data: {"stage": "searching" | "ordering" | "drafting" | "verifying", "message": "..."}
+event: usage    data: {"prompt_tokens": 3841, "completion_tokens": 412, ..., "cached_answer": false}
+event: notice   data: {"message": "Today's LLM token budget ... Here is the reading path without notes."}
+event: tour     data: {topic, repo, commit, overview, steps, dropped, written, codetour, markdown}
+event: error    data: {"message": "...", "type": "not_found" | "reindex_required"}
+```
+
+Each step is `{file, start, end, symbol, kind, language, signature, summary, note, checks,
+lines}`: `note` holds the verified sentences, each ending with its `[path:start-end]`
+citation, and `checks` labels each one `verified` or `weak`. `dropped` counts the sentences left
+out. When no LLM is available (no key, budget spent) the tour still arrives, without notes,
+after a `notice`. `codetour` is a [CodeTour](https://aka.ms/codetour) file and `markdown` the
+tour as Markdown with permalinks.
+
 ## Settings, usage and models
 
 ### `GET /api/settings`

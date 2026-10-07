@@ -41,6 +41,22 @@ _REPO_OPTION = typer.Option(
 _MARKUP_RE = re.compile(r"\[(?P<file>[^\[\]\s:]+):(?P<start>\d+)(?:-\d+)?\]|`(?P<code>[^`\n]+)`")
 
 
+def styled_answer(chunk: str, link: Callable[[str, int], str]) -> Text:
+    """Answer text for the terminal: citations as clickable links, `code` in bold."""
+    text = Text()
+    pos = 0
+    for match in _MARKUP_RE.finditer(chunk):
+        text.append(chunk[pos : match.start()])
+        if match.group("code"):
+            text.append(match.group("code"), style="bold")
+        else:
+            url = link(match.group("file"), int(match.group("start")))
+            text.append(match.group(0), style=Style(color="cyan", link=url))
+        pos = match.end()
+    text.append(chunk[pos:])
+    return text
+
+
 class AnswerPrinter:
     """Collects an answer's events and, unless ``quiet``, prints them as they arrive."""
 
@@ -114,23 +130,9 @@ class AnswerPrinter:
 
     # --- the answer as wrapped prose -------------------------------------------------------
 
-    def _styled(self, chunk: str) -> Text:
-        text = Text()
-        pos = 0
-        for match in _MARKUP_RE.finditer(chunk):
-            text.append(chunk[pos : match.start()])
-            if match.group("code"):
-                text.append(match.group("code"), style="bold")
-            else:
-                url = self.link(match.group("file"), int(match.group("start")))
-                text.append(match.group(0), style=Style(color="cyan", link=url))
-            pos = match.end()
-        text.append(chunk[pos:])
-        return text
-
     def _write(self, chunk: str) -> None:
         """Print streamed text, wrapping at word boundaries without reflowing earlier lines."""
-        styled = self._styled(chunk)
+        styled = styled_answer(chunk, self.link)
         for match in re.finditer(r"\n|[^ \n]+", styled.plain):
             if match.group() == "\n":
                 if self._wrote:

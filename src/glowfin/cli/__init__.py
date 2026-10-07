@@ -5,6 +5,7 @@ A thin typer layer over the same engine the server uses, grouped by purpose:
 * repositories (``index``, ``list``, ``status``, ``remove``) in :mod:`glowfin.cli.repos`;
 * questions (``ask``, ``chat``, ``explain``, ``guide``, ``check``, ``usage``) in
   :mod:`glowfin.cli.answers`;
+* exploring the code (``tour``, ``diagram``) in :mod:`glowfin.cli.explore`;
 * documentation drift (``drift``) in :mod:`glowfin.cli.drift`;
 * setup (``serve``, ``models``, ``config``, ``doctor``) in :mod:`glowfin.cli.system` and
   :mod:`glowfin.cli.doctor`.
@@ -23,10 +24,14 @@ import typer
 from rich.console import Console
 from rich.panel import Panel
 
-from glowfin.cli import answers, drift, repos, system  # noqa: F401 - registers commands
 from glowfin.cli._app import app, console
-from glowfin.cli.answers import GUIDE_SECTIONS
 from glowfin.utils.logger import get_logger
+
+# isort: off
+# Registers the commands, in the order `glowfin --help` lists them.
+from glowfin.cli import repos, answers, explore, drift, system  # noqa: F401
+from glowfin.cli.answers import GUIDE_SECTIONS
+# isort: on
 
 __all__ = ["GUIDE_SECTIONS", "app", "legacy_main", "main"]
 

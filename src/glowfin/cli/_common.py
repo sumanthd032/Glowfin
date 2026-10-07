@@ -296,7 +296,7 @@ def emit_json(data: Any) -> None:
 
 def print_usage(data: dict[str, Any], out: Console) -> None:
     if data.get("cached_answer"):
-        out.print("[dim]Answered from cache: no tokens used.[/dim]")
+        out.print("[dim]From the cache: no tokens used.[/dim]")
         return
     if not data.get("calls"):
         return

@@ -1,5 +1,6 @@
 // The cited-code panel: the cited lines highlighted in their file with a few lines around them,
-// previous/next across the answer's citations, open in editor, permalink, and "ask about this".
+// previous/next across the answer's citations, open in editor, permalink, "ask about this" and
+// the call flow of the definition shown.
 
 import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
@@ -14,6 +15,7 @@ import {
   Link2,
   Loader2,
   MessageSquarePlus,
+  Workflow,
   X,
 } from "lucide-react";
 
@@ -36,6 +38,8 @@ interface Props {
   onIndex: (index: number) => void;
   onClose: () => void;
   onAskAbout?: (span: CodeSpan) => void;
+  /** Show what calls the definition and what it calls (offered when the span names one). */
+  onCallFlow?: (span: CodeSpan) => void;
   /** What the cited lines are evidence for (the sentences citing them). */
   note?: (span: CodeSpan) => ReactNode;
   /** "Citation" in answers, "Code" for a fact-check. */
@@ -81,6 +85,7 @@ export function CodePanel({
   onIndex,
   onClose,
   onAskAbout,
+  onCallFlow,
   note,
   noun = "Citation",
 }: Props) {
@@ -106,7 +111,7 @@ export function CodePanel({
   if (!span) return null;
   const data = excerpt.data;
   const language = data
-    ? PRISM_LANGUAGES[data.language] ?? data.language
+    ? (PRISM_LANGUAGES[data.language] ?? data.language)
     : "text";
 
   return (
@@ -245,20 +250,41 @@ export function CodePanel({
 
       <div className="flex flex-col gap-2 p-3">
         {note?.(span)}
-        {onAskAbout && (
-          <button
-            type="button"
-            onClick={() => onAskAbout(span)}
-            className={cn("btn-secondary self-start rounded-lg text-xs")}
-          >
-            <MessageSquarePlus size={14} aria-hidden="true" />
-            Ask about{" "}
-            {span.symbol ? (
-              <code className="font-mono">{span.symbol}</code>
-            ) : (
-              citationLabel(span)
+        {(onAskAbout || (onCallFlow && span.symbol)) && (
+          <div className="flex flex-wrap gap-2">
+            {onAskAbout && (
+              <button
+                type="button"
+                onClick={() => onAskAbout(span)}
+                className={cn("btn-secondary min-w-0 rounded-lg text-xs")}
+              >
+                <MessageSquarePlus
+                  size={14}
+                  className="shrink-0"
+                  aria-hidden="true"
+                />
+                <span className="truncate">
+                  Ask about{" "}
+                  {span.symbol ? (
+                    <code className="font-mono">{span.symbol}</code>
+                  ) : (
+                    citationLabel(span)
+                  )}
+                </span>
+              </button>
             )}
-          </button>
+            {onCallFlow && span.symbol && (
+              <button
+                type="button"
+                onClick={() => onCallFlow(span)}
+                className="btn-secondary rounded-lg text-xs"
+                title="What calls it and what it calls, drawn from the index"
+              >
+                <Workflow size={14} aria-hidden="true" />
+                Call flow
+              </button>
+            )}
+          </div>
         )}
       </div>
     </section>

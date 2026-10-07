@@ -6,6 +6,7 @@ import type {
   CheckResult,
   Conversation,
   ConversationDetail,
+  Diagram,
   DriftReport,
   FileExcerpt,
   FileHit,
@@ -30,7 +31,7 @@ export class ApiError extends Error {
 }
 
 /** The human-readable message of a FastAPI error body (`{"detail": ...}`), or the raw text. */
-function errorMessage(text: string, fallback: string): string {
+export function errorMessage(text: string, fallback: string): string {
   try {
     const body = JSON.parse(text) as { detail?: unknown };
     if (typeof body.detail === "string") return body.detail;
@@ -39,7 +40,7 @@ function errorMessage(text: string, fallback: string): string {
       const field = Array.isArray(first.loc)
         ? first.loc.slice(1).join(".")
         : "";
-      return field ? `${field}: ${first.msg}` : first.msg ?? fallback;
+      return field ? `${field}: ${first.msg}` : (first.msg ?? fallback);
     }
   } catch {
     // not JSON
@@ -129,6 +130,18 @@ export const api = {
   suggestions: (id: string) => request<Suggestion[]>(`${repo(id)}/suggestions`),
   check: (id: string, text: string) =>
     request<CheckResult>(`${repo(id)}/check`, json("POST", { text })),
+  callDiagram: (id: string, file: string, line: number, depth = 2) =>
+    request<Diagram>(
+      `${repo(id)}/diagram/calls?${new URLSearchParams({
+        file,
+        line: String(line),
+        depth: String(depth),
+      })}`,
+    ),
+  moduleDiagram: (id: string, path = "") =>
+    request<Diagram>(
+      `${repo(id)}/diagram/modules${path ? `?path=${encodeURIComponent(path)}` : ""}`,
+    ),
 
   runDrift: (id: string) =>
     request<DriftReport>(`${repo(id)}/drift`, { method: "POST" }),
@@ -149,6 +162,7 @@ export const api = {
 
 export const endpoints = {
   ask: (id: string) => `${repo(id)}/ask`,
+  tour: (id: string) => `${repo(id)}/tour`,
   index: (id: string) => `${repo(id)}/index`,
   driftStream: (id: string) => `${repo(id)}/drift/stream`,
   pullModels: () => "/api/models/pull",

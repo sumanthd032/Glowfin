@@ -1,5 +1,6 @@
-// The chat: a new conversation (starters and fact-checks) or a saved one, with answers streaming
-// in, and the cited code beside them. Routes: /r/:repoId and /r/:repoId/c/:conversationId.
+// The chat: a new conversation (starters, fact-checks, code tours and the module map) or a saved
+// one, with answers streaming in, and the cited code beside them. Routes: /r/:repoId and
+// /r/:repoId/c/:conversationId.
 
 import {
   useCallback,
@@ -9,6 +10,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,14 +21,29 @@ import {
   FileWarning,
   FolderGit2,
   Loader2,
+  Network,
   Plus,
   RefreshCw,
+  Route,
   ShieldCheck,
 } from "lucide-react";
 
 import { AssistantMessage } from "../components/chat/AssistantMessage";
 import { CodePanel, type CodeSpan } from "../components/chat/CodePanel";
-import { Composer, type FocusChoice } from "../components/chat/Composer";
+import {
+  Composer,
+  type ComposerMode,
+  type FocusChoice,
+} from "../components/chat/Composer";
+import {
+  DiagramDialog,
+  type DiagramRequest,
+} from "../components/explore/DiagramDialog";
+import {
+  NoteText,
+  TourCard,
+  type TourRun,
+} from "../components/explore/TourCard";
 import { GlowfinMark } from "../components/GlowfinMark";
 import { RepoStatusDot } from "../components/shell/Sidebar";
 import { SidebarToggle } from "../components/shell/SidebarToggle";
@@ -35,32 +52,45 @@ import { useConversation } from "../hooks/useConversations";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useRepo, useRepos } from "../hooks/useRepos";
 import { useShortcuts } from "../hooks/useShortcuts";
+import { USAGE_KEY } from "../hooks/useSettings";
+import { streamSSE } from "../hooks/useSSE";
 import {
   fromStored,
   splitSentences,
   type NumberedCitation,
 } from "../lib/answer";
-import { api } from "../lib/api";
+import { api, endpoints, errorMessage } from "../lib/api";
 import { indexPercent, shortSha } from "../lib/repos";
 import { readPref, writePref } from "../lib/storage";
-import type { CheckResult, Grounding, Repo, StoredMessage } from "../lib/types";
+import type {
+  CheckResult,
+  Diagram,
+  DiagramNode,
+  Grounding,
+  Repo,
+  StoredMessage,
+  Tour,
+  Usage,
+} from "../lib/types";
 import { cn, downloadText, formatEta, slugify } from "../lib/utils";
 import { useChatStreams, type LiveTurn } from "../state/chatStreams";
 import { useShell } from "../state/shell";
 
-const TOUR_PROMPT =
+const ORIENTATION_PROMPT =
   "Give me a tour of this repository: what it does, how the code is organised, the main entry " +
   "points, and where a new contributor should start reading.";
 
 interface PanelState {
-  /** The answer (or check) the spans come from, to highlight its active pill. */
+  /** What the spans come from (an answer, a check, a tour, a diagram), to mark the open one. */
   source: string;
   spans: CodeSpan[];
   index: number;
-  content: string;
-  grounding: Grounding | null;
   noun: string;
+  /** What the code shown is evidence for, under it. */
+  note?: (span: CodeSpan) => ReactNode;
 }
+
+const CITATION_IN_NOTE = /\[([^[\]\s:]+):(\d+)(?:-(\d+))?\]/g;
 
 const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
 
@@ -321,6 +351,212 @@ function CheckCard({
   );
 }
 
+// --- Notes under the code panel --------------------------------------------------------------
+
+function CheckDot({ label }: { label: string }) {
+  return (
+    <span
+      className={cn(
+        "mr-1.5 inline-block h-2 w-2 rounded-full align-middle",
+        label === "verified" && "bg-success",
+        label === "weak" && "bg-warning",
+        label === "unsupported" && "bg-danger",
+      )}
+      title={
+        label === "verified"
+          ? "Verified"
+          : label === "weak"
+            ? "Weak support"
+            : "Unsupported"
+      }
+    />
+  );
+}
+
+function NoteBox({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-void p-3 text-[13px] leading-relaxed">
+      {children}
+    </div>
+  );
+}
+
+/** Under a citation: the answer's sentences that cite it, with their checks. */
+function answerNote(content: string, grounding: Grounding | null) {
+  return (span: CodeSpan): ReactNode => {
+    const citing = splitSentences(content).filter((s) =>
+      s.keys.includes(span.key),
+    );
+    if (citing.length === 0) return null;
+    const checks = grounding?.sentences ?? [];
+    return (
+      <NoteBox>
+        <p className="text-xs text-text-secondary">
+          {citing.length === 1
+            ? "Cited for"
+            : `Cited for ${citing.length} sentences`}
+        </p>
+        {citing.map((s, i) => {
+          const label = checks.find(
+            (c) => normal(c.text) === normal(s.plain),
+          )?.label;
+          return (
+            <p key={i} className="text-text-soft">
+              {label && <CheckDot label={label} />}
+              {s.plain.replace(/`/g, "")}
+            </p>
+          );
+        })}
+      </NoteBox>
+    );
+  };
+}
+
+/** The stops of a tour as panel spans: each highlights the lines its note cites (else its head). */
+function tourSpans(
+  tour: Tour,
+  index: number,
+  cited?: { start: number; end: number },
+): CodeSpan[] {
+  return tour.steps.map((step, i) => {
+    let start = step.start;
+    let end = Math.min(
+      step.end,
+      step.start + Math.max(0, step.lines.length - 1),
+    );
+    const ranges = [...step.note.matchAll(CITATION_IN_NOTE)]
+      .filter((m) => m[1] === step.file)
+      .map((m) => [Number(m[2]), Number(m[3] ?? m[2])]);
+    if (ranges.length > 0) {
+      start = Math.min(...ranges.map((r) => r[0]));
+      end = Math.max(...ranges.map((r) => r[1]));
+    }
+    if (i === index && cited) ({ start, end } = cited);
+    return {
+      key: `stop-${i}`,
+      file: step.file,
+      start,
+      end,
+      symbol: step.symbol,
+    };
+  });
+}
+
+function tourNote(tour: Tour) {
+  return (span: CodeSpan): ReactNode => {
+    const i = Number(span.key.replace("stop-", ""));
+    const step = tour.steps[i];
+    if (!step) return null;
+    return (
+      <NoteBox>
+        <p className="text-xs text-text-secondary">
+          Stop {i + 1} of {tour.steps.length}: {step.kind}{" "}
+          <code className="font-mono">{step.symbol}</code>
+        </p>
+        {step.checks.length > 0 ? (
+          step.checks.map((c, k) => (
+            <p key={k} className="text-text-soft">
+              <CheckDot label={c.label} />
+              <NoteText text={c.text} />
+            </p>
+          ))
+        ) : (
+          <p className="text-text-secondary">
+            {step.summary || "No note could be verified for this stop."}
+          </p>
+        )}
+      </NoteBox>
+    );
+  };
+}
+
+/** The boxes of a diagram as panel spans (a call-flow box highlights its definition's head). */
+function diagramSpans(diagram: Diagram): CodeSpan[] {
+  return diagram.nodes.map((n) => ({
+    key: n.id,
+    file: n.file,
+    start: n.start,
+    end: diagram.kind === "calls" ? Math.min(n.end, n.start + 30) : n.start,
+    symbol: diagram.kind === "calls" && n.kind !== "file" ? n.name : null,
+  }));
+}
+
+function diagramNote(diagram: Diagram) {
+  const names = (ids: string[]) =>
+    ids
+      .map((id) => diagram.nodes.find((n) => n.id === id)?.name ?? id)
+      .join(", ");
+  return (span: CodeSpan): ReactNode => {
+    const node = diagram.nodes.find((n) => n.id === span.key);
+    if (!node) return null;
+    const into = diagram.edges
+      .filter((e) => e.target === node.id)
+      .map((e) => e.source);
+    const out = diagram.edges
+      .filter((e) => e.source === node.id)
+      .map((e) => e.target);
+    const modules = diagram.kind === "modules";
+    const role = modules
+      ? "File"
+      : node.role === "focus"
+        ? "The definition the diagram is about"
+        : node.role === "caller"
+          ? "Calls it"
+          : "Called on the way";
+    return (
+      <NoteBox>
+        <p className="text-xs text-text-secondary">
+          {diagram.title} · {role}
+        </p>
+        {into.length > 0 && (
+          <p className="text-text-soft">
+            {modules ? "Used by" : "Called by"}{" "}
+            <span className="font-mono text-[12.5px]">{names(into)}</span>
+          </p>
+        )}
+        {out.length > 0 && (
+          <p className="text-text-soft">
+            {modules ? "Uses" : "Calls"}{" "}
+            <span className="font-mono text-[12.5px]">{names(out)}</span>
+          </p>
+        )}
+      </NoteBox>
+    );
+  };
+}
+
+function ToolChip({
+  icon,
+  label,
+  title,
+  pressed,
+  onClick,
+}: {
+  icon: ReactNode;
+  label: string;
+  title: string;
+  pressed?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-pressed={pressed}
+      title={title}
+      className={cn(
+        "inline-flex min-h-[36px] items-center gap-2 rounded-full border px-3.5 text-[13px] transition-colors",
+        pressed
+          ? "border-accent-purple/70 bg-accent-purple/15 text-text-primary"
+          : "border-border-subtle text-text-soft hover:border-border-default hover:bg-base hover:text-text-primary",
+      )}
+    >
+      {icon}
+      {label}
+    </button>
+  );
+}
+
 // --- The page -------------------------------------------------------------------------------
 
 export function ChatPage() {
@@ -346,7 +582,11 @@ function Chat({ repoId }: { repoId: string }) {
   const [focus, setFocus] = useState<FocusChoice | null>(null);
   const [panel, setPanel] = useState<PanelState | null>(null);
   const [startedId, setStartedId] = useState<string | null>(null);
-  const [mode, setMode] = useState<"ask" | "check">("ask");
+  const [mode, setMode] = useState<ComposerMode>("ask");
+  const [tourRun, setTourRun] = useState<TourRun | null>(null);
+  const tourAbort = useRef<AbortController | null>(null);
+  const [diagram, setDiagram] = useState<DiagramRequest | null>(null);
+  const queryClient = useQueryClient();
   const [check, setCheck] = useState<{
     statement: string;
     result: CheckResult;
@@ -358,6 +598,65 @@ function Chat({ repoId }: { repoId: string }) {
     mutationFn: (statement: string) => api.check(repoId, statement),
     onSuccess: (result, statement) => setCheck({ statement, result }),
   });
+
+  const startTour = useCallback(
+    (topic: string) => {
+      tourAbort.current?.abort();
+      const controller = new AbortController();
+      tourAbort.current = controller;
+      setPanel(null);
+      setTourRun({
+        topic,
+        status: "Searching the code",
+        running: true,
+        tour: null,
+        error: null,
+        notices: [],
+        usage: null,
+      });
+      const update = (change: (run: TourRun) => TourRun) =>
+        setTourRun((run) =>
+          run && tourAbort.current === controller ? change(run) : run,
+        );
+      streamSSE(endpoints.tour(repoId), {
+        method: "POST",
+        body: { topic },
+        signal: controller.signal,
+        onEvent: ({ event, data }) => {
+          const d = data as Record<string, unknown>;
+          if (event === "status")
+            update((r) => ({ ...r, status: String(d.message ?? r.status) }));
+          else if (event === "notice")
+            update((r) => ({
+              ...r,
+              notices: [...r.notices, String(d.message)],
+            }));
+          else if (event === "usage")
+            update((r) => ({ ...r, usage: d as unknown as Usage }));
+          else if (event === "error")
+            update((r) => ({ ...r, error: String(d.message) }));
+          else if (event === "tour")
+            update((r) => ({ ...r, tour: d as unknown as Tour }));
+        },
+      })
+        .catch((error: unknown) => {
+          if (controller.signal.aborted) return;
+          const text = error instanceof Error ? error.message : String(error);
+          update((r) => ({
+            ...r,
+            error: errorMessage(text, "The tour couldn't be made."),
+          }));
+        })
+        .finally(() => {
+          update((r) => ({ ...r, running: false }));
+          void queryClient.invalidateQueries({ queryKey: USAGE_KEY });
+        });
+    },
+    [repoId, queryClient],
+  );
+
+  // A tour still being made stops when the page goes away.
+  useEffect(() => () => tourAbort.current?.abort(), []);
 
   const suggestions = useQuery({
     queryKey: ["suggestions", repoId],
@@ -408,14 +707,9 @@ function Chat({ repoId }: { repoId: string }) {
     conversation.dataUpdatedAt,
   ]);
 
-  const send = useCallback(
+  const ask = useCallback(
     (text: string) => {
       if (!repo) return;
-      if (mode === "check") {
-        setCheck(null);
-        runCheck.mutate(text);
-        return;
-      }
       stick.current = true;
       const id = start({
         repoId,
@@ -428,18 +722,37 @@ function Chat({ repoId }: { repoId: string }) {
       if (!conversationId) setStartedId(id);
       setFocus(null);
     },
-    [
-      repo,
-      mode,
-      runCheck,
-      start,
-      repoId,
-      conversationId,
-      deep,
-      saved.length,
-      focus,
-    ],
+    [repo, start, repoId, conversationId, deep, saved.length, focus],
   );
+
+  /** What the composer sends: a question, or a statement to check, or a feature to tour. */
+  const send = useCallback(
+    (text: string) => {
+      if (!repo) return;
+      if (mode === "check" && !conversationId) {
+        setCheck(null);
+        runCheck.mutate(text);
+      } else if (mode === "tour" && !conversationId) {
+        startTour(text);
+      } else {
+        ask(text);
+      }
+    },
+    [repo, mode, conversationId, runCheck, startTour, ask],
+  );
+
+  /** A starter question: always asked, whatever mode the composer is in. */
+  const askStarter = (text: string) => {
+    setMode("ask");
+    setCheck(null);
+    ask(text);
+  };
+
+  const toggleMode = (next: ComposerMode) => {
+    setMode(mode === next ? "ask" : next);
+    setCheck(null);
+    document.getElementById("composer")?.focus();
+  };
 
   const regenerate = useCallback(
     (withDeep?: boolean) => {
@@ -488,9 +801,8 @@ function Chat({ repoId }: { repoId: string }) {
                 source,
                 spans: numbered,
                 index: Math.max(0, index),
-                content,
-                grounding,
                 noun: "Citation",
+                note: answerNote(content, grounding),
               },
         );
       },
@@ -588,11 +900,11 @@ function Chat({ repoId }: { repoId: string }) {
       focus={focus}
       onFocus={setFocus}
       mode={conversationId ? "ask" : mode}
-      onExitCheck={() => {
+      onExitMode={() => {
         setMode("ask");
         setCheck(null);
       }}
-      checking={runCheck.isPending}
+      working={runCheck.isPending || Boolean(tourRun?.running)}
       rows={conversationId || live ? 1 : 2}
     />
   );
@@ -615,49 +927,15 @@ function Chat({ repoId }: { repoId: string }) {
         if (narrow) setPanel(null);
         document.getElementById("composer")?.focus();
       }}
-      note={(span) => {
-        const citing = splitSentences(panel.content).filter((s) =>
-          s.keys.includes(span.key),
-        );
-        if (citing.length === 0) return null;
-        const checks = panel.grounding?.sentences ?? [];
-        return (
-          <div className="flex flex-col gap-1.5 rounded-xl border border-border-subtle bg-void p-3 text-[13px] leading-relaxed">
-            <p className="text-xs text-text-secondary">
-              {citing.length === 1
-                ? "Cited for"
-                : `Cited for ${citing.length} sentences`}
-            </p>
-            {citing.map((s, i) => {
-              const label = checks.find(
-                (c) => normal(c.text) === normal(s.plain),
-              )?.label;
-              return (
-                <p key={i} className="text-text-soft">
-                  {label && (
-                    <span
-                      className={cn(
-                        "mr-1.5 inline-block h-2 w-2 rounded-full align-middle",
-                        label === "verified" && "bg-success",
-                        label === "weak" && "bg-warning",
-                        label === "unsupported" && "bg-danger",
-                      )}
-                      title={
-                        label === "verified"
-                          ? "Verified"
-                          : label === "weak"
-                            ? "Weak support"
-                            : "Unsupported"
-                      }
-                    />
-                  )}
-                  {s.plain.replace(/`/g, "")}
-                </p>
-              );
-            })}
-          </div>
-        );
-      }}
+      onCallFlow={(span) =>
+        setDiagram({
+          kind: "calls",
+          file: span.file,
+          line: span.start,
+          label: span.symbol ?? `${span.file}:${span.start}`,
+        })
+      }
+      note={panel.note}
     />
   );
 
@@ -691,7 +969,65 @@ function Chat({ repoId }: { repoId: string }) {
                   · every answer cites the exact lines
                 </p>
               </div>
-              <div className="w-full max-w-[720px]">{composer}</div>
+              <div className="flex w-full max-w-[720px] flex-col gap-3">
+                {composer}
+                <div className="flex flex-wrap justify-center gap-2">
+                  <ToolChip
+                    icon={<Route size={14} aria-hidden="true" />}
+                    label="Tour a feature"
+                    title="A reading path through the code behind a feature, stop by stop"
+                    pressed={mode === "tour"}
+                    onClick={() => toggleMode("tour")}
+                  />
+                  <ToolChip
+                    icon={<Network size={14} aria-hidden="true" />}
+                    label="Map the code"
+                    title="The main modules and how they depend on each other"
+                    onClick={() => setDiagram({ kind: "modules", path: "" })}
+                  />
+                  <ToolChip
+                    icon={<ShieldCheck size={14} aria-hidden="true" />}
+                    label="Check a statement"
+                    title="Paste any claim and verify it against the code"
+                    pressed={mode === "check"}
+                    onClick={() => toggleMode("check")}
+                  />
+                  <ToolChip
+                    icon={<FileWarning size={14} aria-hidden="true" />}
+                    label="Find stale docs"
+                    title="Check the README and docs against the code"
+                    onClick={() => navigate(`/r/${repoId}/drift`)}
+                  />
+                </div>
+              </div>
+              {tourRun && (
+                <div className="w-full max-w-[720px]">
+                  <TourCard
+                    run={tourRun}
+                    activeIndex={panel?.source === "tour" ? panel.index : null}
+                    onOpenStep={(index, cited) => {
+                      const tour = tourRun.tour;
+                      if (!tour) return;
+                      setPanel({
+                        source: "tour",
+                        spans: tourSpans(tour, index, cited),
+                        index,
+                        noun: "Stop",
+                        note: tourNote(tour),
+                      });
+                    }}
+                    onStop={() => {
+                      tourAbort.current?.abort();
+                      tourAbort.current = null;
+                      setTourRun(null);
+                    }}
+                    onClose={() => {
+                      setTourRun(null);
+                      if (panel?.source === "tour") setPanel(null);
+                    }}
+                  />
+                </div>
+              )}
               {runCheck.isError && (
                 <p
                   role="alert"
@@ -720,47 +1056,25 @@ function Chat({ repoId }: { repoId: string }) {
                           },
                         ],
                         index: 0,
-                        content: "",
-                        grounding: null,
                         noun: "Code",
                       })
                     }
                   />
                 </div>
               )}
-              <div className="grid w-full max-w-[720px] gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="grid w-full max-w-[720px] gap-2.5 sm:grid-cols-2">
                 <Starter
                   icon={<Compass size={15} aria-hidden="true" />}
-                  title="Give me a tour of this repo"
-                  detail="What it does, how it's organised and where to start"
-                  onClick={() => send(TOUR_PROMPT)}
-                />
-                <Starter
-                  icon={<ShieldCheck size={15} aria-hidden="true" />}
-                  title="Check a statement"
-                  detail="Paste any claim and verify it against the code"
-                  pressed={mode === "check"}
-                  onClick={() => {
-                    setMode(mode === "check" ? "ask" : "check");
-                    setCheck(null);
-                    document.getElementById("composer")?.focus();
-                  }}
-                />
-                <Starter
-                  icon={<FileWarning size={15} aria-hidden="true" />}
-                  title="Find stale docs"
-                  detail="Check the README and docs against the code"
-                  onClick={() => navigate(`/r/${repoId}/drift`)}
+                  title="Get oriented"
+                  detail="What it does, how it's organised and where to start reading"
+                  onClick={() => askStarter(ORIENTATION_PROMPT)}
                 />
                 {(suggestions.data ?? []).map((s) => (
                   <Starter
                     key={s.prompt}
                     title={s.title}
                     detail={s.detail}
-                    onClick={() => {
-                      setMode("ask");
-                      send(s.prompt);
-                    }}
+                    onClick={() => askStarter(s.prompt)}
                     code
                   />
                 ))}
@@ -821,7 +1135,7 @@ function Chat({ repoId }: { repoId: string }) {
                       isLast
                       activeKey={
                         panel?.source === `live-${live.id}`
-                          ? panel.spans[panel.index]?.key ?? null
+                          ? (panel.spans[panel.index]?.key ?? null)
                           : null
                       }
                       onCite={openPanel(
@@ -847,6 +1161,25 @@ function Chat({ repoId }: { repoId: string }) {
           </>
         )}
       </div>
+
+      <DiagramDialog
+        repoId={repoId}
+        request={diagram}
+        onClose={() => setDiagram(null)}
+        onOpen={(node: DiagramNode, drawn: Diagram) => {
+          setDiagram(null);
+          setPanel({
+            source: `diagram-${drawn.title}`,
+            spans: diagramSpans(drawn),
+            index: Math.max(
+              0,
+              drawn.nodes.findIndex((n) => n.id === node.id),
+            ),
+            noun: drawn.kind === "modules" ? "File" : "Code",
+            note: diagramNote(drawn),
+          });
+        }}
+      />
 
       {codePanel &&
         (panelOverlays ? (
@@ -965,7 +1298,7 @@ function SavedMessages({
             isLast={i === messages.length - 1}
             activeKey={
               panel?.source === source
-                ? panel.spans[panel.index]?.key ?? null
+                ? (panel.spans[panel.index]?.key ?? null)
                 : null
             }
             onCite={openPanel(source, answer.content, answer.grounding)}

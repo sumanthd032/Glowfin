@@ -12,6 +12,7 @@ from glowfin.utils.logger import configure_logging
 # Help panels: `glowfin --help` lists commands grouped by what they are for.
 REPOS = "Repositories"
 QUESTIONS = "Questions"
+EXPLORE = "Exploring the code"
 DOCS = "Documentation"
 SETUP = "Setup"
 

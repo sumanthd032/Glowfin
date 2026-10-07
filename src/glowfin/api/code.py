@@ -168,7 +168,10 @@ def suggestions_from_map(repo_map: RepoMap, limit: int = 3) -> list[dict[str, st
             name = symbol.name.rsplit(".", 1)[-1]
             if (
                 symbol.kind not in _SUGGEST_KINDS
-                or name.startswith("_")
+                # Private, or inside something private (a helper nested in `_linked`).
+                or any(part.startswith("_") for part in symbol.name.split("."))
+                # A function nested in a function (methods are "method"): a local helper.
+                or (symbol.kind == "function" and "." in symbol.name)
                 or len(name) < 4
                 or name.lower() in seen
                 or symbol.references < 2

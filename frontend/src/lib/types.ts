@@ -244,11 +244,7 @@ export interface Focus {
 // --- Settings, usage, models ---------------------------------------------------
 
 export type LLMBackend =
-  | "groq"
-  | "anthropic"
-  | "openai"
-  | "openai-compatible"
-  | "ollama";
+  "groq" | "anthropic" | "openai" | "openai-compatible" | "ollama";
 export type EditorName =
   | "vscode"
   | "cursor"
@@ -317,4 +313,71 @@ export interface ModelStatus {
 
 export interface CheckResult extends DriftFinding {
   links?: CodeLinks;
+}
+
+// --- Diagrams and code tours ---------------------------------------------------------------
+
+export type DiagramRole = "focus" | "caller" | "callee" | "module";
+
+export interface DiagramNode {
+  id: string;
+  name: string;
+  kind: string;
+  file: string;
+  start: number;
+  end: number;
+  role: DiagramRole;
+}
+
+export interface DiagramEdge {
+  source: string;
+  target: string;
+  /** Call sites (call flow) or calls plus imports (module map) behind the arrow. */
+  count: number;
+}
+
+export interface Diagram {
+  kind: "calls" | "modules";
+  title: string;
+  nodes: DiagramNode[];
+  edges: DiagramEdge[];
+  notes: string[];
+  truncated: boolean;
+  /** The same diagram as Mermaid text, for docs and pull requests. */
+  mermaid: string;
+}
+
+export interface TourCheck {
+  text: string;
+  label: "verified" | "weak";
+}
+
+export interface TourStep {
+  file: string;
+  start: number;
+  end: number;
+  symbol: string;
+  kind: string;
+  language: string;
+  signature: string;
+  /** The first line of the docstring, shown when no note could be verified. */
+  summary: string;
+  /** Verified sentences, each ending with its [path:start-end] citation. */
+  note: string;
+  checks: TourCheck[];
+  lines: string[];
+}
+
+export interface Tour {
+  topic: string;
+  repo: string;
+  commit: string | null;
+  steps: TourStep[];
+  overview: string;
+  /** Note sentences left out because the code didn't support them. */
+  dropped: number;
+  /** Whether an LLM wrote notes (false: the reading path only). */
+  written: boolean;
+  codetour: unknown;
+  markdown: string;
 }

@@ -177,7 +177,7 @@ def _match_symbol(
     return None
 
 
-def _sentence_premises(answer: str, validator: CitationValidator) -> list[tuple[str, list[str]]]:
+def sentence_premises(answer: str, validator: CitationValidator) -> list[tuple[str, list[str]]]:
     """Pair each claim sentence with the exact lines it cites (its NLI premises)."""
     pairs: list[tuple[str, list[str]]] = []
     for sentence in split_answer(answer):
@@ -195,6 +195,17 @@ class IndexOutdatedError(RuntimeError):
 def index_problem(state: AppState, repo: RepoRecord) -> str | None:
     """Why ``repo``'s index can't serve questions as it is, or ``None`` when it is current."""
     return stored_index_problem(state.config, repo)
+
+
+def budget_problem(state: AppState) -> str | None:
+    """Why no more LLM calls can be made today (the daily token budget is spent), or ``None``."""
+    budget = state.config.generation.daily_token_budget
+    if budget and state.metadata.billed_tokens_today() >= budget:
+        return (
+            f"Today's LLM token budget ({budget:,} tokens) is used up. Raise "
+            "`daily_token_budget` under [generation], or try again tomorrow."
+        )
+    return None
 
 
 class LLMUnavailableError(RuntimeError):
@@ -479,16 +490,9 @@ async def answer_events(
         yield sse("error", {"message": problem, "type": "reindex_required"})
         return
     generation = state.config.generation
-    budget = generation.daily_token_budget
-    if budget and state.metadata.billed_tokens_today() >= budget:
-        yield sse(
-            "error",
-            {
-                "message": f"Today's LLM token budget ({budget:,} tokens) is used up. Raise "
-                "`daily_token_budget` under [generation], or try again tomorrow.",
-                "type": "budget_exhausted",
-            },
-        )
+    spent = budget_problem(state)
+    if spent:
+        yield sse("error", {"message": spent, "type": "budget_exhausted"})
         return
     try:
         llm = state.llm_factory()
@@ -506,7 +510,7 @@ async def answer_events(
             {"message": "No relevant code found in this repository.", "type": "not_found"},
         )
         return
-    excerpts = _prepare_excerpts(state, context.excerpts)
+    excerpts = prepare_excerpts(state, context.excerpts)
     yield _reading_status(excerpts)
 
     validator = CitationValidator(repo.source)
@@ -514,7 +518,7 @@ async def answer_events(
     turns = [(q, _plain(a)[:600]) for q, a in (history or [])[-2:]]
     cache = DiskCache(embedding_cache_dir(state.data_dir), namespace="answers")
     # The NLI checker is needed right after the answer; load it while the LLM is writing.
-    nli_ready = asyncio.ensure_future(asyncio.to_thread(_warm_up, state.scorer))
+    nli_ready = asyncio.ensure_future(asyncio.to_thread(warm_up, state.scorer))
 
     stream: SentenceStream | None = None
     cached_answer: list[str] | None = None
@@ -550,7 +554,7 @@ async def answer_events(
         except Exception as exc:
             message, etype = friendly_llm_error(exc)
             logger.warning("LLM generation failed: %s", exc)
-            _record_usage(state, llm)
+            record_usage(state, llm)
             yield sse("error", {"message": message, "type": etype})
             return
         if llm.notice:
@@ -572,14 +576,14 @@ async def answer_events(
                 known = {c.chunk_id for c in context.chunks}
                 if retry.chunks and not {c.chunk_id for c in retry.chunks} <= known:
                     context = retry
-                    excerpts = _prepare_excerpts(state, retry.excerpts)
+                    excerpts = prepare_excerpts(state, retry.excerpts)
                     yield _reading_status(excerpts)
                     user = build_user_message(query, excerpts, turns)
                     messages = [{"role": "user", "content": user}]
                     cache_key = _answer_key(llm.model, system, user)
                     attempt -= 1  # a new search, not a retry of the same one
                     continue
-            _record_usage(state, llm)
+            record_usage(state, llm)
             yield sse("usage", llm.usage.as_dict())
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
             return
@@ -592,7 +596,7 @@ async def answer_events(
 
     assert stream is not None
     if not stream.kept:
-        _record_usage(state, llm)
+        record_usage(state, llm)
         reason = stream.dropped[0].reason if stream.dropped else "no verifiable sentence"
         yield sse("usage", llm.usage.as_dict())
         yield sse("error", {"message": reason, "type": "validation_failed"})
@@ -604,7 +608,7 @@ async def answer_events(
     answer = stream.answer
     await nli_ready
     grounding = await asyncio.to_thread(
-        state.scorer.score_claims, _sentence_premises(answer, validator)
+        state.scorer.score_claims, sentence_premises(answer, validator)
     )
     threshold = generation.grounding_threshold
     yield sse(
@@ -621,7 +625,7 @@ async def answer_events(
     )
     if cached_answer is None:
         cache.set(cache_key, stream.kept)
-        _record_usage(state, llm)
+        record_usage(state, llm)
     yield sse("usage", {**llm.usage.as_dict(), "cached_answer": cached_answer is not None})
     yield sse(
         "done",
@@ -633,7 +637,7 @@ async def answer_events(
     )
 
 
-def _prepare_excerpts(state: AppState, excerpts: list[ContextExcerpt]) -> list[ContextExcerpt]:
+def prepare_excerpts(state: AppState, excerpts: list[ContextExcerpt]) -> list[ContextExcerpt]:
     if redacts_secrets(state):
         excerpts, masked = redact_excerpts(excerpts)
         if masked:
@@ -686,7 +690,7 @@ def _answer_key(model: str, system: str, user: str) -> str:
     return DiskCache.make_key(f"{PROMPT_VERSION}\n{model}\n{system}\n{user}")
 
 
-def _record_usage(state: AppState, llm: BaseLLMClient, purpose: str = "ask") -> None:
+def record_usage(state: AppState, llm: BaseLLMClient, purpose: str = "ask") -> None:
     state.metadata.record_usage(
         state.config.generation.llm_backend, llm.model, purpose, llm.usage.as_dict()
     )
@@ -697,7 +701,7 @@ def _plain(answer: str) -> str:
     return CITATION_RE.sub("", answer).replace("  ", " ").strip()
 
 
-def _warm_up(scorer: GroundingScorer) -> None:
+def warm_up(scorer: GroundingScorer) -> None:
     """Load the NLI model ahead of use; a failure is reported by the real call instead."""
     with contextlib.suppress(Exception):
         _ = scorer.model
@@ -768,7 +772,7 @@ async def run_drift(
         raise LLMUnavailableError(message) from exc
     finally:
         if llm is not None:
-            _record_usage(state, llm, "drift")
+            record_usage(state, llm, "drift")
     if run.llm_error is not None:
         reason = friendly_llm_error(run.llm_error)[0]
         skipped = (
@@ -833,7 +837,7 @@ async def check_statement(state: AppState, repo: RepoRecord, text: str) -> Drift
         raise LLMUnavailableError(friendly_llm_error(exc)[0]) from exc
     finally:
         if llm is not None:
-            _record_usage(state, llm, "check")
+            record_usage(state, llm, "check")
     if run.llm_error is not None:
         unavailable = friendly_llm_error(run.llm_error)[0]
     problems = [f for f in run.findings if f.status in {"stale", "contradicted"}]
