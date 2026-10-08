@@ -2,17 +2,18 @@
 
 ## System Overview
 
-Glowfin has three distinct operational modes sharing the same storage layer:
+Glowfin has four modes sharing the same storage layer:
 
 | Mode | Trigger | Flow |
 |---|---|---|
-| **Index** | `glowfin index <path>` or UI "Add Repo" | walk → parse → embed → store |
-| **Ask** | `glowfin ask "..."` or UI chat | retrieve → generate → verify → stream |
-| **Drift** | `glowfin drift` or UI "Run drift check" | docs → statements → names, values, LLM judge → report |
+| **Index** | `glowfin index <path>` or the app's "Add repository" | walk → parse → embed → store |
+| **Ask** | `glowfin ask` / `chat` / `explain` or the app's question box | retrieve → generate → verify → stream |
+| **Explore** | `glowfin tour` / `diagram` or the app's "Tour a feature" / "Map the code" | retrieve or symbol table → order → notes (verified) or diagram |
+| **Drift** | `glowfin drift` / `check`, the GitHub Action or the app's "Doc drift" page | docs → statements → names, values, LLM judge → report |
 
 ```mermaid
 flowchart TB
-    Browser["🖥️ Browser: React SPA<br/>RepoManager · Chat · DriftReport"]
+    Browser["🖥️ Browser: React SPA<br/>Chat · Repositories · Doc drift · Settings"]
     Browser <-->|"HTTP requests / SSE stream"| Server
 
     subgraph App["FastAPI server (server.py) · single process · localhost:8000"]
@@ -33,6 +34,11 @@ flowchart TB
             GEN["grounded prompt → LLM →<br/>citation validator → grounding scorer"]
         end
 
+        subgraph Explore["Explore"]
+            direction LR
+            EXP["tours: retrieve → stops in reading order →<br/>verified notes · diagrams: symbol table"]
+        end
+
         subgraph Drift["Drift detector (drift mode)"]
             direction LR
             DRF["statements → stale names + values →<br/>LLM judge (cached) → report"]
@@ -49,30 +55,40 @@ flowchart TB
     Server --> Ingest
     Server --> Retrieve
     Server --> Gen
+    Server --> Explore
     Server --> Drift
 
     Ingest -->|"writes"| Storage
     Retrieve -->|"reads"| Storage
+    Explore -->|"reads"| Storage
     Drift -->|"reads"| Storage
     Retrieve --> Gen
 ```
 
 > Both the web endpoints and the CLI construct the same `AppState` (`src/glowfin/api/engine.py`)
-> and call the same orchestration functions, so the CLI and server behave identically.
+> and call the same orchestration functions, so the CLI and server behave identically. When a
+> `glowfin serve` of the same version is running on the same data folder, `glowfin ask` answers
+> through it (`cli/warm.py`) instead of loading the local models itself.
 
 ---
 
 ## Layer 1: Web Interface
 
 ### Browser (React frontend)
-Three pages served as a single-page application:
-- **Repo Manager**: add a repo by GitHub URL or local path, view all indexed repos, monitor
-  indexing progress via SSE stream.
-- **Chat**: select a repo, ask questions, see streaming answers with inline citations and a
-  grounding score ring.
-- **Drift Report**: run a drift check with live progress; findings grouped into needs
-  attention / not settled / supported / dismissed, filtered by check and documentation file;
-  dismiss or restore a finding.
+A single-page application laid out like a chat app:
+- **Sidebar**: new chat, search across conversations, repositories with their status, and the
+  current repository's conversations grouped by date (rename, export as Markdown, delete).
+- **Chat** (`/r/{id}` and `/r/{id}/c/{conversation}`): a new-chat screen with tools (tour a
+  feature, map the code, check a statement, find stale docs) and starter questions from the repo
+  map; answers stream with their search and verification steps, numbered citation pills and
+  per-sentence labels. Citations, tour stops and diagram boxes open the code in a side panel
+  (highlighted lines, open in editor, permalink, ask about it, call flow).
+- **Repositories**: add by local path or clone URL, progress with time left, index again, remove.
+- **Doc drift**: run a drift check with live progress; findings grouped into needs attention /
+  not settled / supported / dismissed, filtered by check and documentation file; dismiss or
+  restore a finding.
+- **Settings**: LLM backend, model, endpoint and key, daily token budget, editor, local models;
+  a first-run guide walks through the same steps.
 
 ### FastAPI server (`src/glowfin/server.py`)
 - Mounts all API routers under `/api/`
@@ -84,7 +100,9 @@ Three pages served as a single-page application:
 ### Streaming (SSE)
 All long-running operations use Server-Sent Events (SSE) via `sse-starlette`:
 - Index progress: `event: progress data: {"file": "...", "done": 23, "total": 847}`
-- Ask stream: token events → citation event → grounding event → done
+- Ask stream: `conversation` → `status` (searching, reading, drafting, verifying) → a `token`
+  and its `citation`s for each sentence as it is verified → `grounding` → `usage` → `done`
+- Tour stream: `status` → `usage` → `tour` (see the [API reference](api-reference.md))
 - Drift progress: `event: progress data: {"stage": "claims", "message": "...", "current": 10, "total": 42}`,
   then `notice` / `usage` when relevant, then `done` with the report
 
@@ -304,6 +322,36 @@ The answer is checked sentence by sentence while it streams:
 
 ---
 
+## Explore: tours and diagrams
+
+`src/glowfin/explore/` builds on retrieval and the symbol table; diagrams need no LLM.
+
+### tours.py: Code tours
+- Retrieval (wide, as in Deep search) finds the code behind the feature; `choose_stops` turns
+  the chunks into definitions (the best one per chunk, plus siblings the chosen stops call or
+  that match the topic), never docs or tests
+- `reading_order` puts callers before what they call (a topological order over the call graph,
+  following the thread of earlier stops), then reads each stop's lines from disk
+- One LLM call writes an overview and a short note per stop, citing `[Cn:a-b]`; each sentence
+  goes through the same `SentenceStream` checks as answers plus the NLI checker, and sentences
+  that fail are left out. Citations that name the wrong stop but give the right lines are
+  pointed back at their stop. Replies are cached by prompt and excerpts
+- Exports: a CodeTour file (`$schema` `https://aka.ms/codetour-schema`) and Markdown with
+  permalinks
+
+### diagrams.py: Call flows and module maps
+- `find_definition` takes a name, `Parent.name` or `FILE:LINE` (the innermost definition there);
+  a name defined in several places is reported with its candidates instead of guessed
+- `call_flow`: callers one level up (top-level code becomes a file box), callees breadth-first
+  for `depth` levels, keeping the busiest at each level; calls to names defined in several
+  places are counted and left out
+- `module_map`: the repo map's most central code files and the strongest dependencies between
+  them (resolved calls plus imports)
+- Output as data (nodes, edges, notes) and as a Mermaid flowchart whose boxes link to the code;
+  the web app lays the data out itself (dagre) and draws it as SVG
+
+---
+
 ## Drift Detection Mode
 
 ```mermaid
@@ -440,11 +488,18 @@ SSE is unidirectional (server → client), which matches the answer streaming pa
 It's simpler than WebSockets (no handshake, no keep-alive management), works through proxies and
 firewalls without special configuration, and is natively supported by browsers via `EventSource`.
 
-### Why HyDE for dense retrieval?
-Natural language queries ("how does authentication work") produce embeddings in a different
-semantic space than code embeddings. HyDE bridges this gap by generating a hypothetical code
-snippet that would answer the query, then embedding that instead. The hypothetical snippet's
-embedding is much closer to actual code in embedding space, dramatically improving recall.
+### Why no HyDE by default?
+HyDE (embedding an LLM-drafted code snippet instead of the question) narrows the gap between
+questions and code in embedding space, but it costs an LLM call on every question, and it mostly
+helps when the model already knows the answer from training, the case Glowfin is built not to
+rely on. Context headers on every chunk, the keyword and symbol channels and the code-trained
+reranker work on the same gap without tokens, and the retrieval benchmark is measured without
+HyDE. It stays available but off.
+
+### Why diagrams without an LLM?
+Who calls what is already in the symbol table, so a diagram can be exact, instant and free. Where
+the table can't tell which definition a call means (a name defined in several places), the
+diagram says so and leaves the call out; an LLM would guess.
 
 ### Why NLI for grounding scoring?
 NLI (Natural Language Inference) models are trained to determine whether a "hypothesis" is

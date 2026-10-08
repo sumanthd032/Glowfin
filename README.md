@@ -80,10 +80,10 @@ or use the GitHub Action; see [Documentation drift](docs/drift.md).
 
 | | |
 |---|---|
-| **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java |
-| **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · Ollama (fully local) |
-| **Runs locally** | embeddings, BM25, reranking, NLI grounding, all indexes (`~/.glowfin/`) |
-| **Interfaces** | CLI · web app (`glowfin serve`) · REST + SSE API · Docker |
+| **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift, Bash, SQL, plus docs, config and build files and notebooks |
+| **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · any OpenAI-compatible server (Gemini, OpenRouter, LM Studio, vLLM) · Ollama (fully local) |
+| **Runs locally** | embeddings, BM25, reranking, NLI grounding, diagrams, all indexes (`~/.glowfin/`) |
+| **Interfaces** | CLI · web app (`glowfin serve`) · REST + SSE API · GitHub Action · Docker |
 
 Only the LLM call leaves your machine, and with Ollama nothing does. The local models are
 downloaded from Hugging Face on first use. Backend and retrieval settings are documented in
@@ -100,6 +100,7 @@ FastAPI server
     ├── Retrieval   question router → dense + BM25 + symbol names → RRF → graph neighbours
     │               → reranker
     ├── Generation  chunks → grounded prompt → LLM → citation validator → grounding scorer
+    ├── Explore     tours: stops in reading order → verified notes · diagrams: symbol table
     └── Drift       docs → statements → stale names + documented values (no LLM)
                     → LLM judge (cached) → Markdown / JSON / SARIF / annotations
 ```
@@ -109,6 +110,7 @@ Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Documentation
 
 - [Quickstart](docs/quickstart.md)
+- [Documentation drift](docs/drift.md)
 - [Configuration](docs/configuration.md)
 - [API reference](docs/api-reference.md)
 - [Architecture](docs/ARCHITECTURE.md)

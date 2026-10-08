@@ -20,9 +20,15 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
    then has an LLM judge the remaining concrete statements, showing the exact lines that
    disagree. It runs in CI as a GitHub Action.
 
+Around these, Glowfin helps you find your way in a new codebase: follow-up questions in the web
+app or `glowfin chat`, focused explanations of one definition (`glowfin explain`), code tours
+through a feature with verified notes (exported to VS Code's CodeTour or Markdown), and call-flow
+and module diagrams drawn from the index without an LLM.
+
 ## Where to next
 
-- [Quickstart](quickstart.md): install, index a repo, ask a question, run a drift check.
+- [Quickstart](quickstart.md): install, index a repo, ask a question, take a tour, draw a
+  diagram, run a drift check.
 - [Documentation drift](drift.md): what drift checks find, reports, pull requests and CI.
 - [Configuration](configuration.md): every `.glowfin.toml` option and environment variable.
 - [API reference](api-reference.md): REST endpoints and the SSE event stream.

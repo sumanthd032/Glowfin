@@ -25,8 +25,8 @@ theme:
     - navigation.top
     - content.code.copy
     - search.suggest
-  icon:
-    logo: material/telescope
+  logo: assets/glowfin.svg
+  favicon: assets/glowfin.svg
 
 nav:
   - Home: index.md
