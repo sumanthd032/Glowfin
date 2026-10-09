@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 
 import { PageHeader } from "../components/shell/PageHeader";
-import { RepoStatusDot } from "../components/shell/Sidebar";
+import { RepoStatusDot } from "../components/repos/RepoStatusDot";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { Menu } from "../components/ui/Menu";
 import { useDeleteRepo, useRepos } from "../hooks/useRepos";
@@ -204,7 +204,7 @@ export function ReposPage() {
   const list = repos.data ?? [];
 
   return (
-    <>
+    <div className="min-h-0 flex-1 overflow-y-auto">
       <PageHeader
         title="Repositories"
         subtitle={
@@ -214,15 +214,15 @@ export function ReposPage() {
           <button
             type="button"
             onClick={() => openDialog("add-repo")}
-            className="btn-primary min-h-[36px]"
+            className="btn-primary min-h-[36px] rounded-lg"
           >
             <Plus size={15} aria-hidden="true" />
-            Add repository
+            Add a repository
           </button>
         }
       />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl px-4 pb-16 pt-2 sm:px-8">
+      <div className="mx-auto w-full max-w-[1240px] px-4 pb-16 pt-4 sm:px-6">
+        <div className="max-w-3xl">
           {repos.isLoading && (
             <div className="flex justify-center py-16">
               <Loader2
@@ -266,6 +266,6 @@ export function ReposPage() {
           </ul>
         </div>
       </div>
-    </>
+    </div>
   );
 }

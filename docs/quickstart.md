@@ -135,11 +135,12 @@ glowfin serve
 # open http://localhost:8000
 ```
 
-The web app has a conversation list per repository, answers whose numbered citations open the
-cited lines in a side panel, a repositories page, settings for the model and keys, and the drift
-report, all from one process on one port. Under the question box, **Tour a feature** and **Map
-the code** do what `glowfin tour` and `glowfin diagram` do; any definition open in the side
-panel has a **Call flow** button, and a box in a diagram opens its code.
+The web app shows every answer as a brief: each sentence beside the lines of code it cites,
+with its check. Press Ctrl K (⌘K on a Mac) anywhere to ask a question, check a statement, tour
+a feature or jump to a definition or file. **Tours** and **Map** do what `glowfin tour` and
+`glowfin diagram` do, **Doc drift** shows each finding beside the code it disagrees with, and
+any code you open has **Call flow** and **Ask about** buttons. Everything runs from one process
+on one port. Press `?` for the keyboard shortcuts.
 
 ## 8. When something doesn't work
 

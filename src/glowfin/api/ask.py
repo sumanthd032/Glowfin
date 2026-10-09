@@ -158,7 +158,7 @@ async def recorded_events(
     yield sse("conversation", {"id": conversation_id})
     started = time.monotonic()
     text: list[str] = []
-    meta: dict[str, Any] = {"citations": []}
+    meta: dict[str, Any] = {"citations": [], "commit": repo.head_sha}
     if deep:
         meta["deep"] = True
     saved = False
@@ -175,6 +175,8 @@ async def recorded_events(
                 meta[kind] = data
             elif kind == "status" and "excerpts" in data:
                 meta["read"] = {"excerpts": data["excerpts"], "files": data.get("files")}
+            elif kind == "done" and data.get("dropped_sentences"):
+                meta["dropped"] = data["dropped_sentences"]
             yield event
         meta["seconds"] = round(time.monotonic() - started, 1)
         message = state.metadata.add_message(

@@ -1,7 +1,14 @@
 // Answers in the chat: citation numbering, sentences and the citations behind each, the view of
 // a saved answer, and Markdown copies with permalinks.
 
-import type { AnswerView, Citation, Repo, StoredMessage } from "./types";
+import type {
+  AnswerView,
+  Citation,
+  Grounding,
+  Repo,
+  SentenceCheck,
+  StoredMessage,
+} from "./types";
 
 /** `[path/to/file.py:12-18]` or `[file.py:7]`, as the server writes citations. */
 export const CITATION_RE = /\[([^[\]\s:]+):(\d+)(?:-(\d+))?\]/g;
@@ -103,6 +110,8 @@ export function emptyAnswer(): AnswerView {
     seconds: null,
     messageId: null,
     feedback: null,
+    commit: null,
+    dropped: 0,
   };
 }
 
@@ -124,7 +133,51 @@ export function fromStored(message: StoredMessage): AnswerView {
     seconds: meta.seconds ?? null,
     messageId: message.id,
     feedback: meta.feedback?.rating ?? null,
+    commit: meta.commit ?? null,
+    dropped: meta.dropped ?? 0,
   };
+}
+
+const normal = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+
+/** One sentence of an answer, as a brief shows it: the claim and the code it cites. */
+export interface Claim {
+  n: number;
+  /** The sentence without its citations (Markdown inline: `code`, **bold**). */
+  text: string;
+  cites: NumberedCitation[];
+  /** How well the cited lines support it, once the answer has been checked. */
+  check: SentenceCheck | null;
+}
+
+/** The element id of claim `n` of a brief's section. */
+export function claimId(section: number, n: number): string {
+  return `claim-${section}-${n}`;
+}
+
+/** The sentences of an answer as claims, numbered from 1, with their citations and checks. */
+export function claimsOf(
+  content: string,
+  citations: Citation[],
+  grounding: Grounding | null,
+): Claim[] {
+  const numbered = numberCitations(content, citations);
+  const byKey = new Map(numbered.map((c) => [c.key, c]));
+  const checks = grounding?.sentences ?? [];
+  return splitSentences(content).map((sentence, i) => {
+    const cites = [...new Set(sentence.keys)]
+      .map((k) => byKey.get(k))
+      .filter((c): c is NumberedCitation => Boolean(c));
+    const plain = normal(sentence.plain);
+    const check =
+      checks.find((c) => normal(c.text) === plain) ??
+      checks.find((c) => {
+        const t = normal(c.text);
+        return t.length > 12 && (plain.includes(t) || t.includes(plain));
+      }) ??
+      null;
+    return { n: i + 1, text: sentence.plain, cites, check };
+  });
 }
 
 /** A link to lines of a file at the indexed commit, mirroring the server's permalinks. */

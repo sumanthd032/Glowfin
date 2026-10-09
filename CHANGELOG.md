@@ -97,15 +97,18 @@ still read when the new names are absent.
   conversation search, rename, Markdown export and answer feedback.
 - `"deep": true` on `/ask` searches wider and reads twice as much code; `"regenerate": true`
   answers a conversation's last question again.
-- A new web app laid out like a chat app. Conversations live in a sidebar, grouped by date,
-  searchable (Ctrl K or ⌘K), renamable, exportable as Markdown and deletable. Answers stream
-  with their search and verification steps and per-sentence labels. Numbered citation pills
-  open the cited lines, highlighted, in a side panel with Open in editor, a permalink and "Ask
-  about". You can copy, regenerate and rate answers, turn on Deep search, focus a question on
-  one definition and fact-check a statement. There is also a first-run setup guide, a
-  repositories page with progress and time left, settings for the model, API keys, daily
-  budget, editor and local models, and keyboard shortcuts (press `?`). Old `/repos/{id}/chat`
-  and `/repos/{id}/drift` links redirect.
+- A new web app built around briefs. Every answer is laid out sentence by sentence, each
+  claim beside the lines of code it cites, highlighted, with its check (Verified, Partly
+  supported, Not confirmed). Follow-up questions extend the same brief; open briefs sit in tabs
+  and all of them are searchable, renamable, exportable as Markdown and deletable. One command
+  bar (Ctrl K or ⌘K) asks a question, checks a statement, starts a tour or jumps to a
+  definition, file or brief. Any code opens in a drawer with Open in editor, a permalink, "Ask
+  about" and Call flow. Tours put each stop beside its code, the Map section draws the module
+  map and call flows, and Doc drift shows each finding as what the docs say beside what the
+  code says. There is also a first-run setup guide, a repositories page with progress and
+  time left, settings for the model, API keys, daily budget, editor and local models, and
+  keyboard shortcuts (press `?`). Old `/repos/{id}/chat` and `/repos/{id}/drift` links
+  redirect.
 - `GET /api/repos/{id}/symbols?q=` finds definitions by name.
 - CLI commands find their repository by name, folder, clone URL, `owner/repo` or the first
   characters of its id, and without one, from the current folder. Inside a git checkout that

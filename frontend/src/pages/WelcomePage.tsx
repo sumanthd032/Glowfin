@@ -10,7 +10,6 @@ import { GlowfinMark } from "../components/GlowfinMark";
 import { AddRepoForm } from "../components/repos/AddRepoForm";
 import { ModelsCard } from "../components/settings/ModelsCard";
 import { ProviderForm } from "../components/settings/ProviderForm";
-import { SidebarToggle } from "../components/shell/SidebarToggle";
 import { useRepos } from "../hooks/useRepos";
 import { useModels, useSettings } from "../hooks/useSettings";
 import { providerOf } from "../lib/providers";
@@ -99,9 +98,6 @@ export function WelcomePage() {
 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="px-3 pt-2.5">
-        <SidebarToggle />
-      </div>
       <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 px-4 pb-16 pt-6 sm:px-6">
         <div className="flex flex-col items-center gap-3 text-center">
           <GlowfinMark size={56} />

@@ -153,6 +153,10 @@ export interface Conversation {
 }
 
 export interface MessageMeta {
+  /** The commit the answer was written from. */
+  commit?: string | null;
+  /** Sentences left out because their citations didn't hold up. */
+  dropped?: number;
   citations?: Citation[];
   grounding?: Grounding;
   usage?: Usage;
@@ -195,6 +199,8 @@ export interface AnswerView {
   seconds: number | null;
   messageId: number | null;
   feedback: "up" | "down" | null;
+  commit: string | null;
+  dropped: number;
 }
 
 // --- Code ----------------------------------------------------------------------
@@ -239,6 +245,11 @@ export interface Suggestion {
 export interface Focus {
   file: string;
   line: number;
+}
+
+/** A definition (or line) an answer is focused on, with what to call it. */
+export interface FocusChoice extends Focus {
+  label: string;
 }
 
 // --- Settings, usage, models ---------------------------------------------------

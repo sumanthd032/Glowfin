@@ -165,6 +165,9 @@ export function ChatStreamsProvider({ children }: { children: ReactNode }) {
               break;
             case "done":
               finished = true;
+              patchAnswer(id, () => ({
+                dropped: Number(d.dropped_sentences ?? 0),
+              }));
               break;
             case "message":
               patchAnswer(id, () => ({ messageId: Number(d.id) }));

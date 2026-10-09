@@ -1,31 +1,52 @@
+import { lazy, Suspense } from "react";
+import type { ReactNode } from "react";
 import { Loader2 } from "lucide-react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AppShell } from "./components/shell/AppShell";
-import { PageHeader } from "./components/shell/PageHeader";
-import { useRepo, useRepos } from "./hooks/useRepos";
+import { useRepos } from "./hooks/useRepos";
 import { readPref } from "./lib/storage";
-import { ChatPage } from "./pages/ChatPage";
-import { DriftReport } from "./pages/DriftReport";
-import { ReposPage } from "./pages/ReposPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import { BriefsPage } from "./pages/BriefsPage";
 import { WelcomePage } from "./pages/WelcomePage";
 import { ChatStreamsProvider } from "./state/ChatStreamsProvider";
+
+// Briefs are the first screen; the other sections load when first opened.
+const ToursPage = lazy(() =>
+  import("./pages/ToursPage").then((m) => ({ default: m.ToursPage })),
+);
+const MapPage = lazy(() =>
+  import("./pages/MapPage").then((m) => ({ default: m.MapPage })),
+);
+const DriftReport = lazy(() =>
+  import("./pages/DriftReport").then((m) => ({ default: m.DriftReport })),
+);
+const ReposPage = lazy(() =>
+  import("./pages/ReposPage").then((m) => ({ default: m.ReposPage })),
+);
+const SettingsPage = lazy(() =>
+  import("./pages/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+
+function Loading() {
+  return (
+    <div className="flex flex-1 items-center justify-center">
+      <Loader2
+        size={22}
+        className="animate-spin text-text-secondary"
+        aria-label="Loading"
+      />
+    </div>
+  );
+}
+
+const page = (element: ReactNode) => (
+  <Suspense fallback={<Loading />}>{element}</Suspense>
+);
 
 /** "/": setup on first run, else the last repository opened (or the first one). */
 function Home() {
   const repos = useRepos();
-  if (repos.isLoading) {
-    return (
-      <div className="flex flex-1 items-center justify-center">
-        <Loader2
-          size={22}
-          className="animate-spin text-text-secondary"
-          aria-label="Loading"
-        />
-      </div>
-    );
-  }
+  if (repos.isLoading) return <Loading />;
   const list = repos.data ?? [];
   if (list.length === 0) return <Navigate to="/welcome" replace />;
   const last = readPref<string | null>("lastRepo", null);
@@ -34,19 +55,6 @@ function Home() {
     list.find((r) => r.status === "ready") ??
     list[0];
   return <Navigate to={`/r/${target.id}`} replace />;
-}
-
-function DriftPage() {
-  const { repoId } = useParams<{ repoId: string }>();
-  const { data: repo } = useRepo(repoId);
-  return (
-    <>
-      <PageHeader title="Doc drift" subtitle={repo?.name} />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <DriftReport />
-      </div>
-    </>
-  );
 }
 
 /** Addresses from earlier versions of the app. */
@@ -67,11 +75,13 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<Home />} />
           <Route path="/welcome" element={<WelcomePage />} />
-          <Route path="/repos" element={<ReposPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
-          <Route path="/r/:repoId" element={<ChatPage />} />
-          <Route path="/r/:repoId/c/:conversationId" element={<ChatPage />} />
-          <Route path="/r/:repoId/drift" element={<DriftPage />} />
+          <Route path="/repos" element={page(<ReposPage />)} />
+          <Route path="/settings" element={page(<SettingsPage />)} />
+          <Route path="/r/:repoId" element={<BriefsPage />} />
+          <Route path="/r/:repoId/c/:conversationId" element={<BriefsPage />} />
+          <Route path="/r/:repoId/tours" element={page(<ToursPage />)} />
+          <Route path="/r/:repoId/map" element={page(<MapPage />)} />
+          <Route path="/r/:repoId/drift" element={page(<DriftReport />)} />
           <Route path="/repos/:repoId/chat" element={<Legacy to="chat" />} />
           <Route path="/repos/:repoId/drift" element={<Legacy to="drift" />} />
           <Route path="*" element={<Navigate to="/" replace />} />

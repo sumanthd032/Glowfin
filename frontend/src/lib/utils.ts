@@ -46,6 +46,26 @@ export function relativeTime(iso?: string | null): string {
   return `${days}d`;
 }
 
+/** "just now", "5 minutes ago", "3 hours ago", "yesterday", "4 days ago", or the date. */
+export function timeAgo(iso?: string | null, now = Date.now()): string {
+  if (!iso) return "";
+  const then = new Date(iso).getTime();
+  if (Number.isNaN(then)) return "";
+  const minutes = Math.max(0, Math.floor((now - then) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
+  const days = Math.floor(hours / 24);
+  if (days === 1) return "yesterday";
+  if (days < 14) return `${days} days ago`;
+  return new Date(iso).toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 /** Which history group a conversation falls in, by when it was last active. */
 export function dateGroup(iso: string, now = new Date()): string {
   const then = new Date(iso);

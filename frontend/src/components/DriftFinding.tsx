@@ -1,8 +1,6 @@
-// A single drift finding: the documentation statement (left, amber) beside the code that settles
-// it (right, blue), with its status, which check decided it, and a dismiss/restore action.
+// One drift finding, laid out like a claim of a brief: what the docs say on the left (where, the
+// verdict, why, and the fix when there is one), the code that settles it on the right.
 
-import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
-import { coldarkDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import { Eye, EyeOff, Loader2 } from "lucide-react";
 
 import type {
@@ -10,47 +8,25 @@ import type {
   DriftKind,
   DriftStatus,
 } from "../lib/types";
-import { cn, languageForFile } from "../lib/utils";
+import { cn } from "../lib/utils";
+import { InlineMarkdown } from "./briefs/ClaimRow";
+import { CodeFigure } from "./code/CodeFigure";
 
-const STATUS_STYLE: Record<
-  DriftStatus,
-  { badge: string; dot: string; label: string }
-> = {
+const STATUS: Record<DriftStatus, { label: string; className: string }> = {
   contradicted: {
-    badge: "bg-danger/10 text-danger border-danger/30",
-    dot: "bg-danger",
-    label: "CONTRADICTED",
+    label: "Contradicted by the code",
+    className: "text-[#ff9b94]",
   },
-  stale: {
-    badge: "bg-danger/10 text-danger border-danger/30",
-    dot: "bg-danger",
-    label: "NOT IN THE CODE",
-  },
-  not_found: {
-    badge: "bg-warning/10 text-warning border-warning/30",
-    dot: "bg-warning",
-    label: "NOT SETTLED",
-  },
-  supported: {
-    badge: "bg-success/10 text-success border-success/30",
-    dot: "bg-success",
-    label: "SUPPORTED",
-  },
+  stale: { label: "Out of date", className: "text-[#ff9b94]" },
+  not_found: { label: "Not settled", className: "text-[#f0b860]" },
+  supported: { label: "Supported", className: "text-[#7ee2a0]" },
 };
 
-const KIND_LABEL: Record<DriftKind, string> = {
-  reference: "Name check · no LLM",
-  value: "Value check · no LLM",
-  claim: "Checked by the LLM",
+const KIND: Record<DriftKind, string> = {
+  reference: "name check, no LLM",
+  value: "value check, no LLM",
+  claim: "checked by the LLM",
 };
-
-function codeSpan(finding: DriftFindingModel): string {
-  const { code_file, code_start, code_end } = finding;
-  if (code_start == null) return code_file ?? "";
-  if (code_end == null || code_end === code_start)
-    return `${code_file}:${code_start}`;
-  return `${code_file}:${code_start}-${code_end}`;
-}
 
 /** A Markdown table row (`| a | b |`) reads better as its cells. */
 function statementText(text: string): string {
@@ -64,90 +40,77 @@ function statementText(text: string): string {
     .join("  ·  ");
 }
 
-/** Text with its `code spans` shown as code. */
-function InlineCode({ text }: { text: string }) {
-  const parts = text.split(/(`[^`\n]+`)/g);
-  return (
-    <>
-      {parts.map((part, i) =>
-        part.length > 2 && part.startsWith("`") && part.endsWith("`") ? (
-          <code
-            key={i}
-            className="rounded bg-muted px-1 py-0.5 font-mono text-[12.5px] not-italic text-text-primary"
-          >
-            {part.slice(1, -1)}
-          </code>
-        ) : (
-          <span key={i}>{part}</span>
-        ),
-      )}
-    </>
-  );
-}
-
-function NoCode({ finding }: { finding: DriftFindingModel }) {
-  if (finding.status === "stale") {
-    return finding.suggestion ? (
-      <p className="text-sm text-text-secondary">
-        Not found in the code. The closest match is{" "}
-        <code className="rounded bg-muted px-1 py-0.5 font-mono text-[13px] text-text-primary">
-          {finding.suggestion}
-        </code>
-        .
-      </p>
-    ) : (
-      <p className="text-sm text-text-secondary">
-        Not found in the code; git history shows it used to be there.
-      </p>
-    );
-  }
-  return (
-    <p className="text-sm text-text-muted">No code settles this statement.</p>
-  );
-}
-
 interface Props {
+  repoId: string;
   finding: DriftFindingModel;
+  active: boolean;
+  onActivate: () => void;
   onToggleSuppressed?: (finding: DriftFindingModel) => void;
   pending?: boolean;
+  id: string;
 }
 
 export function DriftFinding({
+  repoId,
   finding,
+  active,
+  onActivate,
   onToggleSuppressed,
   pending = false,
+  id,
 }: Props) {
-  const hasCode =
-    Boolean(finding.code_file) && Boolean(finding.code_excerpt.trim());
-  const lang = finding.code_file ? languageForFile(finding.code_file) : "text";
-  const style = STATUS_STYLE[finding.status];
+  const status = STATUS[finding.status];
   const isProblem =
     finding.status === "contradicted" || finding.status === "stale";
+  const hasCode = Boolean(finding.code_file && finding.code_start);
 
   return (
-    <article
+    <section
+      id={id}
+      aria-label={`${status.label}: ${finding.doc_file} line ${finding.doc_line}`}
+      onMouseEnter={onActivate}
+      onFocusCapture={onActivate}
       className={cn(
-        "rounded-xl border border-border-default bg-elevated p-4",
+        "grid scroll-mt-24 grid-cols-1 items-start gap-x-8 gap-y-3 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]",
         finding.suppressed && "opacity-70",
       )}
     >
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span
-            className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium",
-              style.badge,
-            )}
-          >
-            <span className={cn("h-1.5 w-1.5 rounded-full", style.dot)} />
-            {style.label}
+      <div className="flex min-w-0 flex-col gap-2.5">
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-1 text-xs">
+          <span className={cn("font-medium", status.className)}>
+            {status.label}
           </span>
           {finding.kind && (
-            <span className="text-xs text-text-muted">
-              {KIND_LABEL[finding.kind]}
-            </span>
+            <span className="text-text-secondary">· {KIND[finding.kind]}</span>
           )}
-        </div>
+        </p>
+        <figure className="m-0 flex flex-col gap-1.5">
+          <figcaption className="font-mono text-xs text-text-secondary">
+            {finding.doc_file}:{finding.doc_line}
+          </figcaption>
+          <blockquote
+            className={cn(
+              "border-l-2 pl-3 text-[15px] leading-[1.65] text-text-primary [overflow-wrap:anywhere]",
+              active ? "border-lure" : "border-border-strong",
+            )}
+          >
+            <InlineMarkdown text={statementText(finding.claim)} />
+          </blockquote>
+        </figure>
+        {finding.reason && (
+          <p className="text-sm leading-relaxed text-text-soft">
+            <InlineMarkdown text={finding.reason} />
+          </p>
+        )}
+        {finding.suggestion && (
+          <p className="text-sm text-text-soft">
+            The code has{" "}
+            <code className="rounded bg-muted px-1 font-mono text-[13px] text-text-primary">
+              {finding.suggestion}
+            </code>
+            .
+          </p>
+        )}
         {onToggleSuppressed &&
           finding.fingerprint &&
           (isProblem || finding.suppressed) && (
@@ -160,65 +123,38 @@ export function DriftFinding({
                   ? "Show this finding again"
                   : "Not a problem: hide it from this and later reports"
               }
-              className="inline-flex items-center gap-1.5 rounded-md border border-border-subtle px-2.5 py-1 text-xs text-text-secondary transition-colors hover:border-border-strong hover:text-text-primary disabled:opacity-60"
+              className="inline-flex min-h-[30px] items-center gap-1.5 self-start rounded-md px-2 text-xs text-text-secondary transition-colors hover:bg-muted hover:text-text-primary disabled:opacity-60"
             >
               {pending ? (
                 <Loader2 size={13} className="animate-spin" />
               ) : finding.suppressed ? (
-                <Eye size={13} />
+                <Eye size={13} aria-hidden="true" />
               ) : (
-                <EyeOff size={13} />
+                <EyeOff size={13} aria-hidden="true" />
               )}
               {finding.suppressed ? "Restore" : "Dismiss"}
             </button>
           )}
       </div>
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <div className="min-w-0 rounded-lg border-l-2 border-warning bg-warning/5 p-3">
-          <div className="mb-1.5 truncate font-mono text-xs text-text-secondary">
-            {finding.doc_file}:{finding.doc_line}
-          </div>
-          <p className="break-words text-sm italic text-text-primary">
-            “<InlineCode text={statementText(finding.claim)} />”
-          </p>
-        </div>
-
-        <div className="min-w-0 rounded-lg border-l-2 border-info bg-info/5 p-3">
-          {hasCode ? (
-            <>
-              <div className="mb-1.5 truncate font-mono text-xs text-text-secondary">
-                {codeSpan(finding)}
-                {finding.code_symbol ? ` · ${finding.code_symbol}` : ""}
-              </div>
-              <div className="overflow-x-auto font-mono text-[13px]">
-                <SyntaxHighlighter
-                  language={lang}
-                  style={coldarkDark}
-                  wrapLongLines
-                  customStyle={{
-                    background: "transparent",
-                    margin: 0,
-                    padding: 0,
-                    fontSize: "13px",
-                  }}
-                >
-                  {finding.code_excerpt.trim()}
-                </SyntaxHighlighter>
-              </div>
-            </>
-          ) : (
-            <NoCode finding={finding} />
-          )}
-        </div>
-      </div>
-
-      {finding.reason && (
-        <p className="mt-3 text-sm text-text-secondary">
-          <span className="font-medium text-text-primary">Why: </span>
-          <InlineCode text={finding.reason} />
+      {hasCode ? (
+        <CodeFigure
+          repoId={repoId}
+          file={finding.code_file as string}
+          start={finding.code_start as number}
+          end={finding.code_end ?? (finding.code_start as number)}
+          symbol={finding.code_symbol}
+          tone={active ? "active" : "idle"}
+        />
+      ) : (
+        <p className="rounded-[10px] border border-dashed border-border-default px-4 py-3 text-sm leading-relaxed text-text-secondary">
+          {finding.status === "stale"
+            ? finding.suggestion
+              ? "The name isn't in the code any more; the closest match is shown on the left."
+              : "The name isn't in the code any more."
+            : "No code settles this statement."}
         </p>
       )}
-    </article>
+    </section>
   );
 }

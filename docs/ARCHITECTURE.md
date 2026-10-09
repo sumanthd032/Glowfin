@@ -75,20 +75,29 @@ flowchart TB
 ## Layer 1: Web Interface
 
 ### Browser (React frontend)
-A single-page application laid out like a chat app:
-- **Sidebar**: new chat, search across conversations, repositories with their status, and the
-  current repository's conversations grouped by date (rename, export as Markdown, delete).
-- **Chat** (`/r/{id}` and `/r/{id}/c/{conversation}`): a new-chat screen with tools (tour a
-  feature, map the code, check a statement, find stale docs) and starter questions from the repo
-  map; answers stream with their search and verification steps, numbered citation pills and
-  per-sentence labels. Citations, tour stops and diagram boxes open the code in a side panel
-  (highlighted lines, open in editor, permalink, ask about it, call flow).
-- **Repositories**: add by local path or clone URL, progress with time left, index again, remove.
-- **Doc drift**: run a drift check with live progress; findings grouped into needs attention /
-  not settled / supported / dismissed, filtered by check and documentation file; dismiss or
-  restore a finding.
-- **Settings**: LLM backend, model, endpoint and key, daily token budget, editor, local models;
-  a first-run guide walks through the same steps.
+A single-page application built around briefs: every answer is shown claim by claim, each
+sentence beside the code it cites.
+- **Top bar**: the repository (and the commit it was indexed at), the command bar (Ctrl K or
+  ⌘K: ask, check a statement, tour a feature, jump to a definition, file or brief) and the
+  sections below.
+- **Briefs** (`/r/{id}` and `/r/{id}/c/{conversation}`): a brief is one question and its
+  follow-ups. A new brief starts from a question, a statement to check or a feature to tour,
+  with starting points from the repo map. Answers stream with their search and verification
+  steps; each claim sits in a row beside its cited lines, highlighted, with its check label.
+  Open briefs are tabs; all briefs are searchable, renamable, exportable and deletable.
+- **Tours** (`/r/{id}/tours`): a reading path for a feature, each stop beside its code;
+  exported to CodeTour or Markdown.
+- **Map** (`/r/{id}/map`): the module map or the call flow of one definition, drawn from the
+  index; a box opens its code.
+- **Doc drift** (`/r/{id}/drift`): run a drift check with live progress; each finding shows what
+  the docs say beside what the code says, grouped into needs attention / not settled /
+  supported / dismissed, filtered by check and documentation file; dismiss or restore.
+- **Code drawer**: any citation, tour stop, diagram box, definition or file opens beside the
+  page (highlighted lines, step through with `[` and `]`, open in editor, permalink, ask about
+  it, call flow).
+- **Repositories** and **Settings**: add by local path or clone URL, progress with time left,
+  index again, remove; LLM backend, model, endpoint and key, daily token budget, editor, local
+  models. A first-run guide walks through the same steps.
 
 ### FastAPI server (`src/glowfin/server.py`)
 - Mounts all API routers under `/api/`

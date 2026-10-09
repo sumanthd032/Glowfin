@@ -1,8 +1,10 @@
 // A small menu of actions: opens under (or above) its trigger, moves with the arrow keys, and
-// closes on Esc, on a click outside, or after an action. Focus returns to the trigger.
+// closes on Esc, on a click outside, on scroll, or after an action. Focus returns to the
+// trigger. It is positioned against the window, so a scrolling list or a dialog never clips
+// it, and it flips above the trigger when there is no room below.
 
-import { useEffect, useId, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
 
@@ -37,9 +39,41 @@ export function Menu({
   className,
 }: MenuProps) {
   const [open, setOpen] = useState(false);
+  const [style, setStyle] = useState<CSSProperties>({ visibility: "hidden" });
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
+
+  // Place the open menu beside its trigger, inside the window.
+  useLayoutEffect(() => {
+    if (!open) {
+      setStyle({ visibility: "hidden" });
+      return;
+    }
+    const trigger = triggerRef.current?.getBoundingClientRect();
+    const menu = listRef.current;
+    if (!trigger || !menu) return;
+    const { width, height } = menu.getBoundingClientRect();
+    const gap = 4;
+    const edge = 8;
+    const roomBelow = window.innerHeight - trigger.bottom - gap - edge;
+    const roomAbove = trigger.top - gap - edge;
+    const above =
+      placement === "above"
+        ? roomAbove >= height || roomAbove > roomBelow
+        : roomBelow < height && roomAbove > roomBelow;
+    const top = above ? trigger.top - gap - height : trigger.bottom + gap;
+    const left = align === "right" ? trigger.right - width : trigger.left;
+    const clampedLeft = Math.min(
+      Math.max(edge, left),
+      window.innerWidth - width - edge,
+    );
+    const clampedTop = Math.min(
+      Math.max(edge, top),
+      window.innerHeight - height - edge,
+    );
+    setStyle({ top: clampedTop, left: clampedLeft });
+  }, [open, align, placement]);
 
   useEffect(() => {
     if (!open) return;
@@ -55,8 +89,18 @@ export function Menu({
         setOpen(false);
       }
     }
+    function onScroll(event: Event) {
+      if (!listRef.current?.contains(event.target as Node)) setOpen(false);
+    }
+    const onResize = () => setOpen(false);
     document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
+    window.addEventListener("scroll", onScroll, true);
+    window.addEventListener("resize", onResize);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("resize", onResize);
+    };
   }, [open]);
 
   function close() {
@@ -105,11 +149,8 @@ export function Menu({
           id={id}
           role="menu"
           onKeyDown={onKeyDown}
-          className={cn(
-            "animate-in absolute z-40 min-w-[11rem] rounded-xl border border-border-default bg-elevated p-1 shadow-xl shadow-black/40",
-            align === "right" ? "right-0" : "left-0",
-            placement === "below" ? "top-full mt-1" : "bottom-full mb-1",
-          )}
+          style={style}
+          className="animate-in fixed z-50 max-h-[calc(100vh-1rem)] min-w-[11rem] overflow-y-auto rounded-xl border border-border-default bg-elevated p-1 shadow-xl shadow-black/40"
         >
           {items.map((item) => (
             <button

@@ -1,4 +1,4 @@
-// The cited-code panel: the cited lines highlighted in their file with a few lines around them,
+// The code drawer: the cited lines highlighted in their file with a few lines around them,
 // previous/next across the answer's citations, open in editor, permalink, "ask about this" and
 // the call flow of the definition shown.
 
@@ -6,7 +6,6 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { PrismAsyncLight as SyntaxHighlighter } from "react-syntax-highlighter";
-import { oneDark } from "react-syntax-highlighter/dist/esm/styles/prism";
 import {
   ChevronLeft,
   ChevronRight,
@@ -22,6 +21,7 @@ import {
 import { api } from "../../lib/api";
 import { citationLabel } from "../../lib/answer";
 import { cn } from "../../lib/utils";
+import { codeTheme, prismLanguage } from "./highlight";
 
 export interface CodeSpan {
   key: string;
@@ -46,37 +46,7 @@ interface Props {
   noun?: string;
 }
 
-const PRISM_LANGUAGES: Record<string, string> = {
-  c_sharp: "csharp",
-  csharp: "csharp",
-  shell: "bash",
-  sh: "bash",
-  dockerfile: "docker",
-  yml: "yaml",
-  tsx: "tsx",
-  jsx: "jsx",
-  text: "text",
-};
-
-// The Observatory surfaces under the One Dark token colours.
-const codeStyle = {
-  ...oneDark,
-  'pre[class*="language-"]': {
-    ...oneDark['pre[class*="language-"]'],
-    background: "transparent",
-    margin: 0,
-    padding: "10px 0",
-    fontSize: "12.5px",
-    lineHeight: "1.75",
-    fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-  },
-  'code[class*="language-"]': {
-    ...oneDark['code[class*="language-"]'],
-    background: "transparent",
-    fontFamily: '"JetBrains Mono", ui-monospace, monospace',
-    textShadow: "none",
-  },
-};
+const codeStyle = codeTheme();
 
 export function CodePanel({
   repoId,
@@ -110,9 +80,7 @@ export function CodePanel({
 
   if (!span) return null;
   const data = excerpt.data;
-  const language = data
-    ? (PRISM_LANGUAGES[data.language] ?? data.language)
-    : "text";
+  const language = prismLanguage(data?.language);
 
   return (
     <section

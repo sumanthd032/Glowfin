@@ -14,6 +14,8 @@ interface Props {
   onOpen: (node: DiagramNode) => void;
   /** The node whose code is open, outlined in the lure colour. */
   activeId?: string | null;
+  /** Fill the parent's height (a page) instead of a dialog's share of the screen. */
+  fill?: boolean;
 }
 
 interface PlacedNode {
@@ -143,7 +145,7 @@ function layout(diagram: Diagram): Layout {
   };
 }
 
-export function DiagramView({ diagram, onOpen, activeId }: Props) {
+export function DiagramView({ diagram, onOpen, activeId, fill }: Props) {
   const placed = useMemo(() => layout(diagram), [diagram]);
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -187,10 +189,13 @@ export function DiagramView({ diagram, onOpen, activeId }: Props) {
     `${markerBase.current}-${colours.indexOf(colour)}`;
 
   return (
-    <div className="relative">
+    <div className={cn("relative", fill && "h-full")}>
       <div
         ref={box}
-        className="max-h-[min(62vh,640px)] cursor-grab overflow-auto rounded-xl border border-[#1c2128] bg-void active:cursor-grabbing"
+        className={cn(
+          "cursor-grab overflow-auto rounded-[10px] border border-[#1c2128] bg-void active:cursor-grabbing",
+          fill ? "h-full" : "max-h-[min(62vh,640px)]",
+        )}
         onPointerDown={(event) => {
           const el = box.current;
           if (!el || event.button !== 0) return;
@@ -368,7 +373,7 @@ export function DiagramView({ diagram, onOpen, activeId }: Props) {
         </svg>
       </div>
 
-      <div className="absolute right-2 top-2 flex gap-1 rounded-lg border border-border-subtle bg-elevated/90 p-0.5 backdrop-blur">
+      <div className="absolute bottom-3 right-3 flex shadow-lg shadow-black/40 gap-1 rounded-lg border border-border-subtle bg-elevated/90 p-0.5 backdrop-blur">
         <button
           type="button"
           onClick={() => setZoom(Math.max(0.3, scale / 1.25))}

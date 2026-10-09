@@ -236,10 +236,13 @@ export function SettingsPage() {
   }, [hash, settings.data]);
 
   return (
-    <>
-      <PageHeader title="Settings" />
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-3xl divide-y divide-border-subtle px-4 pb-16 sm:px-8">
+    <div className="min-h-0 flex-1 overflow-y-auto">
+      <PageHeader
+        title="Settings"
+        subtitle="The model that writes answers, your editor, and today's token use. Saved on this computer."
+      />
+      <div className="mx-auto w-full max-w-[1240px] px-4 pb-16 sm:px-6">
+        <div className="max-w-3xl divide-y divide-border-subtle">
           {settings.isLoading && (
             <div className="flex justify-center py-16">
               <Loader2
@@ -314,6 +317,6 @@ export function SettingsPage() {
           )}
         </div>
       </div>
-    </>
+    </div>
   );
 }
