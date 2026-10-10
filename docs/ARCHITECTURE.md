@@ -365,12 +365,14 @@ The answer is checked sentence by sentence while it streams:
 
 ```mermaid
 flowchart LR
-    D(["glowfin drift / Action / UI"]) --> St["statements.py<br/>sentences, list items,<br/>table rows, example lines"]
-    St --> Refs["references.py<br/>names, commands, flags,<br/>env vars, files"]
-    St --> Vals["values.py<br/>documented defaults<br/>vs code literals"]
-    Facts["facts.py<br/>what the tree defines<br/>+ git history"] --> Refs
-    Facts --> Vals
-    Refs -->|"gone"| Stale["stale"]
+    D(["glowfin drift / Action / UI"]) --> Docs["docset.py<br/>each doc file's role:<br/>current, process, versioned,<br/>translation, design, history..."]
+    Docs -->|"current, process"| St["statements.py<br/>sentences, list items,<br/>table rows, example lines"]
+    St --> Men["mentions.py<br/>names in code formatting,<br/>typed and attributed"]
+    Proj["project.py<br/>own programs, Make targets,<br/>scripts, env prefix"] --> Men
+    Men --> Refs["references.py<br/>gone, removed, owned?"]
+    Hist["history.py<br/>words now, words at<br/>sampled revisions,<br/>removing commit, rename"] --> Refs
+    St --> Vals["values.py<br/>documented defaults<br/>vs code defaults"]
+    Refs -->|"gone"| Stale["stale + evidence<br/>+ confidence"]
     Vals -->|"differs / same"| CV["contradicted / supported"]
     St -->|"left open, concrete"| Judge{"judge.py<br/>LLM: is it incorrect?<br/>batched, confirmed, cached"}
     Judge --> CV
@@ -380,54 +382,89 @@ flowchart LR
     NF --> Rep
 ```
 
-`runner.py` runs the checks cheapest first; each only sees what the previous ones left open.
+`runner.py` runs the checks cheapest first; each only sees what the previous ones left open. The
+zero-token findings are handed to the caller (`on_findings`) before the LLM starts, so the web
+app shows them within seconds.
+
+### docset.py: which documentation describes the code
+- Every documentation file gets a role from its path (and, for generated files, its first
+  lines): current, process, versioned (older releases), translation (only beside an English
+  sibling), design (KEPs, RFCs, ADRs, roadmaps), history (changelogs, migration guides), blog,
+  generated (a "do not edit" marker or a `.gotmpl` beside it), template, fixture, vendored,
+  legal, or excluded.
+- Only current and process docs are checked; the rest are counted by role in the report.
+- A repository corrects the classification with `[drift] exclude`, `include` and `roles` in its
+  own `.glowfin.toml`.
 
 ### statements.py: documentation as statements
-- Reads each documentation file (the same discovery as indexing, skipping changelogs, licences
-  and `.github/` templates) without an LLM: every sentence and list item, every table row (with
+- Reads each checked file without an LLM: every sentence and list item, every table row (with
   the table's column headers as context), and every line of a fenced example block (tagged with
   its language). Diagram and sample-output blocks are skipped.
 - Each statement keeps its line, the headings above it and its code spans.
 - `<!-- glowfin-ignore -->` (a line), `-start` / `-end` (a block) and `-file` markers exclude text.
 
-### facts.py: what the repository defines
-- Built once per run from the working tree: files and directories, every identifier, string
-  literal and `--flag` in the code, the environment variables the code reads, and the
-  command-line programs the project installs (`pyproject.toml`, `package.json`, `Cargo.toml`).
-- Asks git whether a missing name or file *used to* exist (`git log -S`, and the commit that
-  removed a file for its rename).
+### mentions.py and project.py: what the docs name
+- Only code-formatted text is read. Each mention is typed: identifier, flag, subcommand,
+  environment variable, Make target, package script or path.
+- Flags and subcommands are checked only for the project's own programs, read from the build
+  files of every common ecosystem (`pyproject.toml`, `package.json`, `Cargo.toml`, Go
+  `cmd/<name>/`, CMake, Automake, Meson, `bin/`), never another tool's (`kubectl --namespace`).
+- Placeholders, links to other sites, sentences about the past on purpose ("renamed to",
+  "deprecated") and sections like *Migration* are left out.
+
+### history.py: what the code contains now, and when a name left it
+- Words now: every word of every tracked file that isn't documentation (`git grep`), so a name
+  kept in a Makefile, CI file or manifest still exists.
+- Words then: revisions read with `git ls-tree` and `git cat-file --batch`, cached by blob id,
+  at exponentially spaced first-parent commits; the removing commit is found by binary search.
+- The removal comes with the commit (sha, date, subject, whether it is on the remote), the
+  lines the name was on just before, whether the project defined it there, and the rename the
+  same commit made, found by voting on what replaced the old token on its lines.
+- Case rules: `UPPER_SNAKE` exact, `CamelCase` only against words with inner capitals (or any
+  word of a dependency manifest), everything else ignoring case.
 
 ### references.py: names that are gone (no LLM)
-- Checks code-formatted names and the commands in shell examples: subcommands of the project's
-  own programs, flags, environment variables with the project's prefix, file paths and
-  identifiers.
-- A missing name is reported only with evidence it was real (git history) or a near match now
-  ("did you mean"), so placeholders in examples are never reported.
+- Reported only when absent now, present in an earlier revision, and (for high confidence)
+  defined by the project just before the removal. A name the project only used is low
+  confidence; a flag the docs don't tie to a program, an environment variable without the
+  project's prefix and anything in process docs are medium.
+- A respelled flag (`--resource-name` gone while `resourceName` stays) is stale when the old
+  code spelled the flag as a literal and nothing derives it now (clap `#[arg(long)]` fields,
+  typer parameters, kong tags).
 
 ### values.py: documented values (no LLM)
-- Pairs names with values from tables with a Default/Value column, prose ("`x` defaults to 30")
-  and TOML/INI examples, and compares them with the literals the code assigns, preferring the
-  definition named like the documentation's heading.
+- Pairs names with defaults from *Default* table columns, prose ("`x` defaults to 30"),
+  definition lists (the default belongs to the term) and commented config examples.
+- Compares them with defaults the code sets in Python, Go, Rust, JavaScript, Ruby, shell, Make,
+  Docker and Helm, narrowed to the docs' sub-project and heading class. Go defaults that name a
+  constant are resolved within the package.
+- Contradicted only when the code agrees with itself on one other value and that value isn't an
+  "unset" placeholder.
 
 ### judge.py: statements (LLM)
-- Candidates are concrete statements the first two checks couldn't settle (numbers, names,
-  quoted strings), statements with numbers first, at most `[drift] max_llm_statements`.
+- Candidates are concrete statements the first checks couldn't settle (numbers, names, quoted
+  strings), statements with numbers first, at most `[drift] max_llm_statements`.
 - Evidence per statement: the definitions of the names it mentions, then the code the hybrid
   retriever and reranker find most related (code only, secrets masked).
 - Several statements share a call. The model is asked whether each is *incorrect*, verdict
   first, with "unverifiable" allowed; an "incorrect" verdict must cite lines and is confirmed by
-  a second, narrower call.
+  a second, narrower call. Its findings are medium confidence at most.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.
 
 ### findings.py, reporter.py, changes.py
-- A `DriftFinding` has a status (`stale` / `contradicted` / `supported` / `not_found`), the
-  check that decided it (`reference` / `value` / `claim`), a reason, a suggestion and a
-  fingerprint that doesn't depend on the line.
-- Reports: Markdown, JSON, SARIF 2.1.0 (with the code as a related location), GitHub annotations.
+- A `DriftFinding` has a status (`stale` / `contradicted` / `supported` / `not_found`), a
+  confidence (`high` / `medium` / `low`), the check that decided it (`reference` / `value` /
+  `claim`), a reason, a suggestion, its evidence and a fingerprint that doesn't depend on the
+  line.
+- Reports list findings at `min_confidence` or above (default medium), grouped by confidence,
+  and count the rest; they also carry the files skipped by role and notes such as a shallow
+  clone. Formats: Markdown, JSON, SARIF 2.1.0 (with the code as a related location),
+  GitHub annotations.
 - `--changed-since <ref>` keeps the findings a change caused; `--baseline` hides known ones;
   dismissed findings are stored per repository (`drift_suppressions`) by fingerprint.
-- `--ci`: exit code 1 when any documentation is stale or contradicted.
+- `--ci`: exit code 1 when any documentation is stale or contradicted at `--fail-on`
+  confidence or above (default high).
 
 ---
 

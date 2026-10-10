@@ -32,7 +32,22 @@ def drift(
         autocompletion=complete_repo,
     ),
     ci: bool = typer.Option(
-        False, "--ci", help="Exit with code 1 if any documentation is stale or contradicted."
+        False,
+        "--ci",
+        help="Exit with code 1 if any documentation is stale or contradicted "
+        "(at the --fail-on confidence or above).",
+    ),
+    min_confidence: str = typer.Option(
+        None,
+        "--min-confidence",
+        help="List findings at least this certain: high, medium (default) or low. "
+        "Less certain ones are only counted.",
+    ),
+    fail_on: str = typer.Option(
+        None,
+        "--fail-on",
+        help="With --ci, the least certain findings that fail: high (default: hard evidence "
+        "only), medium or low.",
     ),
     no_llm: bool = typer.Option(
         False,
@@ -63,7 +78,15 @@ def drift(
     if fmt not in {"markdown", "json", "sarif", "github"}:
         err.print("[red]--format must be markdown, json, sarif or github.[/red]")
         raise typer.Exit(2)
+    for name, value in (("--min-confidence", min_confidence), ("--fail-on", fail_on)):
+        if value is not None and value not in _LEVELS:
+            err.print(f"[red]{name} must be high, medium or low.[/red]")
+            raise typer.Exit(2)
+    settings = _drift_settings()
+    min_confidence = min_confidence or settings.min_confidence
+    fail_on = fail_on or settings.fail_on
     reporter, root = asyncio.run(_drift_report(path, repo, no_llm))
+    reporter.min_confidence = min_confidence
     if reporter.notice:
         err.print(f"[yellow]{escape(reporter.notice)}[/yellow]")
     if changed_since:
@@ -84,15 +107,22 @@ def drift(
             raise typer.Exit(1) from None
         reporter = reporter.without({str(f.get("fingerprint")) for f in data.get("findings", [])})
     _write_drift(reporter, fmt, out or [])
-    if (ci or _ci_mode()) and reporter.problems:
-        err.print("[red]Documentation drift found.[/red]")
-        raise typer.Exit(1)
+    if ci or settings.ci_mode:
+        failing = reporter.failing(fail_on)
+        if failing:
+            level = "high-confidence" if fail_on == "high" else f"{fail_on}- or high-confidence"
+            noun = "finding" if len(failing) == 1 else "findings"
+            err.print(f"[red]Documentation drift: {len(failing)} {level} {noun}.[/red]")
+            raise typer.Exit(1)
 
 
-def _ci_mode() -> bool:
+_LEVELS = ("high", "medium", "low")
+
+
+def _drift_settings() -> Any:
     from glowfin.config import get_config
 
-    return get_config().drift.ci_mode
+    return get_config().drift
 
 
 async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any, Path]:
@@ -111,7 +141,14 @@ async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any,
         record = RepoRecord(id="offline", name=root.name, source=str(root))
         with err.status("Checking the docs ..."):
             run = await detect_drift(OfflineState(get_config(), root), record, llm=None)
-        return DriftReporter(run.findings, repo_name=root.name), root
+        reporter = DriftReporter(
+            run.findings,
+            repo_name=root.name,
+            skipped_docs=run.skipped_docs,
+            notes=run.notes,
+            statements=run.statements,
+        )
+        return reporter, root
 
     _common.ensure_models()
     _common.preload_models()
@@ -168,7 +205,7 @@ def _write_drift(reporter: Any, fmt: str, outs: list[Path]) -> None:
     if outs and fmt != "github":
         return
     text = _render_drift(reporter, fmt)
-    if fmt == "markdown":
-        console.print(Text(text))
+    if fmt == "markdown" and sys.stdout.isatty():
+        console.print(Text(text), soft_wrap=True)  # the terminal wraps; no hard line breaks
     else:
-        sys.stdout.write(text)
+        sys.stdout.write(text)  # piped or redirected: the report exactly as written

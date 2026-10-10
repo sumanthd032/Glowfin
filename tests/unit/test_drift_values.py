@@ -1,22 +1,29 @@
-"""Tests for the zero-token value check (documented defaults vs code literals)."""
+"""Tests for the zero-token value check (documented defaults vs the code's default bindings)."""
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
-from glowfin.drift.facts import ProjectFacts
-from glowfin.drift.runner import symbols_from_source
+from glowfin.drift.docset import Tree
 from glowfin.drift.statements import read_statements
-from glowfin.drift.values import check_values, normalise, value_claims
+from glowfin.drift.values import ValueIndex, agree, check_values, readings, value_claims
 
-CONFIG = """\
+CONFIG_PY = """\
+import argparse
+import os
+
 from pydantic import BaseModel, Field
+
+DEFAULT_WORKERS = 4
 
 
 class GenerationConfig(BaseModel):
     max_retries: int = 2
     timeout: float = Field(default=30.0, ge=0)
     model: str = "small"
+    budget: int | None = None
 
 
 class IndexConfig(BaseModel):
@@ -24,86 +31,302 @@ class IndexConfig(BaseModel):
     cache: list[str] = Field(default_factory=list)
 
 
-x = 50
+def connect(host, port_number=8080):
+    return os.getenv("APP_HOME", "~/.app")
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--batch-size", type=int, default=32)
 """
+
+MAIN_GO = """\
+package main
+
+import (
+\t"flag"
+\t"time"
+)
+
+type ServerOptions struct {
+\t// +kubebuilder:default=60
+\tTimeoutSeconds int32 `json:"timeoutSeconds,omitempty"`
+}
+
+const DefaultResyncPeriod = 10 * time.Minute
+
+func main() {
+\tflag.IntVar(&port, "listen-port", 9090, "port to listen on")
+\tcmd.Flags().StringVarP(&ns, "namespace", "n", "default", "namespace")
+}
+"""
+
+MAKEFILE = "KIND_CLUSTER_NAME ?= kind\n"
+SCRIPT = 'IMAGE_TAG="${IMAGE_TAG:-latest}"\n'
 
 
 @pytest.fixture(scope="module")
-def project(tmp_path_factory: pytest.TempPathFactory) -> tuple[ProjectFacts, object]:
+def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp("values")
-    (root / "config.py").write_text(CONFIG)
-    facts = ProjectFacts.build(root)
-    return facts, symbols_from_source(facts)
+    files = {
+        "pkg/config.py": CONFIG_PY,
+        "cmd/server/main.go": MAIN_GO,
+        "Makefile": MAKEFILE,
+        "hack/build.sh": SCRIPT,
+        "tests/test_config.py": "class GenerationConfig:\n    max_retries = 99\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    return root
 
 
-def _verdicts(project: tuple[ProjectFacts, object], doc: str) -> list[tuple[str, str, bool, str]]:
-    facts, symbols = project
-    claims = value_claims(read_statements("docs/config.md", doc))
+def _verdicts(root: Path, doc: str, doc_file: str = "docs/config.md") -> list[tuple]:
+    claims = value_claims(read_statements(doc_file, doc))
+    tree = Tree.of([str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()])
+    index = ValueIndex.build(root, tree, claims)
     return [
         (v.claim.key, v.claim.value, v.supported, v.evidence.value)
-        for v in check_values(claims, facts, symbols)  # type: ignore[arg-type]
+        for v in check_values(claims, index)
     ]
 
 
 @pytest.mark.parametrize(
-    ("raw", "expected"),
+    ("documented", "code", "same"),
     [
-        ("30", "30"),
-        ("30.0", "30"),
-        ("0.75", "0.75"),
-        ("3,000", "3000"),
-        ("1_000", "1000"),
-        ("True", "true"),
-        ("null", "none"),
-        ("'small'", "small"),
-        ('Path("~/.glowfin")', "~/.glowfin"),
-        ("provider default", None),
-        ("required", None),
+        ("30", "30.0", True),
+        ("30s", "30", True),
+        ("1m", "60", True),
+        ("10m", "10m", True),
+        ("500ms", "0.5", True),
+        ("512MB", "512", True),
+        ("1Gi", "1073741824", True),
+        ("3,000", "3000", True),
+        ("true", "True", True),
+        ("enabled", "true", True),
+        ("null", "None", True),
+        ("~/.app/", "~/.app", True),
+        ("IfNotPresent", "ifnotpresent", True),
+        ("30", "31", False),
+        ("small", "large", False),
     ],
 )
-def test_normalise(raw: str, expected: str | None) -> None:
-    assert normalise(raw) == expected
+def test_readings_compare_units_and_spellings(documented: str, code: str, same: bool) -> None:
+    assert agree(documented, code) is same
 
 
-def test_table_defaults_scoped_by_heading(project: tuple[ProjectFacts, object]) -> None:
-    doc = (
-        "## `[generation]`\n\n"
-        "| Key | Default | Purpose |\n|---|---|---|\n"
-        "| `max_retries` | `3` | Retries. |\n"
-        "| `timeout` | `30` | Seconds. |\n"
-        '| `model` | `"small"` | Model. |\n'
-    )
-    assert _verdicts(project, doc) == [
+def test_readings_of_a_duration() -> None:
+    assert {"90", "90000", "90s"} <= readings("1m30s")
+
+
+def test_table_with_default_column(repo: Path) -> None:
+    doc = """\
+## `[generation]`
+
+| Key | Default | Purpose |
+|---|---|---|
+| `max_retries` | `3` | Retries. |
+| `model` | `small` | Model. |
+| `timeout` | 30 | Seconds. |
+"""
+    assert sorted(_verdicts(repo, doc)) == [
         ("max_retries", "3", False, "2"),
-        ("timeout", "30", True, "30"),
         ("model", "small", True, "small"),
+        ("timeout", "30", True, "30.0"),
     ]
 
 
-def test_heading_picks_the_right_class(project: tuple[ProjectFacts, object]) -> None:
-    doc = "## `[index]`\n\n| Key | Default |\n|---|---|\n| `max_retries` | `5` |\n"
-    assert _verdicts(project, doc) == [("max_retries", "5", True, "5")]
+def test_value_column_is_not_a_default(repo: Path) -> None:
+    doc = """\
+| Variable | Value | Why |
+|---|---|---|
+| `max_retries` | `7` | An example. |
+"""
+    assert _verdicts(repo, doc) == []
 
 
-def test_prose_and_toml_claims(project: tuple[ProjectFacts, object]) -> None:
-    doc = (
-        "# Generation\n\n"
-        "The `timeout` defaults to 45 seconds.\n\n"
-        "```toml\nmax_retries = 2  # how often\n```\n"
-    )
-    assert _verdicts(project, doc) == [
-        ("timeout", "45", False, "30"),
-        ("max_retries", "2", True, "2"),
+def test_prose_forms(repo: Path) -> None:
+    doc = """\
+# Generation
+
+Set `max_retries` (default 4) to retry. The `--batch-size` flag defaults to `32`.
+`KIND_CLUSTER_NAME` is `kueue` by default. `IMAGE_TAG`, default `latest`.
+"""
+    assert sorted(_verdicts(repo, doc)) == [
+        ("IMAGE_TAG", "latest", True, "latest"),
+        ("KIND_CLUSTER_NAME", "kueue", False, "kind"),
+        ("batch-size", "32", True, "32"),
+        ("max_retries", "4", False, "2"),
     ]
 
 
-def test_non_literals_and_unknown_names_are_skipped(project: tuple[ProjectFacts, object]) -> None:
-    doc = (
-        "| Key | Default |\n|---|---|\n"
-        "| `cache` | `[]` |\n"
-        "| `unknown_key` | `1` |\n"
-        "| `model` | provider default |\n"
-        "| `a`, `b` | `1` |\n"
-        "| `x` | `30` |\n"
+def test_prose_needs_the_default_next_to_the_name(repo: Path) -> None:
+    doc = "Each request consumes `max_retries` units of this quota (default 1 when omitted).\n"
+    assert _verdicts(repo, doc) == []
+
+
+def test_go_flags_markers_and_constants(repo: Path) -> None:
+    doc = """\
+## Server options
+
+| Flag | Default | Description |
+|---|---|---|
+| `--listen-port` | `8080` | Port. |
+| `-n`, `--namespace` | `default` | Namespace. |
+| `timeoutSeconds` | `60` | Timeout. |
+| `resyncPeriod` | `5m` | Resync. |
+"""
+    assert sorted(_verdicts(repo, doc)) == [
+        ("listen-port", "8080", False, "9090"),
+        ("namespace", "default", True, "default"),
+        ("resyncPeriod", "5m", False, "10m"),
+        ("timeoutSeconds", "60", True, "60"),
+    ]
+
+
+def test_ambiguous_bindings_are_left_alone(repo: Path) -> None:
+    # Two classes set max_retries (2 and 5) and no heading says which one is meant.
+    assert _verdicts(repo, "`max_retries` defaults to 9.\n") == []
+
+
+def test_heading_picks_the_class(repo: Path) -> None:
+    doc = "## Index settings\n\n`max_retries` defaults to 9.\n"
+    assert _verdicts(repo, doc) == [("max_retries", "9", False, "5")]
+
+
+def test_unset_sentinels_never_contradict(repo: Path) -> None:
+    # budget = None means "computed elsewhere": a documented number can't be checked.
+    assert _verdicts(repo, "## Generation\n\n`budget` defaults to 1000.\n") == []
+
+
+def test_one_word_names_need_a_heading(repo: Path) -> None:
+    assert _verdicts(repo, "`timeout` defaults to 45.\n") == []
+    assert _verdicts(repo, "## Generation\n\n`timeout` defaults to 45.\n") == [
+        ("timeout", "45", False, "30.0")
+    ]
+
+
+def test_tests_are_not_bindings(repo: Path) -> None:
+    doc = "## Generation\n\n`max_retries` defaults to 99.\n"
+    assert _verdicts(repo, doc) == [("max_retries", "99", False, "2")]
+
+
+def test_config_block_line_needs_a_default_comment(repo: Path) -> None:
+    doc = """\
+## Generation
+
+```toml
+max_retries = 3  # default
+model = "large"
+```
+"""
+    assert _verdicts(repo, doc) == [("max_retries", "3", False, "2")]
+
+
+def test_helm_values_and_release_managed_keys(tmp_path: Path) -> None:
+    chart = tmp_path / "charts/app"
+    chart.mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("name: app\nversion: 0.1.0\n")
+    (chart / "values.yaml").write_text(
+        "app:\n  image:\n    tag: main\n  replicas: 2\n  queue:\n    name: default\n"
     )
-    assert _verdicts(project, doc) == []
+    doc = """\
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `image.tag` | string | `null` | Image tag. |
+| `replicas` | int | `3` | Replicas. |
+| `queue.name` | string | `default` | Queue. |
+"""
+    assert sorted(_verdicts(tmp_path, doc, "charts/app/README.md")) == [
+        ("queue.name", "default", True, "default"),
+        ("replicas", "3", False, "2"),
+    ]
+
+
+def _bindings(rel: str, text: str) -> list[tuple[str, str, str]]:
+    from glowfin.drift.values import _scanner
+
+    scanner = _scanner(rel)
+    assert scanner is not None
+    return sorted((b.name, b.value, b.kind) for b in scanner(rel, text))
+
+
+def test_go_kingpin_chains_and_urfave_flags() -> None:
+    text = """\
+package main
+
+func flags(a *kingpin.Application) {
+\ta.Flag("config.file", "Configuration file path.").
+\t\tDefault("prometheus.yml").StringVar(&cfg.configFile)
+\tserverOnlyFlag(a, "web.max-limit", "Upper bound on the \\"limit\\" parameter.").
+\t\tHidden().Default("10000").IntVar(&cfg.limit)
+}
+
+var app = &cli.App{Flags: []cli.Flag{
+\t&cli.IntFlag{Name: "port", Usage: "listen port", Value: 8080},
+}}
+"""
+    assert _bindings("cmd/main.go", text) == [
+        ("config.file", "prometheus.yml", "flag"),
+        ("port", "8080", "flag"),
+        ("web.max-limit", "10000", "flag"),
+    ]
+
+
+def test_go_defaults_inside_env_helpers_and_named_constants(tmp_path: Path) -> None:
+    files = {
+        "cmd/server/main.go": (
+            "package main\n\nfunc init() {\n"
+            '\tcmd.Flags().BoolVar(&insecure, "insecure", env.ParseBoolFromEnv("APP_INSECURE", '
+            'false), "Run without TLS")\n'
+            '\tcmd.Flags().StringVar(&v, "tls-max-version", env.StringFromEnv("APP_TLS_MAX", '
+            'tlsutil.DefaultMaxVersion), "Max TLS")\n'
+            '\tcmd.Flags().IntVar(&n, "workers", defaultWorkers, "Workers")\n}\n'
+        ),
+        "cmd/server/defaults.go": "package main\n\nconst defaultWorkers = 4\n",
+        "pkg/tlsutil/tls.go": 'package tlsutil\n\nconst (\n\tDefaultMaxVersion = "1.3"\n)\n',
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    doc = """\
+| Flag | Default |
+|---|---|
+| `--insecure` | `false` |
+| `--tls-max-version` | `1.2` |
+| `--workers` | `4` |
+"""
+    assert sorted(_verdicts(tmp_path, doc)) == [
+        ("insecure", "false", True, "false"),
+        ("tls-max-version", "1.2", False, "1.3"),
+        ("workers", "4", True, "4"),
+    ]
+
+
+def test_rust_default_impl_and_ruby_env() -> None:
+    rust = """\
+impl Default for BuildConfig {
+    fn default() -> BuildConfig {
+        BuildConfig {
+            build_dir: PathBuf::from("book"),
+            create_missing: true,
+            extra: Extra { depth: 3 },
+            use_default_preprocessors: true,
+        }
+    }
+}
+"""
+    assert _bindings("src/config.rs", rust) == [
+        ("build_dir", "book", "field"),
+        ("create_missing", "true", "field"),
+        ("use_default_preprocessors", "true", "field"),
+    ]
+    ruby = 'ENV["JEKYLL_ENV"] || "development"\nENV.fetch("PORT", 4000)\n'
+    assert _bindings("lib/env.rb", ruby) == [
+        ("JEKYLL_ENV", "development", "env"),
+        ("PORT", "4000", "env"),
+    ]
+
+
+def test_a_definition_bullet_default_belongs_to_its_term(repo: Path) -> None:
+    doc = "- `IMAGE_TAG`: tag for the `max_retries` image (default: `latest`)\n"
+    assert _verdicts(repo, doc) == [("IMAGE_TAG", "latest", True, "latest")]

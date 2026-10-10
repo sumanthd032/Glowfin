@@ -1,7 +1,8 @@
 // Doc drift: where the docs and the code disagree. Runs a check with live progress (or loads the
 // latest report), then shows each finding beside the code that settles it, in tabs (needs
 // attention, not settled, supported, dismissed), filterable by check and by doc file. Findings
-// can be dismissed and restored; j and k move between them.
+// needing attention come most certain first; the least certain stay folded away until asked
+// for. Findings can be dismissed and restored; j and k move between them.
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
@@ -16,14 +17,16 @@ import {
 } from "lucide-react";
 
 import { DriftFinding } from "../components/DriftFinding";
+import { CONFIDENCE } from "../lib/drift";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useShortcuts } from "../hooks/useShortcuts";
 import { formatTokens } from "../lib/answer";
-import { shortSha } from "../lib/repos";
+import { commitUrl, shortSha } from "../lib/repos";
 import { streamSSE } from "../hooks/useSSE";
 import { useRepo } from "../hooks/useRepos";
 import { api, endpoints } from "../lib/api";
 import type {
+  DriftConfidence,
   DriftFinding as DriftFindingModel,
   DriftKind,
   DriftProgressEvent,
@@ -56,20 +59,102 @@ const EMPTY_TEXT: Record<Tab, string> = {
   suppressed: "Nothing has been dismissed.",
 };
 
-function inTab(finding: DriftFindingModel, tab: Tab): boolean {
+const RANK: Record<DriftConfidence, number> = { low: 0, medium: 1, high: 2 };
+
+/** Documentation the check leaves out, by role (see glowfin.drift.docset). */
+// Why a role is skipped: one, then several ("1 translation", "12 translations").
+const ROLE_LABELS: Record<string, [string, string]> = {
+  versioned: ["doc of an older release", "docs of older releases"],
+  translation: ["translation", "translations"],
+  design: ["proposal or design doc", "proposals and design docs"],
+  history: ["changelog or migration guide", "changelogs and migration guides"],
+  blog: ["blog post", "blog posts"],
+  generated: ["generated reference", "generated references"],
+  template: ["template", "templates"],
+  fixture: ["test fixture", "test fixtures"],
+  vendored: ["vendored doc", "vendored docs"],
+  legal: ["licence or notice", "licences and notices"],
+  excluded: [
+    "file excluded in .glowfin.toml",
+    "files excluded in .glowfin.toml",
+  ],
+};
+
+function isProblem(finding: DriftFindingModel): boolean {
+  return finding.status === "contradicted" || finding.status === "stale";
+}
+
+function rank(finding: DriftFindingModel): number {
+  return RANK[finding.confidence ?? "high"];
+}
+
+/** Problems below the report's confidence: folded away unless the reader asks. */
+function isHidden(
+  finding: DriftFindingModel,
+  report: DriftReportModel,
+): boolean {
+  return (
+    isProblem(finding) &&
+    !finding.suppressed &&
+    rank(finding) < RANK[report.min_confidence ?? "medium"]
+  );
+}
+
+function inTab(
+  finding: DriftFindingModel,
+  tab: Tab,
+  report: DriftReportModel,
+  showLess: boolean,
+): boolean {
   if (tab === "suppressed") return Boolean(finding.suppressed);
   if (finding.suppressed) return false;
   if (tab === "attention")
-    return finding.status === "contradicted" || finding.status === "stale";
+    return isProblem(finding) && (showLess || !isHidden(finding, report));
   return finding.status === tab;
 }
 
-function tabCount(report: DriftReportModel, tab: Tab): number {
+function tabCount(
+  report: DriftReportModel,
+  tab: Tab,
+  showLess = false,
+): number {
   const { counts } = report;
   if (tab === "attention")
-    return (counts.contradicted ?? 0) + (counts.stale ?? 0);
+    return (
+      (counts.contradicted ?? 0) +
+      (counts.stale ?? 0) +
+      (showLess ? (counts.hidden ?? 0) : 0)
+    );
   if (tab === "suppressed") return counts.suppressed ?? 0;
   return counts[tab] ?? 0;
+}
+
+/** "2 certain and 1 likely to look at". */
+function attentionSummary(report: DriftReportModel): string {
+  const shown = report.findings.filter(
+    (f) => isProblem(f) && !f.suppressed && !isHidden(f, report),
+  );
+  if (shown.length === 0) return "Nothing to fix";
+  const parts = (["high", "medium", "low"] as DriftConfidence[])
+    .map((level) => {
+      const n = shown.filter((f) => (f.confidence ?? "high") === level).length;
+      return n ? `${n} ${CONFIDENCE[level].label.toLowerCase()}` : null;
+    })
+    .filter(Boolean);
+  return `${parts.join(" and ")} to look at`;
+}
+
+function skippedSummary(report: DriftReportModel): string | null {
+  const entries = Object.entries(report.skipped_docs ?? {})
+    .filter(([, n]) => n > 0)
+    .sort((a, b) => b[1] - a[1]);
+  if (entries.length === 0) return null;
+  return entries
+    .map(([role, n]) => {
+      const label = ROLE_LABELS[role];
+      return `${n.toLocaleString()} ${label ? label[n === 1 ? 0 : 1] : role}`;
+    })
+    .join(", ");
 }
 
 function RunProgress({
@@ -176,6 +261,7 @@ export function DriftReport() {
   const [runError, setRunError] = useState<string | null>(null);
   const [usage, setUsage] = useState<Usage | null>(null);
   const [active, setActive] = useState<string | null>(null);
+  const [showLess, setShowLess] = useState(false);
   const controller = useRef<AbortController | null>(null);
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -216,7 +302,14 @@ export function DriftReport() {
         signal: abort.signal,
         onEvent: ({ event, data }) => {
           if (event === "progress") setProgress(data as DriftProgressEvent);
-          else if (event === "usage") setUsage(data as Usage);
+          else if (event === "partial") {
+            // The checks that need no LLM are done: show their findings now.
+            queryClient.setQueryData(
+              ["drift", repoId],
+              data as DriftReportModel,
+            );
+            setTab("attention");
+          } else if (event === "usage") setUsage(data as Usage);
           else if (event === "error")
             setRunError((data as { message: string }).message);
           else if (event === "done") {
@@ -248,13 +341,17 @@ export function DriftReport() {
 
   const findings = useMemo(() => {
     if (!report) return [];
-    return report.findings.filter(
+    const shown = report.findings.filter(
       (f) =>
-        inTab(f, tab) &&
+        inTab(f, tab, report, showLess) &&
         (kind === "all" || (f.kind ?? "claim") === kind) &&
         (docFile === "all" || f.doc_file === docFile),
     );
-  }, [report, tab, kind, docFile]);
+    // Most certain first (a stable sort keeps the doc order within a level).
+    return tab === "attention"
+      ? [...shown].sort((a, b) => rank(b) - rank(a))
+      : shown;
+  }, [report, tab, kind, docFile, showLess]);
 
   const keyOf = (f: DriftFindingModel, i: number) =>
     f.fingerprint ?? `${f.doc_file}-${f.doc_line}-${i}`;
@@ -346,6 +443,8 @@ export function DriftReport() {
       (t) => t.id !== "suppressed" || tabCount(report, t.id) > 0,
     );
     const attention = tabCount(report, "attention");
+    const hidden = report.counts.hidden ?? 0;
+    const skipped = skippedSummary(report);
     return (
       <>
         {errorPanel}
@@ -359,6 +458,20 @@ export function DriftReport() {
             <span>{report.notice}</span>
           </div>
         )}
+        {!running &&
+          (report.notes ?? []).map((note) => (
+            <div
+              key={note}
+              className="flex items-start gap-2 rounded-[10px] border border-border-subtle bg-base p-3 text-sm text-text-soft"
+            >
+              <Info
+                size={16}
+                className="mt-0.5 shrink-0 text-text-secondary"
+                aria-hidden="true"
+              />
+              <span>{note}</span>
+            </div>
+          ))}
         {running && (
           <RunProgress
             event={progress}
@@ -374,11 +487,20 @@ export function DriftReport() {
             >
               ●
             </span>{" "}
-            {attention
-              ? `${attention} finding${attention === 1 ? "" : "s"} to look at`
-              : "Nothing to fix"}
+            {attentionSummary(report)}
           </span>
-          <span>{report.findings.length} statements checked</span>
+          <span>
+            {(report.statements ?? report.findings.length).toLocaleString()}{" "}
+            statements checked
+          </span>
+          {skipped && (
+            <span
+              className="text-text-secondary"
+              title="Left out because they aren't meant to describe the current code."
+            >
+              Not checked: {skipped}
+            </span>
+          )}
           {usage && (
             <span className="text-text-secondary">
               {usage.calls > 0
@@ -410,7 +532,7 @@ export function DriftReport() {
               >
                 {label}
                 <span className="ml-1.5 text-text-secondary">
-                  {tabCount(report, id)}
+                  {tabCount(report, id, showLess)}
                 </span>
               </button>
             ))}
@@ -460,7 +582,9 @@ export function DriftReport() {
         {findings.length === 0 ? (
           <p className="py-12 text-center text-sm text-text-secondary">
             {kind === "all" && docFile === "all"
-              ? EMPTY_TEXT[tab]
+              ? tab === "attention" && attention === 0 && hidden > 0
+                ? "Nothing certain enough to show."
+                : EMPTY_TEXT[tab]
               : "Nothing matches these filters."}
           </p>
         ) : (
@@ -488,6 +612,7 @@ export function DriftReport() {
                     active={(active ?? keyOf(findings[0], 0)) === key}
                     onActivate={() => setActive(key)}
                     onToggleSuppressed={(f) => suppress.mutate(f)}
+                    commitHref={(commit) => commitUrl(repo, commit)}
                     pending={
                       suppress.isPending &&
                       suppress.variables?.fingerprint === finding.fingerprint
@@ -497,6 +622,26 @@ export function DriftReport() {
               })}
             </div>
           </>
+        )}
+        {tab === "attention" && hidden > 0 && (
+          <div className="flex flex-col items-center gap-1 border-t border-border-subtle pt-4 text-center">
+            <button
+              type="button"
+              onClick={() => setShowLess((v) => !v)}
+              aria-expanded={showLess}
+              className="btn-secondary min-h-[32px] rounded-lg text-[13px]"
+            >
+              {showLess
+                ? "Hide the less certain findings"
+                : `Show ${hidden} less certain finding${hidden === 1 ? "" : "s"}`}
+            </button>
+            {!showLess && (
+              <p className="max-w-[560px] text-xs leading-relaxed text-text-secondary">
+                Names the project only used, not defined: they often belong to a
+                library the docs describe, so they are left out by default.
+              </p>
+            )}
+          </div>
         )}
       </>
     );

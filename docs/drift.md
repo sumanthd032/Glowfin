@@ -1,8 +1,12 @@
 # Documentation drift
 
-Documentation goes stale quietly: a function is renamed, a flag is removed, a default changes, and
-the README keeps saying what used to be true. `glowfin drift` reads your documentation statement
-by statement and checks each one against the code at your checkout.
+Documentation goes stale quietly. A function is renamed, a flag is removed, a default changes,
+and the README keeps saying what used to be true. `glowfin drift` reads your documentation
+statement by statement and checks each one against the code at your checkout.
+
+It is built for precision. A drift report that cries wolf gets switched off, so every finding
+carries its evidence (the commit that removed a name, the line that sets a different default) and
+a confidence level, and the default report and CI gate only use what the evidence supports.
 
 ## What it checks
 
@@ -10,26 +14,88 @@ Three checks run in order, each only on what the previous ones left open.
 
 | Check | Finds | Needs |
 |---|---|---|
-| **Names** | Functions, classes, commands, `--flags`, environment variables and files that the docs mention in code formatting and that the code doesn't have | Nothing: no LLM, no models |
-| **Values** | Documented defaults that differ from the literal the code assigns | Nothing: no LLM, no models |
-| **Statements** | Concrete statements (numbers, names, quoted strings) that the code contradicts | An LLM |
+| **Names** | Functions, classes, commands, `--flags`, environment variables, Make targets, package scripts and files that the docs mention and that the code removed | Nothing: no LLM, no models, no index |
+| **Values** | Documented defaults that differ from what the code sets | Nothing: no LLM, no models, no index |
+| **Statements** | Other concrete statements (numbers, names, quoted strings) that the code contradicts | An LLM and an index |
 
-**Names.** Glowfin looks at text in backticks and at the commands in shell examples. A name is
-only reported when there is evidence it was real: it is in the git history (it was renamed or
-removed), or something nearly identical exists now, which is offered as "did you mean". A
-placeholder in an example (`src/your_module.py`) never existed, so it is left alone. For files,
-the suggestion comes from git's own rename record. Environment variables are only checked when
-they carry the project's own prefix (`GLOWFIN_` here), so `HOME` or another tool's variable is
-never reported.
+### Names
 
-**Values.** Glowfin pairs names with documented values in three places: tables with a *Default*
-or *Value* column, prose such as "`timeout` defaults to 30", and `name = value` lines in TOML and
-INI examples. It compares each value with what the code assigns (annotated defaults, pydantic
-`Field(default=...)`, keyword defaults, plain assignments). When several places assign the same
-name, the one inside a definition named like the documentation's heading wins (`[generation]`
-pairs with `GenerationConfig`).
+Glowfin reads text in code formatting (backtick spans and the lines of shell examples). Prose is
+too ambiguous to check without a model. Each mention gets a kind: an identifier, a flag of one of
+the project's own programs, a subcommand, an environment variable, a `make` target, an `npm run`
+script or a repository path.
 
-**Statements.** What the first two checks can't settle goes to an LLM, set up for precision:
+A mention is reported only when three things hold:
+
+1. **It is gone.** It isn't a word in any tracked file that isn't documentation. A name kept in a
+   Makefile, a CI workflow, a YAML manifest or a struct tag still counts as existing.
+2. **It was here.** It was a word in the project's own files at an earlier commit on the
+   first-parent history. Glowfin finds the commit that removed it and shows it, with the lines
+   where the name was just before.
+3. **It was the project's.** Just before the removal, the project *defined* it (a `def`, `func`
+   or `class`, a struct field or JSON tag, a flag definition, an environment read, a Make target,
+   a `package.json` script). A name the project only *used*, such as a call into another library,
+   is reported at low confidence, because the docs may well be about that library.
+
+Names that never existed in the repository (placeholders like `my-cluster`, another tool's flags,
+another project's API) have no history, so they are never reported. Neither are mentions in
+sentences that talk about the past on purpose ("deprecated", "renamed to", "no longer", "before
+v1.2") or under headings like *Migration* or *Deprecated*.
+
+When the removing commit renamed the name, the new spelling is suggested ("use `--resource-ref`
+instead"). Glowfin finds it by looking at what replaced the old name on the same lines of that
+commit, so the suggestion is what the author actually did, not a guess from similar names. For
+files, git's own rename record is used.
+
+Matching respects how names are written:
+
+- `UPPER_SNAKE` names match exactly, so the environment variable `MAX_FORM_PARTS` is not "found"
+  in an attribute called `max_form_parts`.
+- `CamelCase` names match words with capitals inside them, ignoring case (`serverUrl` is
+  `serverURL`), but not a lowercase package of the same letters (`TypeAdapters` is not
+  `com.google.gson.typeadapters`). Dependency manifests are the exception: `MarkupSafe` is found
+  in `markupsafe>=2.1`.
+- Everything else ignores case.
+- A flag is stale when its spelling is gone, even if a variable spelled like it remains
+  (`--resource-name` removed while `resourceName` stays), unless the code derives the flag from
+  that variable (clap or structopt `#[arg(long)]` fields, typer parameters, kong tags).
+
+### Values
+
+Glowfin pairs names with documented defaults in:
+
+- tables with a *Default* column (a *Value* column is not enough: it often holds an example);
+- prose that ties a default to a name in code formatting: "`timeout` defaults to 30",
+  "`timeout` (default: `30`)", "`timeout` is `30` by default";
+- definition lists, where a default belongs to the term being defined, not to other names in the
+  line ("- `E2E_REPOSERVER_PORT`: port for `argocd-reposerver` (default: `8081`)");
+- settings in TOML, INI and YAML examples whose comment says they are the default.
+
+It compares each one with what the code sets, reading only definitions that can't be an unrelated
+assignment:
+
+| Code | Defaults read |
+|---|---|
+| Python | class and dataclass fields, pydantic `Field(default=...)`, argparse, click and typer options, `os.getenv("X", "v")`, keyword defaults of public functions, `DEFAULT_X` constants |
+| Go | `default:"..."` struct tags, `+kubebuilder:default` markers, `flag`, pflag and cobra flags, kingpin chains (`.Default("...")`), urfave/cli flag structs, environment helpers with a fallback, `DefaultX` constants, and named constants these refer to |
+| Rust | clap `default_value`, `impl Default` struct literals |
+| JavaScript, TypeScript | commander `.option()` defaults, `process.env.X ?? "v"` |
+| Ruby | `ENV["X"] \|\| "v"`, `ENV.fetch("X", "v")` |
+| Shell, Make, Docker | `${X:-v}`, `X ?= v`, `ARG` and `ENV` |
+| Helm | keys in a chart's `values.yaml`, for docs inside that chart |
+
+Names match across spellings (`max_retries`, `maxRetries`, `--max-retries`), and values across
+units (`30s` = `30` = `30.0`, `1m` = `60`). Definitions are narrowed to the docs' own sub-project
+(the nearest folder with a `go.mod`, `package.json`, `pyproject.toml` and so on) and, when the
+docs' headings name a class, to that class (`[generation]` pairs with `GenerationConfig`).
+
+A value is reported as contradicted only when the code agrees with itself on one other value, the
+code's value isn't an "unset" placeholder (`None`, `""`, `0`: the real default is then computed
+elsewhere), and a one-word name like `timeout` is pinned down by a heading or a dotted path.
+
+### Statements
+
+What the first two checks can't settle goes to an LLM, set up for precision:
 
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;
@@ -37,19 +103,70 @@ pairs with `GenerationConfig`).
   to it, and several statements share one call;
 - an "incorrect" verdict must cite the lines that show it, and a second, narrower call confirms
   it before it is reported;
-- verdicts are cached by statement, evidence and model, so an unchanged run makes no LLM calls
+- verdicts are cached by statement, evidence and model, so an unchanged run makes no LLM calls,
   and a run after edits only re-checks what the edits touched.
 
-Every finding has a status:
+A model's reading of prose is never hard evidence, so these findings are at most medium
+confidence.
 
-| Status | Meaning |
-|---|---|
-| `stale` | The statement names something that isn't in the code. |
-| `contradicted` | The code says otherwise (with the lines that show it). |
-| `supported` | The code says the same. |
-| `not_found` | Nothing settled it (shown as "Not settled" in the web app). |
+## Which documentation is checked
 
-`stale` and `contradicted` are the problems: what `--ci` fails on.
+Most false drift alarms come from text that was never meant to match today's code. Glowfin gives
+every documentation file a role from its path (and, for generated files, its first lines) and
+checks only the docs that describe the code as it is now:
+
+| Role | Examples | Checked |
+|---|---|---|
+| Current | `README.md`, `docs/**` | Yes |
+| Process | `CONTRIBUTING.md`, `SECURITY.md`, `RELEASING.md` | Yes (medium confidence at most) |
+| Versioned | `versioned_docs/version-1.4/`, `docs/v1.2/`, `release-3.1.x/` | No |
+| Translation | `docs/de/` beside `docs/en/`, `README.zh-CN.md` beside `README.md` | No |
+| Design | `keps/`, `proposals/`, `rfcs/`, `adr/`, `ROADMAP.md` | No |
+| History | `CHANGELOG.md`, `docs/migration/`, `UPGRADING.md` | No |
+| Blog | `blog/`, `_posts/`, `announcements/` | No |
+| Generated | a "DO NOT EDIT" marker, or a `README.md.gotmpl` beside it | No |
+| Template | `.github/`, `templates/`, `cookiecutter/` | No |
+| Fixture | `tests/`, `testdata/`, `fixtures/` | No |
+| Vendored | `vendor/`, `third_party/`, `node_modules/` | No |
+| Legal | `LICENSE`, `NOTICE`, `AUTHORS` | No |
+
+Reports say what was left out and why ("Not checked: 129 translations, 12 docs of older
+releases"), so nothing is skipped silently.
+
+A repository can correct the classification in its `.glowfin.toml`:
+
+```toml
+[drift]
+exclude = ["docs/legacy/**"]                       # never check these
+include = ["docs/proposals/accepted/**"]           # check these, whatever their path says
+roles = { "site/content/en/archive/**" = "versioned" }
+```
+
+## Confidence
+
+Every problem has a confidence level, decided by its evidence:
+
+| Level | Web app | Means | Examples |
+|---|---|---|---|
+| `high` | Certain | Hard evidence | A name the project defined and a commit removed; a file that was deleted or moved; a default the code sets differently, in one place |
+| `medium` | Likely | Strong evidence, but a person should look | A flag the docs don't tie to a program; an environment variable without the project's prefix; findings in process docs; LLM verdicts |
+| `low` | Possible | Weak evidence | A name the project only used (often another library's) |
+
+Reports list `medium` and above by default and count the rest. CI fails only on `high`, so a
+gate never blocks a pull request on a judgment call.
+
+```bash
+glowfin drift . --min-confidence low       # list every finding
+glowfin drift . --ci --fail-on medium      # also fail on likely drift
+```
+
+Both defaults can be set for a repository:
+
+```toml
+[drift]
+min_confidence = "medium"   # the least certain findings a report lists
+fail_on = "high"            # the least certain findings that fail --ci
+```
 
 ## Run it
 
@@ -57,17 +174,24 @@ Every finding has a status:
 glowfin drift .                     # index the repository if needed, then check its docs
 glowfin drift . --no-llm            # names and values only: no LLM, no models, no index
 glowfin drift --repo my-repo        # check a repository you indexed earlier, by name
-glowfin drift . --ci                # exit 1 if any documentation is stale or contradicted
+glowfin drift . --ci                # exit 1 on high-confidence stale or contradicted docs
 ```
 
-`--no-llm` takes seconds and costs nothing, which makes it a good first step and a good CI check.
-Without an LLM key, `glowfin drift` runs the same checks and the report says why the rest didn't
-run. If the LLM stops partway (a free-tier rate limit, for example), the findings so far are kept,
-the verdicts so far are cached, and a second run finishes the rest.
+`--no-llm` needs under 25 seconds even on repositories with 30,000 documentation statements,
+and costs nothing, which makes it a good first step and a good CI check. Without an LLM key,
+`glowfin drift` runs the same checks and the report says why the rest didn't run. If the LLM
+stops partway (a free-tier rate limit, for example), the findings so far are kept, the verdicts
+so far are cached, and a second run finishes the rest.
 
-In the web app, open a repository's **Drift Report** page and choose **Run drift check**. Progress
-shows while it runs; findings are grouped into *Needs attention*, *Not settled* and *Supported*,
-and can be filtered by check and by documentation file.
+The history is how removed names are recognised, so check a full clone. In a shallow clone
+only the fetched history is searched, and the report says so.
+
+In the web app, open **Doc drift** (or press `g` then `d`) and choose **Check the docs**. The
+findings of the checks that need no LLM appear within seconds, while the LLM works through the
+remaining statements. Each finding shows its confidence, the commit that removed the name with a
+link to it once it is pushed, the lines where the name was before, and the fix. Findings are
+grouped into *Needs attention*, *Not settled* and *Supported*, and can be filtered by check and
+by documentation file. Less certain findings are counted, and listed on request.
 
 ### Fact-check one statement
 
@@ -88,28 +212,33 @@ glowfin drift . --format github --out drift.sarif --out drift.md
 
 | `--format` | Output |
 |---|---|
-| `markdown` (default) | The problems in full, with the code that disagrees, plus counts. |
+| `markdown` (default) | The problems grouped by confidence, each with why, the fix, where the name was before the change and the code, plus counts. |
 | `json` | Every finding, for scripts, baselines and the web app. |
-| `sarif` | SARIF 2.1.0 for GitHub code scanning and other tools. |
-| `github` | GitHub Actions annotations on each problem's line (the first 50). |
+| `sarif` | SARIF 2.1.0 for GitHub code scanning: `warning` for high confidence, `note` otherwise. |
+| `github` | GitHub Actions annotations on each problem's line (the first 50): `::warning` for high confidence, `::notice` otherwise. |
 
 `--out` can be repeated; each file's format comes from its extension (`.md`, `.json`, `.sarif`),
 otherwise from `--format`. GitHub annotations always go to standard output, where the runner
 reads them. Progress and messages go to standard error, so a JSON or SARIF report on standard
 output stays valid.
 
-Each finding in the JSON report has these fields:
+The JSON report has `findings`, `counts` (by status and by confidence, plus how many were
+hidden), `min_confidence`, `statements` (how many were read), `skipped_docs` (files left out, by
+role) and `notes` (limits of the run, such as a shallow clone). Each finding has these fields:
 
 | Field | Meaning |
 |---|---|
 | `claim` | The documentation statement. |
 | `doc_file`, `doc_line` | Where it is. |
+| `doc_role` | The role of its file (`current` or `process`). |
 | `status` | `stale`, `contradicted`, `supported` or `not_found`. |
+| `confidence` | `high`, `medium` or `low`. |
 | `kind` | The check that decided it: `reference` (names), `value` or `claim` (LLM). |
 | `reason` | One sentence saying why. |
 | `suggestion` | What the code has instead, when known (a name, a path, a value). |
 | `subject` | The name or key the check was about. |
 | `code_file`, `code_start`, `code_end`, `code_symbol`, `code_excerpt` | The code that settles it. |
+| `evidence` | For names: `commit`, `date`, `subject` (the commit's), `published` (whether the commit is on the remote), `before` (`[file, line, text]` where the name was), `defined`, `read_from_env`. For values: `binding` (what kind of definition) and `sites` (how many). |
 | `fingerprint` | The finding's identity across runs; it doesn't change when lines move. |
 | `suppressed` | Dismissed by a person (listed, but not counted as a problem). |
 
@@ -131,7 +260,7 @@ adopt drift checks on a repository that has known problems.
 
 Glowfin ships a GitHub Action. This workflow annotates problems on pull requests, writes the
 report to the job summary, keeps one pull-request comment up to date, and fails the check on new
-drift:
+high-confidence drift:
 
 ```yaml
 name: Documentation drift
@@ -182,21 +311,25 @@ so a pull request only pays for the statements its changes touch.
 | `sarif` | `false` | Upload to code scanning (needs `security-events: write`). |
 | `comment` | `false` | Keep one pull-request comment with the report (needs `pull-requests: write`). |
 | `fail-on-drift` | `true` | Fail when stale or contradicted documentation is found. |
+| `fail-on` | `high` | The least certain findings that fail the check: `high`, `medium` or `low`. |
+| `min-confidence` | `medium` | The least certain findings the report lists. |
 | `version` | | Glowfin version to install; empty uses the action's own version. |
 | `python-version` | `3.12` | Python to run Glowfin with. |
 
-The action's outputs are `problems` (the count) and the paths of the `markdown`, `json` and
-`sarif` reports.
+The action's outputs are `problems` (the number of findings at `fail-on` confidence or above)
+and the paths of the `markdown`, `json` and `sarif` reports.
 
 ## Suppressing findings
 
 Some statements are meant to differ from the code (a historical note, an example of what not to
-do). Three ways to keep them out of reports:
+do). Four ways to keep them out of reports:
 
 - **In the documentation.** `<!-- glowfin-ignore -->` at the end of a line skips that line, or on
   a line of its own skips the next one. `<!-- glowfin-ignore-start -->` and
   `<!-- glowfin-ignore-end -->` skip everything between them, and `<!-- glowfin-ignore-file -->`
   skips the file.
+- **In `.glowfin.toml`.** `[drift] exclude` leaves whole files or directories out (see
+  [Which documentation is checked](#which-documentation-is-checked)).
 - **With a baseline** (`--baseline`), as above.
 - **In the web app.** **Dismiss** moves a finding to the *Dismissed* tab. It stays dismissed in
   later runs, because findings are matched by fingerprint rather than by line, and **Restore**
@@ -220,9 +353,32 @@ Statements with numbers go first, since values and limits are what goes stale mo
 
 ## How well it works
 
-Glowfin's benchmark plants nine documentation errors in copies of its own repository (changed
-defaults, renamed environment variables, functions and commands, a deleted script, a changed port)
-and checks that a clean copy produces no false alarms. With Gemini 3.5 Flash-Lite it finds eight
-of the nine with no false alarms, and also flags the two lines of that copy's docs that were
-already wrong (checked by hand). The drift checker before 0.2 found one of the nine. The
-benchmark is `tests/eval/drift_eval.py`.
+Three benchmarks measure the checks. All of them are in `tests/eval/`.
+
+**Real repositories, no changes** (`drift_realworld.py`). The checks that need no LLM run on 16
+well-known projects in Go, Python, Rust, Java, Ruby, JavaScript and C: kueue, cluster-api,
+argo-cd, prometheus, cobra, fastapi, pydantic, flask, requests, uv, ripgrep, mdBook, vite,
+jekyll, gson and curl. Together they have 2,517 documentation files and 166,842 statements. Every
+finding was checked by hand (`drift_audit.json`):
+
+| Confidence | Findings | Real drift | Precision |
+|---|---|---|---|
+| High (fails CI) | 11 | 11 | 1.00 |
+| Medium (listed) | 2 | 2 | 1.00 |
+| Low (counted, hidden) | 26 | 7 | 0.27 |
+
+So the default report on these 16 projects lists 13 problems, all of them real: functions,
+files, flags and settings the docs still name after the code removed them, some for years. No
+repository takes more than 23 seconds.
+
+**Planted renames** (`drift_planted.py`). In a copy of each of the same projects, about eight names the
+docs mention (functions, types, flags, environment variables, files) are renamed in the code and
+committed. Of 127 renames, 126 are reported at medium confidence or above (99%), 99% on the right
+line, 98% with the right new name suggested, and the renames add no other findings. The one miss
+is reported at low confidence.
+
+**Planted errors with an LLM** (`drift_eval.py`). Nine errors are planted in copies of Glowfin's
+own docs (changed defaults, renamed environment variables, functions and commands, a deleted
+script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite all
+three checks together find eight of the nine with no false alarms, and also flag the two lines of
+that copy's docs that were already wrong (checked by hand).

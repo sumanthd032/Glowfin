@@ -48,6 +48,10 @@ def test_counts_and_problems() -> None:
         "not_found": 1,
         "supported": 1,
         "suppressed": 0,
+        "hidden": 0,
+        "high": 2,
+        "medium": 0,
+        "low": 0,
     }
     assert [f.status for f in report.problems] == ["contradicted", "stale"]
     assert report.has_contradictions()
@@ -66,8 +70,8 @@ def test_suppressed_findings_are_listed_but_not_problems() -> None:
     report = DriftReporter(findings).suppress({findings[1].fingerprint})
     assert [f.status for f in report.problems] == ["contradicted"]
     assert report.counts()["stale"] == 0 and report.counts()["suppressed"] == 1
-    assert "## Names something that isn't in the code" not in report.to_markdown()
-    assert "- Suppressed: **1**" in report.to_markdown()
+    assert "`tool serv`" not in report.to_markdown()
+    assert "- Dismissed: **1**" in report.to_markdown()
     assert len(report.to_sarif()["runs"][0]["results"]) == 1
     restored = DriftReporter.from_json(report.to_json()).suppress(set())
     assert len(restored.problems) == 2
@@ -84,8 +88,9 @@ def test_fingerprint_ignores_line_and_spacing_but_not_text() -> None:
 def test_markdown_lists_problems_with_code() -> None:
     text = DriftReporter(_findings(), "demo").to_markdown()
     assert text.startswith("# Documentation drift: demo\n")
-    assert "## Contradicted by the code (1)" in text
-    assert "## Names something that isn't in the code (1)" in text
+    assert "- Contradicted by the code: **1**" in text
+    assert "## Stale or contradicted (2)" in text
+    assert "- **Fix:** use `serve` instead." in text
     assert "- **Code:** `src/config.py:40` (`Settings`)" in text
     assert "timeout: int = 30" in text
     assert "It is fast." not in text  # only problems are shown in full
@@ -134,3 +139,80 @@ def test_github_annotations_are_capped() -> None:
     ]
     assert DriftReporter(many).to_github().count("::warning") == 50
     assert DriftReporter([]).to_github() == ""
+
+
+def _levels() -> list[DriftFinding]:
+    def stale(name: str, confidence: str, **extra: object) -> DriftFinding:
+        return DriftFinding(
+            f"Call `{name}()`.",
+            "README.md",
+            len(name),
+            "stale",
+            1.0,
+            reason=f"`{name}` is no longer in the code.",
+            kind="reference",
+            subject=name,
+            confidence=confidence,  # type: ignore[arg-type]
+            **extra,  # type: ignore[arg-type]
+        )
+
+    return [
+        stale(
+            "old_helper",
+            "high",
+            suggestion="new_helper()",
+            evidence={"before": [["pkg/cli.py", 5, "def old_helper():"]], "commit": "abc"},
+        ),
+        stale("maybe_gone", "medium"),
+        stale("other_lib_kwarg", "low"),
+    ]
+
+
+def test_confidence_decides_what_is_listed_and_what_fails() -> None:
+    report = DriftReporter(_levels(), "demo")
+    assert [f.subject for f in report.problems] == ["old_helper", "maybe_gone"]
+    assert [f.subject for f in report.hidden] == ["other_lib_kwarg"]
+    assert report.counts()["hidden"] == 1 and report.counts()["stale"] == 2
+    assert [f.subject for f in report.failing()] == ["old_helper"]
+    assert len(report.failing("medium")) == 2 and len(report.failing("low")) == 3
+    everything = DriftReporter(_levels(), min_confidence="low")
+    assert len(everything.problems) == 3 and not everything.hidden
+    strict = DriftReporter(_levels(), min_confidence="high")
+    assert [f.subject for f in strict.problems] == ["old_helper"]
+
+
+def test_markdown_groups_by_confidence_with_evidence() -> None:
+    text = DriftReporter(_levels(), "demo").to_markdown()
+    assert "## Stale or contradicted (1)" in text
+    assert "## Probably stale (please check) (1)" in text
+    assert "other_lib_kwarg" not in text
+    assert "1 less certain finding not shown (`--min-confidence low` lists them)." in text
+    assert "- **Fix:** use `new_helper()` instead." in text
+    assert "pkg/cli.py:5: def old_helper():" in text
+    assert text.index("old_helper") < text.index("maybe_gone")
+
+
+def test_skipped_docs_and_notes_are_reported_and_kept() -> None:
+    report = DriftReporter(
+        _levels(),
+        "demo",
+        skipped_docs={"translation": 12, "history": 3},
+        notes=["This is a shallow clone: removed names can't be traced."],
+    )
+    text = report.to_markdown()
+    assert "> **Note:** This is a shallow clone" in text
+    assert "Not checked, since they aren't meant to describe the current code: " in text
+    assert "12 translations, 3 changelogs and migration guides." in text
+    restored = DriftReporter.from_json(report.to_json())
+    assert restored.skipped_docs == report.skipped_docs and restored.notes == report.notes
+    assert restored.min_confidence == "medium"
+    assert DriftReporter.from_json(report.to_json(), min_confidence="low").hidden == []
+
+
+def test_sarif_and_annotations_follow_confidence() -> None:
+    report = DriftReporter(_levels())
+    results = report.to_sarif()["runs"][0]["results"]
+    assert [r["level"] for r in results] == ["warning", "note"]
+    assert [r["properties"]["confidence"] for r in results] == ["high", "medium"]
+    lines = report.to_github().splitlines()
+    assert lines[0].startswith("::warning ") and lines[1].startswith("::notice ")

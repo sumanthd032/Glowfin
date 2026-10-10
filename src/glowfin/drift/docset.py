@@ -1,0 +1,370 @@
+"""Which documentation describes the code as it is now.
+
+A repository's Markdown is not all one kind of document. Most false drift alarms come from
+checking text that was never meant to match today's code: the docs of an older release kept for
+its users, translations of the English pages, design proposals written before the code existed,
+changelogs and migration guides that name removed things on purpose, blog posts, generated
+references, templates for other people's projects, and test fixtures. :func:`classify` gives each
+documentation file a :class:`DocRole` from its path (and, for generated files, its first lines);
+only :data:`CHECKED_ROLES` are checked.
+
+A repository can correct the classification in its ``.glowfin.toml``::
+
+    [drift]
+    exclude = ["docs/legacy/**"]          # never check these
+    include = ["docs/proposals/accepted/**"]  # check these whatever their path says
+    roles = { "site/content/en/archive/**" = "versioned" }
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import re
+import tomllib
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+from glowfin.utils.logger import get_logger
+
+logger = get_logger("drift.docset")
+
+DOC_EXTENSIONS = frozenset({".md", ".markdown", ".mdx", ".rst", ".adoc"})
+
+
+class DocRole(StrEnum):
+    CURRENT = "current"  # describes the code as it is now
+    PROCESS = "process"  # how to contribute, release, report security issues
+    VERSIONED = "versioned"  # the docs of an older release, kept as they were
+    TRANSLATION = "translation"  # a translation of another page
+    DESIGN = "design"  # proposals, KEPs, RFCs, ADRs, roadmaps: plans, not descriptions
+    HISTORY = "history"  # changelogs, release notes, migration and upgrade guides
+    BLOG = "blog"
+    GENERATED = "generated"  # written by a tool from the code; regenerate rather than edit
+    TEMPLATE = "template"  # issue templates, scaffolds for new projects
+    FIXTURE = "fixture"  # test data
+    VENDORED = "vendored"  # someone else's docs, copied in with their code
+    LEGAL = "legal"  # licences, notices, authors
+    EXCLUDED = "excluded"  # left out by the repository's own `[drift] exclude`
+
+
+CHECKED_ROLES = frozenset({DocRole.CURRENT, DocRole.PROCESS})
+
+# Why a role is skipped, for reports ("Skipped 129 translations"): one, then several.
+ROLE_LABELS: dict[DocRole, tuple[str, str]] = {
+    DocRole.VERSIONED: ("doc of an older release", "docs of older releases"),
+    DocRole.TRANSLATION: ("translation", "translations"),
+    DocRole.DESIGN: ("proposal or design doc", "proposals and design docs"),
+    DocRole.HISTORY: ("changelog or migration guide", "changelogs and migration guides"),
+    DocRole.BLOG: ("blog post", "blog posts"),
+    DocRole.GENERATED: ("generated reference", "generated references"),
+    DocRole.TEMPLATE: ("template", "templates"),
+    DocRole.FIXTURE: ("test fixture", "test fixtures"),
+    DocRole.VENDORED: ("vendored doc", "vendored docs"),
+    DocRole.LEGAL: ("licence or notice", "licences and notices"),
+    DocRole.EXCLUDED: ("file excluded in .glowfin.toml", "files excluded in .glowfin.toml"),
+}
+
+
+def role_label(role: str, count: int) -> str:
+    """``"3 translations"``, ``"1 translation"``; unknown roles are shown as they are."""
+    try:
+        one, many = ROLE_LABELS[DocRole(role)]
+    except (ValueError, KeyError):
+        return f"{count} {role}"
+    return f"{count} {one if count == 1 else many}"
+
+
+@dataclass(frozen=True)
+class DocFile:
+    path: str
+    role: DocRole
+    why: str = ""  # what decided the role (a directory, a file name, a marker)
+    version: str | None = None  # for versioned docs: the release they describe
+
+    @property
+    def checked(self) -> bool:
+        return self.role in CHECKED_ROLES
+
+
+_VENDORED_DIRS = frozenset(
+    "vendor vendored third_party third-party thirdparty node_modules bower_components "
+    "site-packages .venv venv external extern".split()
+)
+_FIXTURE_DIRS = frozenset(
+    "test tests testing testdata test-data test_data testsuite test-suite fixtures fixture "
+    "__tests__ __fixtures__ __snapshots__ snapshots e2e integration-tests".split()
+)
+_DESIGN_DIRS = frozenset(
+    "proposals proposal keps kep rfcs rfc adr adrs decisions design designs design-docs "
+    "design_docs enhancements architecture-decisions roadmap".split()
+)
+_HISTORY_DIRS = frozenset(
+    "changelog changelogs changes release-notes releasenotes release_notes releases news "
+    "migration migrations upgrade upgrading whatsnew whats-new deprecations".split()
+)
+_BLOG_DIRS = frozenset("blog blogs posts _posts articles announcements press".split())
+_TEMPLATE_DIRS = frozenset(
+    "templates template scaffold scaffolds skeleton boilerplate starter starters cookiecutter "
+    "issue_template pull_request_template".split()
+)
+_VERSIONED_DIRS = frozenset(
+    "versioned_docs versioned_sidebars versions archive archived old-docs legacy-docs".split()
+)
+_VERSION_RE = re.compile(r"^(?:v|version-|release-)?(\d+\.\d+(?:\.\d+)?)(?:\.x)?$", re.IGNORECASE)
+
+_PROCESS_STEMS = (
+    "contributing",
+    "contribute",
+    "security",
+    "code_of_conduct",
+    "code-of-conduct",
+    "conduct",
+    "governance",
+    "maintainers",
+    "maintaining",
+    "owners",
+    "support",
+    "reviewing",
+    "releasing",
+    "release-process",
+    "release_process",
+)
+_HISTORY_STEMS = (
+    "changelog",
+    "changes",
+    "history",
+    "news",
+    "release-notes",
+    "release_notes",
+    "releasenotes",
+    "whatsnew",
+    "whats-new",
+    "migration",
+    "migrating",
+    "migrate",
+    "upgrading",
+    "upgrade",
+    "breaking-changes",
+    "breaking_changes",
+    "deprecations",
+)
+_LEGAL_STEMS = (
+    "license",
+    "licence",
+    "copying",
+    "notice",
+    "authors",
+    "contributors",
+    "patents",
+    "trademark",
+    "funding",
+    "citation",
+)
+_DESIGN_STEMS = ("roadmap", "proposal", "kep-", "rfc-", "adr-")
+
+# Language codes used as translation directories or file suffixes. Two-letter codes that are
+# also ordinary directory names ("id", "it", "is") only count next to an English sibling.
+_LANG_RE = re.compile(
+    r"^(?:zh(?:[-_](?:cn|tw|hk|hans|hant|sg))?|ja|ko|ru|uk|tr|es|fr|de|it|pt(?:[-_]br|[-_]pt)?|"
+    r"fa|vi|pl|id|ar|he|nl|sv|cs|hu|ro|el|bn|hi|th|ms|nb|no|da|fi|bg|sr|hr|sk|sl|lt|lv|et|"
+    r"ca|eu|gl|az|ka|hy|kk|uz|ur|ta|te|ml|mr|em)$",
+    re.IGNORECASE,
+)
+_UNAMBIGUOUS_LANG_RE = re.compile(r"^(?:zh(?:[-_]\w+)?|ja|ko|ru|pt[-_]br|uk|fa)$", re.IGNORECASE)
+_LANG_SUFFIX_RE = re.compile(
+    r"^(?P<base>.+?)[._-](?P<lang>zh(?:[-_](?:cn|tw|hk|hans|hant))?|ja|ko|ru|uk|tr|es|fr|de|"
+    r"pt(?:[-_]br)?|fa|vi|pl|it|id)$",
+    re.IGNORECASE,
+)
+_TEMPLATE_EXTS = (".gotmpl", ".tmpl", ".tpl", ".j2", ".jinja", ".in")
+_GENERATED_RE = re.compile(
+    r"do not edit|auto-?generated|automatically generated|code generated by|"
+    r"generated (?:by|with|from) (?:the )?\S+|this (?:file|page) (?:is|was) generated",
+    re.IGNORECASE,
+)
+
+
+@dataclass(frozen=True)
+class Tree:
+    """The repository's files and directories, for the checks that need their neighbours."""
+
+    files: frozenset[str] = frozenset()
+    dirs: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, files: set[str] | frozenset[str] | list[str]) -> Tree:
+        dirs: set[str] = set()
+        for f in files:
+            parts = f.split("/")[:-1]
+            dirs.update("/".join(parts[: i + 1]) for i in range(len(parts)))
+        return cls(frozenset(files), frozenset(dirs))
+
+
+@dataclass(frozen=True)
+class DocRules:
+    """A repository's own corrections (``[drift]`` in its ``.glowfin.toml``)."""
+
+    include: tuple[str, ...] = ()
+    exclude: tuple[str, ...] = ()
+    roles: tuple[tuple[str, DocRole], ...] = ()
+
+    @classmethod
+    def load(cls, root: Path) -> DocRules:
+        for name in (".glowfin.toml", ".repolens.toml"):
+            path = root / name
+            if not path.is_file():
+                continue
+            try:
+                data: dict[str, Any] = tomllib.loads(path.read_text(encoding="utf-8"))
+            except (OSError, tomllib.TOMLDecodeError) as exc:
+                logger.warning("Ignoring %s: %s", path, exc)
+                return cls()
+            drift = data.get("drift", {})
+            roles = []
+            for pattern, role in (drift.get("roles") or {}).items():
+                try:
+                    roles.append((str(pattern), DocRole(str(role))))
+                except ValueError:
+                    logger.warning("Unknown doc role %r for %r in %s", role, pattern, path)
+            return cls(
+                include=tuple(str(p) for p in drift.get("include") or ()),
+                exclude=tuple(str(p) for p in drift.get("exclude") or ()),
+                roles=tuple(roles),
+            )
+        return cls()
+
+
+def _matches(path: str, pattern: str) -> bool:
+    pattern = pattern.removeprefix("./")
+    if pattern.endswith("/"):
+        pattern += "**"
+    return fnmatch.fnmatchcase(path, pattern) or fnmatch.fnmatchcase(
+        path, pattern.replace("**/", "")
+    )
+
+
+def classify(
+    path: str,
+    tree: Tree | None = None,
+    head: str = "",
+    rules: DocRules | None = None,
+) -> DocFile:
+    """The role of the documentation file ``path`` (repo-relative, ``/``-separated).
+
+    ``tree`` (the repository's files) lets translations be told apart from ordinary directories
+    that happen to look like a language code; ``head`` (the file's first lines) finds generated
+    files."""
+    rules = rules or DocRules()
+    tree = tree or Tree()
+    for pattern in rules.exclude:
+        if _matches(path, pattern):
+            return DocFile(path, DocRole.EXCLUDED, f"excluded by {pattern!r}")
+    for pattern, role in rules.roles:
+        if _matches(path, pattern):
+            return DocFile(path, role, f"set by {pattern!r}")
+    for pattern in rules.include:
+        if _matches(path, pattern):
+            return DocFile(path, DocRole.CURRENT, f"included by {pattern!r}")
+
+    pure = PurePosixPath(path)
+    dirs = [d.lower() for d in pure.parts[:-1]]
+    stem = pure.stem.lower()
+
+    for d in dirs:
+        if d in _VENDORED_DIRS:
+            return DocFile(path, DocRole.VENDORED, f"{d}/")
+    if path.startswith(".github/") or any(
+        d in _TEMPLATE_DIRS or d.startswith("template-") for d in dirs
+    ):
+        return DocFile(path, DocRole.TEMPLATE, "template directory")
+    for d in dirs:
+        if d in _FIXTURE_DIRS:
+            return DocFile(path, DocRole.FIXTURE, f"{d}/")
+    for i, d in enumerate(dirs):
+        if _is_language_dir(pure.parts[: i + 1], d, tree):
+            return DocFile(path, DocRole.TRANSLATION, f"{d}/")
+    lang = _LANG_SUFFIX_RE.match(pure.stem)
+    if lang and _has_sibling(pure, lang.group("base"), tree):
+        return DocFile(path, DocRole.TRANSLATION, f"{lang.group('lang')} translation")
+    for d in dirs:
+        version = _VERSION_RE.match(d)
+        if version:
+            return DocFile(path, DocRole.VERSIONED, f"{d}/", version.group(1))
+        if d in _VERSIONED_DIRS:
+            return DocFile(path, DocRole.VERSIONED, f"{d}/")
+    for d in dirs:
+        if d in _DESIGN_DIRS:
+            return DocFile(path, DocRole.DESIGN, f"{d}/")
+        if d in _HISTORY_DIRS:
+            return DocFile(path, DocRole.HISTORY, f"{d}/")
+        if d in _BLOG_DIRS:
+            return DocFile(path, DocRole.BLOG, f"{d}/")
+    if stem.startswith(_LEGAL_STEMS):
+        return DocFile(path, DocRole.LEGAL, pure.name)
+    if stem.startswith(_HISTORY_STEMS):
+        return DocFile(path, DocRole.HISTORY, pure.name)
+    if stem.startswith(_DESIGN_STEMS):
+        return DocFile(path, DocRole.DESIGN, pure.name)
+    if head and _GENERATED_RE.search(_comment_lines(head)):
+        return DocFile(path, DocRole.GENERATED, "generated-file marker")
+    template = next((f"{path}{ext}" for ext in _TEMPLATE_EXTS if f"{path}{ext}" in tree.files), "")
+    if template:  # helm-docs README.md.gotmpl, README.md.tmpl, README.md.j2: rendered by a tool
+        return DocFile(path, DocRole.GENERATED, f"rendered from {PurePosixPath(template).name}")
+    if stem.startswith(_PROCESS_STEMS):
+        return DocFile(path, DocRole.PROCESS, pure.name)
+    return DocFile(path, DocRole.CURRENT)
+
+
+def _is_language_dir(parts: tuple[str, ...], name: str, tree: Tree) -> bool:
+    """A directory named like a language code, next to an English one (``docs/zh`` beside
+    ``docs/en``); without the tree, only codes that are rarely anything else."""
+    if not _LANG_RE.match(name) or name in {"en", "en-us", "en_us"}:
+        return False
+    if not tree.dirs:
+        return bool(_UNAMBIGUOUS_LANG_RE.match(name))
+    parent = "/".join(parts[:-1])
+    prefix = f"{parent}/" if parent else ""
+    return any(f"{prefix}{en}" in tree.dirs for en in ("en", "en-us", "en_us", "en-US", "EN"))
+
+
+def _has_sibling(pure: PurePosixPath, base: str, tree: Tree) -> bool:
+    """``README.zh-CN.md`` is a translation when ``README.md`` is next to it."""
+    if not tree.files:
+        return True
+    parent = str(pure.parent)
+    prefix = "" if parent == "." else f"{parent}/"
+    return any(f"{prefix}{base}{ext}" in tree.files for ext in (*DOC_EXTENSIONS, ".MD"))
+
+
+def _comment_lines(head: str) -> str:
+    """The parts of a file's first lines where a generator leaves its marker: HTML comments,
+    front matter and the first line."""
+    lines = head.splitlines()[:15]
+    picked = [lines[0]] if lines else []
+    in_comment = in_front = False
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if i == 0 and stripped in {"---", "+++"}:
+            in_front = True
+            continue
+        if in_front:
+            if stripped in {"---", "+++"}:
+                in_front = False
+            picked.append(line)
+            continue
+        if "<!--" in stripped or in_comment or stripped.startswith((".. ", "[//]: #")):
+            picked.append(line)
+            in_comment = "-->" not in stripped
+    return "\n".join(picked)
+
+
+def is_doc_path(path: str) -> bool:
+    """Documentation (Markdown, reStructuredText, AsciiDoc, and ``README.txt``-style files), as
+    opposed to everything that can define a name (code, configuration, build files)."""
+    pure = PurePosixPath(path)
+    suffix = pure.suffix.lower()
+    if suffix in DOC_EXTENSIONS:
+        return True
+    return suffix == ".txt" and pure.stem.upper().startswith(("README", "INSTALL", "USAGE"))

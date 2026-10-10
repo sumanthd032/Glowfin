@@ -9,6 +9,8 @@ from typing import Any, Literal
 
 DriftStatus = Literal["supported", "contradicted", "stale", "not_found"]
 DriftKind = Literal["reference", "value", "claim"]
+Confidence = Literal["high", "medium", "low"]
+CONFIDENCE_RANK: dict[str, int] = {"low": 0, "medium": 1, "high": 2}
 # Statuses that mean the documentation is wrong (what `--ci` fails on).
 PROBLEMS: frozenset[str] = frozenset({"contradicted", "stale"})
 
@@ -36,12 +38,18 @@ class DriftFinding:
     kind: DriftKind = "claim"
     suggestion: str | None = None
     subject: str | None = None  # the name or key a reference or value check is about
+    # How sure the check is: "high" findings have hard evidence (the commit that removed the
+    # name, a default the code sets differently); CI gates fail on these by default.
+    confidence: Confidence = "high"
+    # What backs the finding: the removing commit, the lines the name was on before, ...
+    evidence: dict[str, Any] | None = None
+    doc_role: str = "current"  # the documentation's role (see glowfin.drift.docset)
     fingerprint: str = field(default="")
     suppressed: bool = False  # dismissed by a person; kept in reports, never counted as a problem
 
     def __post_init__(self) -> None:
         if not self.fingerprint:
-            self.fingerprint = fingerprint(self.doc_file, self.kind, self.claim)
+            self.fingerprint = fingerprint(self.doc_file, self.kind, self.claim, self.subject)
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
@@ -53,8 +61,15 @@ class DriftFinding:
         return cls(**{k: v for k, v in data.items() if k in known})
 
 
-def fingerprint(doc_file: str, kind: str, text: str) -> str:
+def at_least(finding: DriftFinding, level: str) -> bool:
+    """Whether a finding is at least as certain as ``level`` ("low", "medium" or "high")."""
+    return CONFIDENCE_RANK.get(finding.confidence, 2) >= CONFIDENCE_RANK.get(level, 2)
+
+
+def fingerprint(doc_file: str, kind: str, text: str, subject: str | None = None) -> str:
     """A finding's identity across runs: independent of its line, so edits above it don't
-    change it (used by baselines, SARIF and suppressions)."""
+    change it (used by baselines, SARIF and suppressions). Two names stale in one sentence
+    are two findings, so the subject is part of it."""
     normalised = re.sub(r"\s+", " ", text.strip().lower())
-    return hashlib.sha256(f"{doc_file}\n{kind}\n{normalised}".encode()).hexdigest()[:16]
+    tail = f"\n{subject}" if subject else ""
+    return hashlib.sha256(f"{doc_file}\n{kind}\n{normalised}{tail}".encode()).hexdigest()[:16]

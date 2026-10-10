@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from glowfin.config import Config, RetrievalConfig, get_config
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.reporter import DriftReporter
-from glowfin.drift.runner import check_statements, detect_drift
+from glowfin.drift.runner import DriftRun, check_statements, detect_drift
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.generation.answering import SentenceStream
 from glowfin.generation.llm import create_llm_client
@@ -724,7 +724,7 @@ def _drift_llm(state: AppState) -> BaseLLMClient:
 _DRIFT_STAGES = {
     "references": "Checking the names, commands and files the docs mention",
     "values": "Comparing documented values with the code",
-    "claims": "Checking statements against the code",
+    "claims": "Checking the remaining statements with the LLM",
     "done": "Writing the report",
 }
 
@@ -735,11 +735,13 @@ async def run_drift(
     *,
     use_llm: bool = True,
     progress: Callable[[str, int, int], None] | None = None,
+    partial: Callable[[DriftReporter], None] | None = None,
 ) -> DriftReporter:
     """Check ``repo``'s docs against its code and save the report.
 
     Without ``use_llm`` only the zero-token checks run (stale names, paths, flags, commands,
-    environment variables and documented values).
+    environment variables and documented values). With it, ``partial`` gets the report of the
+    zero-token checks before the LLM's start (it isn't saved).
 
     Raises:
         IndexOutdatedError: the index must be rebuilt first (user-facing message).
@@ -765,6 +767,9 @@ async def run_drift(
             max_llm_statements=state.config.drift.max_llm_statements,
             redact=redacts_secrets(state),
             progress=progress,
+            on_findings=(lambda run: partial(_drift_reporter(state, repo, run)))
+            if partial
+            else None,
         )
     except Exception as exc:
         message, _etype = friendly_llm_error(exc)
@@ -784,12 +789,23 @@ async def run_drift(
             f"The LLM stopped answering, so {skipped} checked: {reason} "
             "Verdicts so far are cached; run again to check the rest."
         )
-    reporter = DriftReporter(run.findings, repo_name=repo.name)
-    reporter.suppress(state.metadata.drift_suppressions(repo.id))
+    reporter = _drift_reporter(state, repo, run)
     reporter.usage = llm.usage.as_dict() if llm is not None else None
     reporter.notice = notice
     state.metadata.save_drift_report(repo.id, reporter.to_json())
     return reporter
+
+
+def _drift_reporter(state: AppState, repo: RepoRecord, run: DriftRun) -> DriftReporter:
+    reporter = DriftReporter(
+        run.findings,
+        repo_name=repo.name,
+        min_confidence=state.config.drift.min_confidence,
+        skipped_docs=run.skipped_docs,
+        notes=run.notes,
+        statements=run.statements,
+    )
+    return reporter.suppress(state.metadata.drift_suppressions(repo.id))
 
 
 def suppress_drift_finding(
@@ -867,19 +883,26 @@ async def drift_events(
         yield sse("error", {"message": problem, "type": "reindex_required"})
         return
     loop = asyncio.get_running_loop()
-    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
 
     def on_progress(stage: str, current: int, total: int) -> None:
         event: dict[str, Any] = {"stage": stage, "message": _DRIFT_STAGES.get(stage, stage)}
         event |= {"current": current, "total": total}
-        loop.call_soon_threadsafe(queue.put_nowait, event)
+        loop.call_soon_threadsafe(queue.put_nowait, ("progress", event))
 
-    task = asyncio.ensure_future(run_drift(state, repo, use_llm=use_llm, progress=on_progress))
+    def on_partial(reporter: DriftReporter) -> None:
+        # The zero-token findings, shown while the LLM checks the rest.
+        loop.call_soon_threadsafe(queue.put_nowait, ("partial", reporter.to_json()))
+
+    task = asyncio.ensure_future(
+        run_drift(state, repo, use_llm=use_llm, progress=on_progress, partial=on_partial)
+    )
     while not task.done() or not queue.empty():
         getter = asyncio.ensure_future(queue.get())
         done, _ = await asyncio.wait({getter, task}, return_when=asyncio.FIRST_COMPLETED)
         if getter in done:
-            yield sse("progress", getter.result())
+            name, data = getter.result()
+            yield sse(name, data)
         else:
             getter.cancel()
     try:

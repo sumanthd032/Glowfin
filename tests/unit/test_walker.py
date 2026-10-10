@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.drift.extractor import iter_doc_files
 from glowfin.ingestion.walker import GitWalker
 
 _MINIFIED = "var a=1;" * 400  # one 3,200-character line, like a bundled JS asset
@@ -80,7 +79,3 @@ def test_walker_skips_minified_files_outside_git(tmp_path: Path) -> None:
     _write(tmp_path, "src/vendor.bundle.js", _MINIFIED)
     paths = {f.path for f in GitWalker(tmp_path).walk()}
     assert paths == {"src/app.js"}
-
-
-def test_doc_files_skip_changelog_and_github_templates(git_repo: Path) -> None:
-    assert [rel for rel, _ in iter_doc_files(git_repo)] == ["README.md"]

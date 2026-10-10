@@ -175,12 +175,19 @@ class GenerationConfig(BaseModel):
 class DriftConfig(BaseModel):
     """``[drift]``: documentation-drift detection settings."""
 
-    # `glowfin drift` always behaves as with `--ci`: exit 1 on stale or contradicted docs.
+    # `glowfin drift` always behaves as with `--ci`: exit 1 on stale or contradicted docs
+    # (at `fail_on` confidence or above).
     ci_mode: bool = False
     # (`severity_threshold` from 0.1 was never applied; it is still accepted and ignored.)
     # Most statements the LLM check looks at per run (the zero-token checks see them all).
     # Values and limits come first; verdicts are cached, so later runs only pay for changes.
     max_llm_statements: int = Field(default=60, ge=0)
+    # The least certain findings a report lists ("high", "medium" or "low"); the rest are
+    # counted. "low" findings are names the project only used (often another library's).
+    min_confidence: Literal["high", "medium", "low"] = "medium"
+    # The least certain findings that fail `--ci`: "high" ones have hard evidence (the commit
+    # that removed the name, a default the code sets differently).
+    fail_on: Literal["high", "medium", "low"] = "high"
 
 
 Editor = Literal["vscode", "cursor", "windsurf", "zed", "idea", "pycharm", "sublime", "none"]

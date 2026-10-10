@@ -1,0 +1,166 @@
+{
+  "00f783fe9082eab8": {
+    "note": "gson UserGuide: JsonPrintFormatter removed in 2010",
+    "verdict": "real"
+  },
+  "03fe2bf43958e3d7": {
+    "note": "vite: watcher.debounceDuration is a Rolldown option",
+    "verdict": "false"
+  },
+  "040fe43e0e642809": {
+    "note": "pydantic mypy doc: list_of_ints is an example field",
+    "verdict": "false"
+  },
+  "09af8f2ed232567d": {
+    "note": "jekyll assets: sass_dir (converter option)",
+    "verdict": "false"
+  },
+  "1f3dc591e23f5f5b": {
+    "note": "cluster-api AGENTS.md: same moved .golangci.yml",
+    "verdict": "real"
+  },
+  "26f736e0b9257551": {
+    "note": "vite: watcher.useDebounce is a Rolldown option",
+    "verdict": "false"
+  },
+  "30f64c1e5d8b1b4e": {
+    "note": "curl ECH.md: lib/doh.c moved to lib/vdns/doh.c",
+    "verdict": "real"
+  },
+  "319a028f9d641644": {
+    "note": "flask extensiondev: db.Model is Flask-SQLAlchemy's",
+    "verdict": "false"
+  },
+  "3475da37c30d0250": {
+    "note": "flask fileuploads: werkzeug.secure_filename is werkzeug.utils.secure_filename now (Werkzeug's move, not Flask's)",
+    "verdict": "real"
+  },
+  "3c5a1bb6cbbc2ded": {
+    "note": "curl ECH.md: dohprobe() no longer exists (doh cleanups, set_ssl_options)",
+    "verdict": "real"
+  },
+  "3f1b8bd27b8c62a4": {
+    "note": "gson UserGuide: test renamed testLargeCollectionDeserialization",
+    "verdict": "real"
+  },
+  "3f81bfb475b7e4c0": {
+    "note": "mdBook CONTRIBUTING: highlighting.goml GUI test removed (#2828)",
+    "verdict": "real"
+  },
+  "4c311cc9e766c186": {
+    "note": "curl UINT_SETS.md: uint_tbl renamed uint32_tbl",
+    "verdict": "real"
+  },
+  "5e14c2d7f8f0171e": {
+    "note": "gson UserGuide: JsonFormatter classes removed in 2010",
+    "verdict": "real"
+  },
+  "71dfbea02ee25024": {
+    "note": "kueue testing.md: E2E_RUN_ONLY_ENV dropped (#12808)",
+    "verdict": "real"
+  },
+  "75dfc6851a2ecea5": {
+    "note": "fastapi: myimage.jpg is an example file name",
+    "verdict": "false"
+  },
+  "7d1634dbc274953d": {
+    "note": "gson UserGuide: test renamed testLargeCollectionSerialization",
+    "verdict": "real"
+  },
+  "7d6e164e6de1a307": {
+    "note": "flask fileuploads: build_only is a Werkzeug Rule option that still exists",
+    "verdict": "false"
+  },
+  "870eaea04e244a0b": {
+    "note": "curl KNOWN_BUGS: ENHANCE_YOUR_CALM is an HTTP/2 error code name",
+    "verdict": "false"
+  },
+  "8a62d1cbdaa6a3a5": {
+    "note": "jekyll datafiles: site.data.orgs is the reader's data",
+    "verdict": "false"
+  },
+  "8f32864f49861919": {
+    "note": "kueue was-cluster SKILL.md: E2E_RUN_ONLY_ENV dropped (#12808)",
+    "verdict": "real"
+  },
+  "92a86f2f19ebbe4a": {
+    "note": "prometheus template_examples: console templates removed in 3.0",
+    "verdict": "real"
+  },
+  "96f478fe606bf62f": {
+    "note": "cluster-api overview.md: feature/ moved to pkg/features/",
+    "verdict": "real"
+  },
+  "9a5d48d94535dc29": {
+    "note": "curl LLIST.md: Curl_llist_remove renamed Curl_node_remove",
+    "verdict": "real"
+  },
+  "9d726de0d88f8d4f": {
+    "note": "jekyll assets: sass_dir (converter option)",
+    "verdict": "false"
+  },
+  "9f41a8aa75c171e3": {
+    "note": "The kubelet's own config type (upstream Kubernetes); cluster-api only referred to it.",
+    "verdict": "false"
+  },
+  "ac51e254c9c07e85": {
+    "note": "cluster-api ClusterClass doc: AWSMachineTemplate is the AWS provider's type",
+    "verdict": "false"
+  },
+  "ad8c1641aa601393": {
+    "note": "pydantic troubleshooting: schema_name is an example",
+    "verdict": "false"
+  },
+  "b45da2797472e3d2": {
+    "note": "gson UserGuide: disabled_testStringDeserializationPerformance no longer exists",
+    "verdict": "real"
+  },
+  "b9f8026dce7166c0": {
+    "note": "flask extensiondev: flask_name is a naming example",
+    "verdict": "false"
+  },
+  "c3548c3c1a0f92a2": {
+    "note": "jekyll assets: sass_dir is jekyll-sass-converter's option",
+    "verdict": "false"
+  },
+  "c477060effb09c31": {
+    "note": "cluster-api tilt.md: --logging-format comes from component-base; only an e2e config changed",
+    "verdict": "false"
+  },
+  "cf2c2492c30e9a77": {
+    "note": "curl INSTALL-CMAKE.md: ZLIB_ROOT is CMake FindZLIB's hint, not curl's",
+    "verdict": "false"
+  },
+  "d0b37bd1e4d0afdc": {
+    "note": "cluster-api API.md: .golangci-kal.yml moved to hack/config/",
+    "verdict": "real"
+  },
+  "dda3265bef754ba8": {
+    "note": "cluster-api AGENTS.md: .golangci.yml moved to hack/config/golangci.yml (dc666fe5d)",
+    "verdict": "real"
+  },
+  "e3b3a8713f688f2d": {
+    "note": "cluster-api testing.md: scripts/ci-e2e.sh deleted with scripts/",
+    "verdict": "real"
+  },
+  "e7af5e9f240dc4d0": {
+    "note": "prometheus web/ui README: npm/package-lock.json replaced by pnpm",
+    "verdict": "real"
+  },
+  "ebe30285bb2ce748": {
+    "note": "pydantic: IsDigit is annotated-types'",
+    "verdict": "false"
+  },
+  "f20caf678b636848": {
+    "note": "The kubelet's own config type (upstream Kubernetes); cluster-api only referred to it.",
+    "verdict": "false"
+  },
+  "f26e63587e6f2d0f": {
+    "note": "flask fileuploads: tempfile.gettempdir is the standard library",
+    "verdict": "false"
+  },
+  "fe8d4b89a1ae7b23": {
+    "note": "cluster-api microk8s doc: the MicroK8s provider's API, not cluster-api's",
+    "verdict": "false"
+  }
+}

@@ -54,6 +54,16 @@ inputs:
   fail-on-drift:
     description: Fail the step when stale or contradicted documentation is found.
     default: "true"
+  fail-on:
+    description: >-
+      The least certain findings that fail the step: "high" (hard evidence, such as the commit
+      that removed a name), "medium" or "low".
+    default: high
+  min-confidence:
+    description: >-
+      The least certain findings the report and annotations list ("high", "medium" or "low");
+      less certain ones are only counted.
+    default: medium
   version:
     description: >-
       Glowfin version to install from PyPI. Empty installs the version this action was
@@ -65,7 +75,9 @@ inputs:
 
 outputs:
   problems:
-    description: Number of stale or contradicted documentation statements.
+    description: >-
+      Number of stale or contradicted documentation statements at the fail-on confidence or
+      above (dismissed ones excluded).
     value: ${{ steps.drift.outputs.problems }}
   markdown:
     description: Path of the Markdown report.
@@ -114,6 +126,8 @@ runs:
         CHANGED_SINCE: ${{ inputs.changed-since }}
         BASELINE: ${{ inputs.baseline }}
         ANNOTATIONS: ${{ inputs.annotations }}
+        FAIL_ON: ${{ inputs.fail-on }}
+        MIN_CONFIDENCE: ${{ inputs.min-confidence }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         GLOWFIN_LLM_BACKEND: ${{ inputs.llm-backend }}
         GLOWFIN_LLM_MODEL: ${{ inputs.llm-model }}
@@ -129,6 +143,7 @@ runs:
         fi
         out="$RUNNER_TEMP/glowfin-drift"
         args=("$INPUT_PATH" --out "$out.md" --out "$out.json" --out "$out.sarif")
+        args+=(--min-confidence "$MIN_CONFIDENCE")
         if [ "$ANNOTATIONS" = "true" ]; then args+=(--format github); else args+=(--format json); fi
         if [ "$LLM" = "true" ]; then glowfin models pull; else args+=(--no-llm); fi
         since="$CHANGED_SINCE"
@@ -140,7 +155,19 @@ runs:
         else
           glowfin drift "${args[@]}" > /dev/null
         fi
-        problems=$(python3 -c 'import json, sys; c = json.load(open(sys.argv[1]))["counts"]; print(c["contradicted"] + c["stale"])' "$out.json")
+        problems=$(python3 - "$out.json" "$FAIL_ON" <<'PY'
+        import json, sys
+        rank = {"low": 0, "medium": 1, "high": 2}
+        report, level = json.load(open(sys.argv[1])), rank.get(sys.argv[2], 2)
+        print(sum(
+            1
+            for f in report["findings"]
+            if f["status"] in ("stale", "contradicted")
+            and not f.get("suppressed")
+            and rank.get(f.get("confidence", "high"), 2) >= level
+        ))
+        PY
+        )
         cat "$out.md" >> "$GITHUB_STEP_SUMMARY"
         {
           echo "problems=$problems"
@@ -190,6 +217,7 @@ runs:
       shell: bash
       env:
         PROBLEMS: ${{ steps.drift.outputs.problems }}
+        FAIL_ON: ${{ inputs.fail-on }}
       run: |
-        echo "::error::Glowfin found $PROBLEMS stale or contradicted documentation statement(s). See the job summary."
+        echo "::error::Glowfin found $PROBLEMS stale or contradicted documentation statement(s) at $FAIL_ON confidence or above. See the job summary."
         exit 1

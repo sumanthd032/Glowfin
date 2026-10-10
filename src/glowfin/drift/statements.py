@@ -30,8 +30,24 @@ _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?
 _CODE_SPAN_RE = re.compile(r"``(.+?)``|`([^`\n]+)`")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\"])")
 _IGNORE = "glowfin-ignore"
+_GENERATED_MARK_RE = re.compile(
+    r"<!--\s*(begin|start|end|stop)\b[^>]*\b(?:auto-?)?generated\b|"
+    r"<!--\s*(?:auto-?)?generated\b[^>]*\b(begin|start|end|stop)\b",
+    re.IGNORECASE,
+)
 # Fenced blocks that draw rather than state (diagrams, ASCII art, sample output).
 _DIAGRAM_BLOCKS = frozenset({"mermaid", "text", "plain", "plaintext", "ascii", "dot", "output"})
+# Notes about history, not the present: ".. versionchanged:: 2.0" (reStructuredText) and
+# "```{deprecated} 1.4" (MyST), with everything indented under them.
+_VERSION_NOTE_RE = re.compile(
+    r"^(?P<indent>\s*)\.\.\s+(?:versionadded|versionchanged|versionremoved|deprecated)::"
+)
+_VERSION_FENCE_RE = re.compile(
+    r"^\s{0,3}(```+|~~~+|:::+)\s*\{(?:versionadded|versionchanged|versionremoved|deprecated)\}"
+)
+_RST_CODE_RE = re.compile(
+    r"^(?P<indent>\s*)\.\.\s+(?:code-block|code|sourcecode|highlight)::\s*(?P<lang>[\w+-]*)"
+)
 _SKIP_LINE_RE = re.compile(r"^\s*(!\[|\[[^\]]+\]:\s|<img\b|<p\b|</p>|<div\b|</div>|<br|<a\b)")
 
 
@@ -80,7 +96,80 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
             statements.extend(_sentences(doc_file, paragraph, context()))
         paragraph = []
 
+    rst_titles, rst_rules = _rst_headings(lines) if doc_file.endswith(".rst") else ({}, set())
+    generated = False
+    note_indent: int | None = None  # inside a version note indented deeper than this
+    note_fence = ""
+    rst = doc_file.endswith(".rst")
+    code_indent: int | None = None  # inside an RST code block indented deeper than this
+    code_lang = ""
+    code_started = False
     for number, line in enumerate(lines, start=1):
+        if code_indent is not None:
+            indent = len(line) - len(line.lstrip())
+            if not line.strip():
+                continue
+            if indent > code_indent:
+                if not code_started and line.strip().startswith(":"):
+                    continue  # directive options such as ":linenos:"
+                code_started = True
+                if not ignoring_block:
+                    statements.append(
+                        Statement(
+                            doc_file,
+                            number,
+                            line.strip(),
+                            context(),
+                            code_spans(line),
+                            block=code_lang,
+                        )
+                    )
+                continue
+            code_indent = None
+        if note_fence:
+            if line.strip().startswith(note_fence):
+                note_fence = ""
+            continue
+        if note_indent is not None:
+            if not line.strip() or len(line) - len(line.lstrip()) > note_indent:
+                continue
+            note_indent = None
+        version_note = _VERSION_NOTE_RE.match(line)
+        if version_note:
+            flush()
+            note_indent = len(version_note.group("indent"))
+            continue
+        if rst:
+            directive = _RST_CODE_RE.match(line)
+            if directive:
+                flush()
+                code_indent, code_lang, code_started = (
+                    len(directive.group("indent")),
+                    directive.group("lang").lower(),
+                    False,
+                )
+                continue
+            if line.rstrip().endswith("::") and not line.lstrip().startswith(".."):
+                # "Run this::" starts a literal block; the sentence keeps one colon.
+                paragraph.append((number, line.strip()[:-1]))
+                flush()
+                code_indent, code_lang, code_started = len(line) - len(line.lstrip()), "", False
+                continue
+        version_fence = _VERSION_FENCE_RE.match(line)
+        if version_fence and fence is None:
+            flush()
+            note_fence = version_fence.group(1)
+            continue
+        marker = _GENERATED_MARK_RE.search(line)
+        if marker:
+            # <!-- BEGIN GENERATED ... --> ... <!-- END GENERATED ... -->: written by a tool,
+            # fixed by running it again rather than by editing the docs.
+            flush()
+            word = (marker.group(1) or marker.group(2) or "").lower()
+            generated = word in {"begin", "start"}
+            continue
+        if generated:
+            continue
         if _IGNORE + "-start" in line:
             flush()
             ignoring_block = True
@@ -127,6 +216,14 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
             ignore_next = False
             flush()
             continue
+        if number in rst_rules:
+            continue
+        if number in rst_titles:
+            flush()
+            level, title = rst_titles[number]
+            headings = [h for h in headings if h[0] < level] + [(level, _plain(title))]
+            table_header = ()
+            continue
         heading = _ATX_RE.match(line)
         if heading:
             flush()
@@ -167,6 +264,34 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
         paragraph.append((number, stripped))
     flush()
     return [s for s in statements if s.text.strip(" -*|")]
+
+
+_RST_RULE_RE = re.compile(r"^([=\-~^*+#\"'`:.])\1{2,}\s*$")
+
+
+def _rst_headings(lines: list[str]) -> tuple[dict[int, tuple[int, str]], set[int]]:
+    """reStructuredText section titles (a line underlined, optionally overlined, with
+    ``=====``): ``{line: (level, title)}`` and the rule lines to skip. Levels follow the order
+    in which each underline style first appears, as in Sphinx."""
+    styles: list[tuple[str, bool]] = []
+    titles: dict[int, tuple[int, str]] = {}
+    rules: set[int] = set()
+    for i in range(len(lines) - 1):
+        title, under = lines[i].strip(), lines[i + 1]
+        rule = _RST_RULE_RE.match(under)
+        if not rule or not title or _RST_RULE_RE.match(lines[i]) or lines[i].startswith(" "):
+            continue
+        if len(under.strip()) < len(title):
+            continue
+        over = i > 0 and lines[i - 1].strip() == under.strip()
+        style = (rule.group(1), over)
+        if style not in styles:
+            styles.append(style)
+        titles[i + 1] = (styles.index(style) + 1, title)
+        rules.add(i + 2)
+        if over:
+            rules.add(i)
+    return titles, rules
 
 
 def _sentences(doc_file: str, paragraph: list[tuple[int, str]], where: str) -> list[Statement]:

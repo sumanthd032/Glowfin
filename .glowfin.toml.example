@@ -76,6 +76,15 @@ ci_mode = false
 # Most statements the LLM check reads per run (names, commands, files and documented values
 # are always checked, without the LLM). Verdicts are cached, so later runs only pay for changes.
 max_llm_statements = 60
+# The least certain findings a report lists: high, medium or low (less certain ones are counted).
+min_confidence = "medium"
+# The least certain findings that fail --ci. "high" findings have hard evidence: the commit that
+# removed a name, a default the code sets differently.
+fail_on = "high"
+# Which documentation is checked (paths are globs; see docs/drift.md for the roles).
+# exclude = ["docs/legacy/**"]
+# include = ["docs/proposals/accepted/**"]
+# roles = { "site/content/en/archive/**" = "versioned" }
 
 [server]
 # `glowfin serve` accepts requests from this machine's browser only. List extra Host names

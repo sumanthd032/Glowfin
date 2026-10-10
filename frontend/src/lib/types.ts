@@ -123,15 +123,52 @@ export interface DriftFinding {
   /** Identity across runs (independent of the line), used to suppress a finding. */
   fingerprint?: string;
   suppressed?: boolean;
+  /** How sure the check is: "high" has hard evidence (CI fails on it by default). */
+  confidence?: DriftConfidence;
+  /** What backs a name check (the removing commit, where the name was) or a value check. */
+  evidence?: DriftEvidence | null;
+  /** The documentation's role ("current", "process", ...). */
+  doc_role?: string;
+}
+
+export type DriftConfidence = "high" | "medium" | "low";
+
+export interface DriftEvidence {
+  /** The commit that removed the name, its date (ISO) and subject. */
+  commit?: string | null;
+  date?: string | null;
+  subject?: string | null;
+  /** Lines that had the name just before it was removed: [path, line, text]. */
+  before?: [string, number, string][];
+  /** The project defined the name (rather than only using someone else's). */
+  defined?: boolean;
+  read_from_env?: boolean;
+  /** The commit is on the remote's branch, so a link to it on the forge works. */
+  published?: boolean;
+  /** Value checks: what kind of binding sets the default, and how many places do. */
+  binding?: string;
+  sites?: number;
 }
 
 export interface DriftReport {
   repo: string;
-  counts: Record<DriftStatus, number> & { suppressed?: number };
+  counts: Record<DriftStatus, number> & {
+    suppressed?: number;
+    /** Problems below the report's confidence, left out of the counts above. */
+    hidden?: number;
+  } & Partial<Record<DriftConfidence, number>>;
   has_contradictions: boolean;
   findings: DriftFinding[];
   /** Something that went differently, e.g. no LLM was available for part of the run. */
   notice?: string;
+  /** The least certain findings the report lists. */
+  min_confidence?: DriftConfidence;
+  /** Documentation not checked, by role: {"translation": 12, "history": 3}. */
+  skipped_docs?: Record<string, number>;
+  /** Limits of the run (a shallow clone, no git history). */
+  notes?: string[];
+  /** Documentation statements read (every one goes through the checks that need no LLM). */
+  statements?: number | null;
 }
 
 /** Progress while a drift check runs (`progress` events of the drift stream). */

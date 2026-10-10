@@ -24,3 +24,22 @@ export function indexPercent(repo: Repo): number | null {
   if (!p?.total || p.current === undefined) return null;
   return Math.min(100, Math.round((p.current / p.total) * 100));
 }
+
+/** A commit's page on the repository's forge, when the remote is a known web host. */
+export function commitUrl(
+  repo: Pick<Repo, "web_url" | "forge"> | undefined,
+  sha: string,
+): string | null {
+  if (!repo?.web_url || !sha) return null;
+  const base = repo.web_url.replace(/\/+$/, "");
+  switch (repo.forge) {
+    case "github":
+      return `${base}/commit/${sha}`;
+    case "gitlab":
+      return `${base}/-/commit/${sha}`;
+    case "bitbucket":
+      return `${base}/commits/${sha}`;
+    default:
+      return null;
+  }
+}

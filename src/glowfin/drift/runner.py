@@ -23,13 +23,22 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from glowfin.drift.extractor import iter_doc_files
-from glowfin.drift.facts import ProjectFacts
+from glowfin.drift.docset import (
+    CHECKED_ROLES,
+    DocFile,
+    DocRole,
+    DocRules,
+    Tree,
+    classify,
+    is_doc_path,
+)
 from glowfin.drift.findings import DriftFinding
+from glowfin.drift.history import History
 from glowfin.drift.judge import Item, StatementJudge
+from glowfin.drift.project import Project
 from glowfin.drift.references import check_references
 from glowfin.drift.statements import Statement, read_statements
-from glowfin.drift.values import check_values, value_claims
+from glowfin.drift.values import ValueIndex, check_values, value_claims
 from glowfin.generation.prompt import ContextExcerpt, select_context
 from glowfin.generation.redact import redact_excerpts
 from glowfin.utils.logger import get_logger
@@ -64,6 +73,54 @@ class DriftRun:
     doc_files: list[str] = field(default_factory=list)
     llm_error: Exception | None = None  # the LLM stopped answering partway (rate limit, outage)
     llm_skipped: int = 0  # statements left unchecked because of it
+    skipped_docs: dict[str, int] = field(default_factory=dict)  # role -> documents not checked
+    notes: list[str] = field(default_factory=list)  # limits of this run (e.g. a shallow clone)
+
+
+@dataclass
+class Workspace:
+    """What every check of one run shares: the files, their history and what the project owns."""
+
+    root: Path
+    history: History
+    tree: Tree
+    project: Project
+    roles: dict[str, DocRole] = field(default_factory=dict)
+
+    @classmethod
+    def open(cls, root: str | Path) -> Workspace:
+        root = Path(root).expanduser().resolve()
+        history = History(root)
+        tree = Tree.of(history.files_now())
+        return cls(root, history, tree, Project.read(root, tree))
+
+
+def documentation(
+    workspace: Workspace, ignore_file: str = ".glowfinignore"
+) -> tuple[list[tuple[DocFile, str]], dict[str, int]]:
+    """The repository's documentation with its roles: the files to check, and how many of each
+    other role were left out."""
+    from glowfin.utils.ignore import IgnoreFilter
+
+    root = workspace.root
+    ignore = IgnoreFilter.for_repo(root, ignore_file)
+    rules = DocRules.load(root)
+    checked: list[tuple[DocFile, str]] = []
+    skipped: dict[str, int] = {}
+    for rel in sorted(workspace.tree.files):
+        if not is_doc_path(rel) or ignore.is_ignored(rel):
+            continue
+        try:
+            text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        doc = classify(rel, workspace.tree, text[:3000], rules)
+        workspace.roles[rel] = doc.role
+        if doc.role in CHECKED_ROLES:
+            checked.append((doc, text))
+        else:
+            skipped[doc.role.value] = skipped.get(doc.role.value, 0) + 1
+    return checked, skipped
 
 
 async def detect_drift(
@@ -76,13 +133,25 @@ async def detect_drift(
     max_llm_statements: int = DEFAULT_MAX_LLM_STATEMENTS,
     redact: bool = True,
     progress: ProgressCallback | None = None,
+    on_findings: Callable[[DriftRun], None] | None = None,
 ) -> DriftRun:
-    """Check ``repo``'s documentation against its code (see the module docstring)."""
+    """Check ``repo``'s documentation against its code (see the module docstring).
+
+    ``on_findings`` gets the run so far once the zero-token checks are done, before the
+    LLM's (so a reader sees the certain findings while the slow part runs)."""
     root = Path(repo.source)
-    docs = [
-        (rel, text) for rel, text in iter_doc_files(root) if only_files is None or rel in only_files
-    ]
-    statements = [s for rel, text in docs for s in read_statements(rel, text)]
+    workspace = await asyncio.to_thread(Workspace.open, root)
+    docs, skipped = await asyncio.to_thread(
+        documentation, workspace, state.config.index.ignore_file
+    )
+    docs = [(d, text) for d, text in docs if only_files is None or d.path in only_files]
+    statements = [s for doc, text in docs for s in read_statements(doc.path, text)]
+
+    def finish(run: DriftRun) -> DriftRun:
+        run.doc_files = [d.path for d, _ in docs]
+        run.skipped_docs = skipped
+        return run
+
     run = await check_statements(
         state,
         repo,
@@ -92,9 +161,10 @@ async def detect_drift(
         max_llm_statements=max_llm_statements,
         redact=redact,
         progress=progress,
+        workspace=workspace,
+        on_findings=(lambda partial: on_findings(finish(partial))) if on_findings else None,
     )
-    run.doc_files = [rel for rel, _ in docs]
-    return run
+    return finish(run)
 
 
 async def check_statements(
@@ -108,19 +178,23 @@ async def check_statements(
     redact: bool = True,
     progress: ProgressCallback | None = None,
     llm_filter: Callable[[Statement], bool] | None = None,
+    workspace: Workspace | None = None,
+    on_findings: Callable[[DriftRun], None] | None = None,
 ) -> DriftRun:
     """Run the three checks on ``statements`` (from docs, or a single statement to fact-check)."""
     report = progress or (lambda _stage, _done, _total: None)
     root = Path(repo.source)
     report("references", 0, len(statements))
+    if workspace is None:
+        workspace = await asyncio.to_thread(Workspace.open, root)
+    roles = workspace.roles
 
-    facts = await asyncio.to_thread(ProjectFacts.build, root, state.config.index.ignore_file)
-    symbols = state.symbol_table(repo.id)
-    definitions = {d.name for d in symbols.defs} if symbols is not None else set()
     findings: list[DriftFinding] = []
     decided: set[tuple[str, int]] = set()
-
-    for ref in await asyncio.to_thread(check_references, statements, facts, definitions):
+    references = await asyncio.to_thread(
+        check_references, statements, workspace.project, workspace.history, workspace.tree, roles
+    )
+    for ref in references:
         decided.add((ref.statement.doc_file, ref.statement.line))
         findings.append(
             DriftFinding(
@@ -133,13 +207,31 @@ async def check_statements(
                 kind="reference",
                 suggestion=ref.suggestion,
                 subject=ref.name,
+                confidence=ref.confidence,
+                evidence=ref.evidence.to_dict(),
+                doc_role=roles.get(ref.statement.doc_file, DocRole.CURRENT).value,
             )
         )
+    notes: list[str] = []
+    if not workspace.history.is_git:
+        notes.append(
+            "Not a git checkout: without history, names the docs mention can't be shown to have "
+            "been removed, so none are reported."
+        )
+    elif workspace.history.shallow:
+        notes.append(
+            "Shallow clone: only the fetched history was searched for removed names. Fetch the "
+            "full history (in GitHub Actions: `fetch-depth: 0`) to find older drift."
+        )
     report("values", len(findings), len(statements))
-    for verdict in await asyncio.to_thread(check_values, value_claims(statements), facts, symbols):
+    current = [s for s in statements if roles.get(s.doc_file, DocRole.CURRENT) == DocRole.CURRENT]
+    claims = value_claims(current)
+    index = await asyncio.to_thread(ValueIndex.build, root, workspace.tree, claims)
+    for verdict in check_values(claims, index):
         s = verdict.claim.statement
         decided.add((s.doc_file, s.line))
         evidence = verdict.evidence
+        shown = f"--{verdict.claim.key}" if verdict.claim.flag else verdict.claim.key
         findings.append(
             DriftFinding(
                 claim=s.text,
@@ -153,25 +245,32 @@ async def check_statements(
                 code_symbol=evidence.owner or None,
                 code_excerpt=evidence.text,
                 reason=(
-                    f"The docs say `{verdict.claim.key}` is `{verdict.claim.value}`; the code says "
+                    f"The docs say `{shown}` defaults to `{verdict.claim.value}`; the code sets "
                     f"`{evidence.value}`."
                     if not verdict.supported
-                    else f"`{verdict.claim.key}` is `{evidence.value}` in the code."
+                    else f"`{shown}` defaults to `{evidence.value}` in the code."
                 ),
                 kind="value",
                 suggestion=None if verdict.supported else evidence.value,
                 subject=verdict.claim.key,
+                confidence=verdict.confidence,  # type: ignore[arg-type]
+                evidence={"binding": evidence.kind, "sites": verdict.sites},
+                doc_role=DocRole.CURRENT.value,
             )
         )
 
-    run = DriftRun(findings, statements=len(statements))
+    symbols: Any = None
+    run = DriftRun(findings, statements=len(statements), notes=notes)
     if llm is None:
         return run
+    if on_findings is not None:
+        on_findings(DriftRun(list(findings), statements=len(statements), notes=list(notes)))
     wanted = llm_filter or needs_llm
-    candidates = [s for s in statements if (s.doc_file, s.line) not in decided and wanted(s)]
+    candidates = [s for s in current if (s.doc_file, s.line) not in decided and wanted(s)]
     candidates.sort(key=lambda s: not _DIGIT_RE.search(s.text))  # values and limits first
     candidates = candidates[:max_llm_statements]
     report("claims", 0, len(candidates))
+    symbols = state.symbol_table(repo.id)
     items: list[Item] = []
     for i, statement in enumerate(candidates, start=1):
         excerpts = await _evidence(state, repo, statement, symbols)
@@ -206,23 +305,34 @@ async def check_statements(
                 code_excerpt=excerpt,
                 reason=result.reason,
                 kind="claim",
+                # A model's reading of prose, confirmed twice, is still not hard evidence:
+                # shown in reports, but a CI gate fails on it only with `--fail-on medium`.
+                confidence="medium",
             )
         )
     report("done", len(findings), len(findings))
     return run
 
 
-def symbols_from_source(facts: ProjectFacts) -> Any:
+def symbols_from_source(root: Path, ignore_file: str = ".glowfinignore") -> Any:
     """A symbol table built by parsing the code directly (no index, no models)."""
     from glowfin.ingestion.parser import TreeSitterParser
-    from glowfin.ingestion.walker import detect_language
+    from glowfin.ingestion.walker import CODE_LANGUAGES, detect_language, iter_repo_files
     from glowfin.storage.symbols import DefRow, SymbolTable
+    from glowfin.utils.ignore import IgnoreFilter
 
     parser = TreeSitterParser()
     defs: list[DefRow] = []
-    for rel, text in facts.code_text.items():
-        language = detect_language(rel)
-        if language is None:
+    for path in iter_repo_files(root, IgnoreFilter.for_repo(root, ignore_file)):
+        rel = path.relative_to(root).as_posix()
+        language = detect_language(rel, include_docs=False)
+        if language not in CODE_LANGUAGES:
+            continue
+        try:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if len(text) > 1_000_000:
             continue
         parsed = parser.parse_file(rel, text, language)
         defs += [
@@ -233,7 +343,8 @@ def symbols_from_source(facts: ProjectFacts) -> Any:
 
 
 class OfflineState:
-    """Just enough of the app state for the zero-token checks: config and a parsed symbol table."""
+    """Just enough of the app state for the zero-token checks: config and a parsed symbol table
+    (parsed only if a check needs it)."""
 
     def __init__(self, config: Any, root: Path) -> None:
         self.config = config
@@ -242,8 +353,7 @@ class OfflineState:
 
     def symbol_table(self, _repo_id: str) -> Any:
         if self._symbols is None:
-            facts = ProjectFacts.build(self._root, self.config.index.ignore_file)
-            self._symbols = symbols_from_source(facts)
+            self._symbols = symbols_from_source(self._root, self.config.index.ignore_file)
         return self._symbols
 
 
