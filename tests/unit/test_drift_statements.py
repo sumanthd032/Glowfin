@@ -147,3 +147,12 @@ Call `connect()` first.
 def test_myst_notes_still_close() -> None:
     doc = ":::{deprecated} 1.2\nUse `old()`.\n:::\n\nUse `new()`.\n"
     assert [s.text for s in read_statements("docs/a.md", doc)] == ["Use `new()`."]
+
+
+def test_a_sentence_starting_on_a_new_line_has_that_line() -> None:
+    doc = "First sentence ends here.\nSecond one starts here and\ngoes on. Third.\n"
+    assert [(s.line, s.text) for s in read_statements("a.md", doc)] == [
+        (1, "First sentence ends here."),
+        (2, "Second one starts here and goes on."),
+        (3, "Third."),
+    ]

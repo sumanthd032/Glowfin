@@ -377,10 +377,13 @@ def _sentences(doc_file: str, paragraph: list[tuple[int, str]], where: str) -> l
     out: list[Statement] = []
     offset = 0
     for piece in _SENTENCE_END_RE.split(text.strip()):
-        if piece.strip():
-            first = next((n for off, n in reversed(starts) if off <= offset), paragraph[0][0])
-            out.append(Statement(doc_file, first, piece.strip(), where, code_spans(piece)))
-        offset = text.find(piece, offset) + len(piece)
+        sentence = piece.strip()
+        if not sentence:
+            continue
+        begin = text.find(sentence, offset)
+        first = next((n for off, n in reversed(starts) if off <= begin), paragraph[0][0])
+        out.append(Statement(doc_file, first, sentence, where, code_spans(piece)))
+        offset = begin + len(sentence)
     return out
 
 
