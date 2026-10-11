@@ -89,3 +89,61 @@ def test_images_and_html_are_not_statements() -> None:
 
 def test_code_spans() -> None:
     assert code_spans("Run `a b` then ``c`d`` and `e`.") == ("a b", "c`d", "e")
+
+
+def test_site_generator_markup_is_set_aside() -> None:
+    doc = """\
+---
+title: Configure `old_name`
+weight: 10
+---
+# Setup
+
+{% include note.html %}
+{{< alert >}}
+Set `timeout` to 30.
+{{< /alert >}}
+
+:::tip Faster
+Run `tool serve`.
+:::
+
+{* ../../docs_src/app.py hl[3] *}
+--8<-- "snippets/install.md"
+
+{% highlight ruby %}
+Jekyll::Site.new(config)
+{% endhighlight %}
+
+{{< highlight go "linenos=table" >}}
+cfg := Load()
+{{< /highlight >}}
+"""
+    found = [(s.line, s.text, s.block) for s in read_statements("docs/setup.md", doc)]
+    assert found == [
+        (9, "Set `timeout` to 30.", None),
+        (13, "Run `tool serve`.", None),
+        (20, "Jekyll::Site.new(config)", "ruby"),
+        (24, "cfg := Load()", "go"),
+    ]
+
+
+def test_mdx_imports_and_components_are_not_prose() -> None:
+    doc = """\
+import Tabs from '@theme/Tabs';
+export const meta = {};
+
+<Tabs>
+<TabItem value="py" label="Python">
+
+Call `connect()` first.
+
+</TabItem>
+</Tabs>
+"""
+    assert [s.text for s in read_statements("docs/a.mdx", doc)] == ["Call `connect()` first."]
+
+
+def test_myst_notes_still_close() -> None:
+    doc = ":::{deprecated} 1.2\nUse `old()`.\n:::\n\nUse `new()`.\n"
+    assert [s.text for s in read_statements("docs/a.md", doc)] == ["Use `new()`."]

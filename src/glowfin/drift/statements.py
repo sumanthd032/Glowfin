@@ -12,6 +12,11 @@ turns a Markdown (or reStructuredText) file into :class:`Statement` objects with
 Every statement keeps its 1-based line, the headings above it and its code spans (the text in
 backticks), which is what the reference and value checks work from.
 
+Site-generator syntax is not prose and is set aside first (line numbers are kept): front matter,
+Liquid and Hugo tags on lines of their own (their ``highlight`` blocks become code blocks), MDX
+``import``/``export`` lines and component tags, admonition markers (``:::note``), and include
+directives (``{* ../docs_src/app.py *}``, ``--8<-- "file"``).
+
 Lines can be excluded from checks with ``<!-- glowfin-ignore -->`` (that line, or the next one
 when the marker stands alone) or a ``<!-- glowfin-ignore-start -->`` ...
 ``<!-- glowfin-ignore-end -->`` block; ``<!-- glowfin-ignore-file -->`` skips the whole file.
@@ -51,6 +56,74 @@ _RST_CODE_RE = re.compile(
 _SKIP_LINE_RE = re.compile(r"^\s*(!\[|\[[^\]]+\]:\s|<img\b|<p\b|</p>|<div\b|</div>|<br|<a\b)")
 
 
+_FRONT_MATTER = ("---", "+++")
+_TEMPLATE_HIGHLIGHT_RE = re.compile(
+    r"^\s*(?:\{%-?\s*highlight\s+(?P<liquid>[\w+-]+)[^%]*-?%\}|"
+    r"\{\{<\s*highlight\s+(?P<hugo>[\w+-]+)[^>]*>\}\})\s*$"
+)
+_TEMPLATE_END_RE = re.compile(
+    r"^\s*(?:\{%-?\s*endhighlight\s*-?%\}|\{\{<\s*/highlight\s*>\}\})\s*$"
+)
+# A line that is nothing but template syntax, a component tag, an admonition marker or an include.
+_MARKUP_LINE_RE = re.compile(
+    r"^\s*(?:"
+    r"(?:\{%.*?%\}|\{\{[<%].*?[%>]\}\}|\{\{.*?\}\}|\{#.*?#\})+"  # Liquid, Hugo, Jinja
+    r"|\{\*.*\*\}"  # FastAPI's code includes
+    r"|-{1,2}8<-{1,2}.*"  # pymdownx snippets
+    r"|</?[A-Z][\w.]*(?:\s[^<>]*)?/?>"  # MDX / JSX components (HTML tags are lower case)
+    r"|!!!\s+\w+.*|\?\?\?\+?\s+\w+.*"  # MkDocs admonitions
+    r")\s*$"
+)
+_MDX_ESM_RE = re.compile(r"^(?:import|export)\s")
+# Docusaurus and VitePress admonitions open with ":::note" and close with ":::"; MyST's
+# ":::{note}" blocks are read by the parser itself, so their closing ":::" is kept.
+_ADMONITION_OPEN_RE = re.compile(r"^\s*(:::+)\s*[A-Za-z][\w-]*(?:\s.*)?$")
+_ADMONITION_CLOSE_RE = re.compile(r"^\s*(:::+)\s*$")
+
+
+def _set_aside_markup(doc_file: str, lines: list[str]) -> list[str]:
+    """``lines`` with site-generator syntax blanked out (see the module docstring)."""
+    out = list(lines)
+    if out and out[0].strip() in _FRONT_MATTER:
+        marker = out[0].strip()
+        end = next((i for i in range(1, min(len(out), 200)) if out[i].strip() == marker), None)
+        if end is not None:
+            for i in range(end + 1):
+                out[i] = ""
+    mdx = doc_file.endswith(".mdx")
+    fence: str | None = None
+    admonitions = 0
+    for i, line in enumerate(out):
+        match = _FENCE_RE.match(line)
+        if fence is not None:
+            if match and match.group(1).startswith(fence[0]) and not match.group(2):
+                fence = None
+            continue
+        if match:
+            fence = match.group(1)
+            continue
+        highlight = _TEMPLATE_HIGHLIGHT_RE.match(line)
+        if highlight:
+            out[i] = "```" + (highlight.group("liquid") or highlight.group("hugo") or "")
+            fence = "```"
+            for j in range(i + 1, len(out)):
+                if _TEMPLATE_END_RE.match(out[j]):
+                    out[j] = "```"
+                    break
+            continue
+        if _ADMONITION_OPEN_RE.match(line):
+            admonitions += 1
+            out[i] = ""
+        elif admonitions and _ADMONITION_CLOSE_RE.match(line):
+            admonitions -= 1
+            out[i] = ""
+        elif _MARKUP_LINE_RE.match(line):
+            out[i] = ""
+        elif mdx and _MDX_ESM_RE.match(line):
+            out[i] = ""
+    return out
+
+
 @dataclass(frozen=True)
 class Statement:
     """One checkable unit of documentation."""
@@ -76,7 +149,7 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
     """Split one documentation file into statements (see the module docstring)."""
     if f"{_IGNORE}-file" in text:
         return []
-    lines = text.splitlines()
+    lines = _set_aside_markup(doc_file, text.splitlines())
     statements: list[Statement] = []
     headings: list[tuple[int, str]] = []
     fence: str | None = None
