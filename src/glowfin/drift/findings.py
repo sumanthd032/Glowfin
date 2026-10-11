@@ -44,6 +44,9 @@ class DriftFinding:
     # What backs the finding: the removing commit, the lines the name was on before, ...
     evidence: dict[str, Any] | None = None
     doc_role: str = "current"  # the documentation's role (see glowfin.drift.docset)
+    # A certain fix, as edits to the doc's lines: [{"line", "before", "after"}] (see
+    # glowfin.drift.fixes). Only renamed names, moved files and changed defaults get one.
+    fix: list[dict[str, Any]] | None = None
     fingerprint: str = field(default="")
     suppressed: bool = False  # dismissed by a person; kept in reports, never counted as a problem
 

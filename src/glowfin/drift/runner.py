@@ -33,6 +33,7 @@ from glowfin.drift.docset import (
     is_doc_path,
 )
 from glowfin.drift.findings import DriftFinding
+from glowfin.drift.fixes import attach_fixes
 from glowfin.drift.history import History
 from glowfin.drift.judge import Item, StatementJudge
 from glowfin.drift.project import Project
@@ -93,6 +94,12 @@ class Workspace:
         history = History(root)
         tree = Tree.of(history.files_now())
         return cls(root, history, tree, Project.read(root, tree))
+
+    def exists(self, name: str, is_path: bool = False) -> bool:
+        """Whether a repository path, or a name in the code (not the docs), exists now."""
+        if is_path:
+            return name.rstrip("/") in self.tree.files or name.rstrip("/") in self.tree.dirs
+        return bool(self.history.present_now([name]))
 
 
 def documentation(
@@ -208,7 +215,7 @@ async def check_statements(
                 suggestion=ref.suggestion,
                 subject=ref.name,
                 confidence=ref.confidence,
-                evidence=ref.evidence.to_dict(),
+                evidence={**ref.evidence.to_dict(), "mention": ref.kind},
                 doc_role=roles.get(ref.statement.doc_file, DocRole.CURRENT).value,
             )
         )
@@ -254,10 +261,16 @@ async def check_statements(
                 suggestion=None if verdict.supported else evidence.value,
                 subject=verdict.claim.key,
                 confidence=verdict.confidence,  # type: ignore[arg-type]
-                evidence={"binding": evidence.kind, "sites": verdict.sites},
+                evidence={
+                    "binding": evidence.kind,
+                    "sites": verdict.sites,
+                    "documented": verdict.claim.value,
+                },
                 doc_role=DocRole.CURRENT.value,
             )
         )
+
+    await asyncio.to_thread(attach_fixes, findings, root, workspace.exists)
 
     symbols: Any = None
     run = DriftRun(findings, statements=len(statements), notes=notes)

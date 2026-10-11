@@ -13,6 +13,7 @@ import pytest
 import glowfin.config as config_module
 from glowfin.server import create_app
 from tests.e2e.conftest import collect_sse, index_demo, make_state
+from tests.e2e.test_drift_endpoint import index_drift_demo
 
 _GROUNDED = "The handle_route function dispatches to resolve [router.py:1-2]."
 
@@ -77,7 +78,7 @@ async def test_file_search_and_suggestions(tmp_path: Path) -> None:
 
 async def test_check_a_statement(tmp_path: Path) -> None:
     state = make_state(tmp_path, "[]")
-    repo_id = index_demo(state, tmp_path)
+    repo_id = index_drift_demo(state, tmp_path)
     async with client_for(create_app(state=state)) as client:
         resp = await client.post(
             f"/api/repos/{repo_id}/check", json={"text": "Call `handle_routes()` to route."}
@@ -85,7 +86,7 @@ async def test_check_a_statement(tmp_path: Path) -> None:
     assert resp.status_code == 200
     body = resp.json()
     assert body["status"] == "stale"
-    assert body["suggestion"] == "handle_route"
+    assert body["suggestion"] == "handle_route()"
 
 
 async def test_settings_save_apply_and_never_leak_keys(tmp_path: Path) -> None:

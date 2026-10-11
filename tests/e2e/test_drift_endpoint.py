@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import httpx
@@ -21,7 +22,7 @@ README = """\
 
 | Key | Default | Purpose |
 |---|---|---|
-| `timeout` | `30` | Seconds before a request is abandoned. |
+| `request_timeout` | `30` | Seconds before a request is abandoned. |
 
 Call `handle_routes` to dispatch a request.
 
@@ -29,12 +30,34 @@ The `handle_route` function strips the leading and trailing "/" characters.
 """
 
 CODE = """\
-timeout = 10
-
+class Settings:
+    request_timeout: int = 10
 
 def handle_route(path):
     return path.strip("/")
 """
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def make_drift_repo(root: Path) -> Path:
+    """A committed project whose docs name a function a later commit renamed, and state a
+    default the code doesn't set."""
+    root.mkdir(parents=True)
+    (root / "README.md").write_text(README, encoding="utf-8")
+    (root / "router.py").write_text(CODE.replace("handle_route(", "handle_routes("), "utf-8")
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "First version")
+    (root / "router.py").write_text(CODE, encoding="utf-8")
+    _git(root, "commit", "-qam", "Rename handle_routes to handle_route")
+    return root
 
 
 def client_for(app: object) -> httpx.AsyncClient:
@@ -42,10 +65,7 @@ def client_for(app: object) -> httpx.AsyncClient:
 
 
 def index_drift_demo(state: object, tmp_path: Path) -> str:
-    repo = tmp_path / "drifty"
-    repo.mkdir()
-    (repo / "README.md").write_text(README, encoding="utf-8")
-    (repo / "router.py").write_text(CODE, encoding="utf-8")
+    repo = make_drift_repo(tmp_path / "drifty")
     return state.pipeline.index(repo, name="drifty").repo_id  # type: ignore[attr-defined]
 
 
@@ -67,7 +87,7 @@ async def test_drift_finds_stale_names_wrong_values_and_checks_claims(tmp_path: 
 
     (value,) = found["contradicted"]
     assert value["kind"] == "value" and value["doc_line"] == 5
-    assert (value["code_file"], value["code_start"]) == ("router.py", 1)
+    assert (value["code_file"], value["code_start"]) == ("router.py", 2)
     assert "`30`" in value["reason"] and "`10`" in value["reason"]
 
     (stale,) = found["stale"]

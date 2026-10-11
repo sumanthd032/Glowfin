@@ -73,6 +73,17 @@ def drift(
         "--changed-since",
         help="Only report drift in docs changed, or caused by code changed, since this git ref.",
     ),
+    fix: bool = typer.Option(
+        False,
+        "--fix",
+        help="Edit the docs where the fix is certain: a name the code renamed, a file it "
+        "moved, a default it changed. Review the result with git diff.",
+    ),
+    fix_confidence: str = typer.Option(
+        "high",
+        "--fix-confidence",
+        help="With --fix, the least certain findings to fix: high (default) or medium.",
+    ),
 ) -> None:
     """Find documentation that no longer matches the code."""
     if fmt not in {"markdown", "json", "sarif", "github"}:
@@ -82,6 +93,9 @@ def drift(
         if value is not None and value not in _LEVELS:
             err.print(f"[red]{name} must be high, medium or low.[/red]")
             raise typer.Exit(2)
+    if fix_confidence not in ("high", "medium"):
+        err.print("[red]--fix-confidence must be high or medium.[/red]")
+        raise typer.Exit(2)
     settings = _drift_settings()
     min_confidence = min_confidence or settings.min_confidence
     fail_on = fail_on or settings.fail_on
@@ -107,6 +121,8 @@ def drift(
             raise typer.Exit(1) from None
         reporter = reporter.without({str(f.get("fingerprint")) for f in data.get("findings", [])})
     _write_drift(reporter, fmt, out or [])
+    if fix:
+        _fix_docs(root, reporter, fix_confidence)
     if ci or settings.ci_mode:
         failing = reporter.failing(fail_on)
         if failing:
@@ -117,6 +133,19 @@ def drift(
 
 
 _LEVELS = ("high", "medium", "low")
+
+
+def _fix_docs(root: Path, reporter: Any, level: str) -> None:
+    from glowfin.drift.fixes import apply_fixes
+
+    done = apply_fixes(root, reporter.findings, level)
+    lines = sum(len(edits) for edits in done.values())
+    if not lines:
+        err.print("Nothing to fix automatically.")
+        return
+    noun = "line" if lines == 1 else "lines"
+    files = ", ".join(escape(doc) for doc in done)
+    err.print(f"[green]Fixed {lines} {noun}[/green] in {files}. Review them with git diff.")
 
 
 def _drift_settings() -> Any:

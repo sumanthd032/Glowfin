@@ -70,9 +70,12 @@ class DriftReporter:
 
     @property
     def problems(self) -> list[DriftFinding]:
-        """Stale or contradicted docs at the report's confidence or above, most certain first."""
+        """Stale or contradicted docs at the report's confidence or above: most certain first,
+        then in the order of the docs."""
         found = [f for f in self._open() if at_least(f, self.min_confidence)]
-        return sorted(found, key=lambda f: -CONFIDENCE_RANK.get(f.confidence, 2))
+        return sorted(
+            found, key=lambda f: (-CONFIDENCE_RANK.get(f.confidence, 2), f.doc_file, f.doc_line)
+        )
 
     @property
     def hidden(self) -> list[DriftFinding]:
@@ -215,6 +218,13 @@ class DriftReporter:
             block.append(f"- **Why:** {finding.reason}")
         if finding.suggestion and finding.status == "stale":
             block.append(f"- **Fix:** use `{finding.suggestion}` instead.")
+        elif finding.suggestion and finding.kind == "value":
+            block.append(f"- **Fix:** the code's default is `{finding.suggestion}`.")
+        if finding.fix:
+            block += ["", "```diff"]
+            for edit in finding.fix:
+                block += [f"-{edit['before']}", f"+{edit['after']}"]
+            block += ["```"]
         evidence = finding.evidence or {}
         before = evidence.get("before") or []
         if before:

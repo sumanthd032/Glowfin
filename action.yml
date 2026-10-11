@@ -51,6 +51,25 @@ inputs:
       On pull requests, keep one comment with the report up to date (needs permissions
       pull-requests write). A comment is only created when there are problems.
     default: "false"
+  suggestions:
+    description: >-
+      On pull requests, post a suggested change (applied with one click) for each certain fix
+      on a line the pull request touches (needs permissions pull-requests write). Suggestions
+      already posted are not repeated.
+    default: "false"
+  fix-pr:
+    description: >-
+      Outside pull requests (on push, schedule or workflow_dispatch), apply the certain fixes
+      and keep one pull request with them up to date, from the branch glowfin/docs-drift (needs
+      permissions contents write and pull-requests write, and "Allow GitHub Actions to create
+      pull requests" in the repository's settings).
+    default: "false"
+  issue:
+    description: >-
+      Keep one issue titled "Documentation drift" with the latest report: opened when drift is
+      found, updated on every run, closed when none is left (needs permissions issues write).
+      Meant for scheduled runs on the default branch.
+    default: "false"
   fail-on-drift:
     description: Fail the step when stale or contradicted documentation is found.
     default: "true"
@@ -106,6 +125,7 @@ runs:
         if [ -n "$VERSION" ]; then spec="glowfin==$VERSION"; else spec="$ACTION_PATH"; fi
         uv tool install --quiet "$spec"
         uv tool dir --bin >> "$GITHUB_PATH"
+        echo "GLOWFIN_PYTHON=$(uv tool dir)/glowfin/bin/python" >> "$GITHUB_ENV"
 
     - name: Restore the index, models and verdict cache
       if: inputs.llm == 'true'
@@ -128,6 +148,7 @@ runs:
         ANNOTATIONS: ${{ inputs.annotations }}
         FAIL_ON: ${{ inputs.fail-on }}
         MIN_CONFIDENCE: ${{ inputs.min-confidence }}
+        FIX: ${{ inputs.fix-pr == 'true' && github.event_name != 'pull_request' }}
         PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         GLOWFIN_LLM_BACKEND: ${{ inputs.llm-backend }}
         GLOWFIN_LLM_MODEL: ${{ inputs.llm-model }}
@@ -150,6 +171,7 @@ runs:
         if [ "$since" = "auto" ]; then since="$PR_BASE_SHA"; fi
         if [ -n "$since" ]; then args+=(--changed-since "$since"); fi
         if [ -n "$BASELINE" ]; then args+=(--baseline "$BASELINE"); fi
+        if [ "$FIX" = "true" ]; then args+=(--fix); fi
         if [ "$ANNOTATIONS" = "true" ]; then
           glowfin drift "${args[@]}"
         else
@@ -211,6 +233,67 @@ runs:
         elif [ "$PROBLEMS" != "0" ]; then
           gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$body" > /dev/null
         fi
+
+    - name: Suggest fixes on the pull request
+      if: inputs.suggestions == 'true' && github.event_name == 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PR: ${{ github.event.pull_request.number }}
+        SHA: ${{ github.event.pull_request.head.sha }}
+        REPORT: ${{ steps.drift.outputs.json }}
+      run: |
+        "$GLOWFIN_PYTHON" -m glowfin.drift.github suggest \
+          --report "$REPORT" --repo "$REPO" --pr "$PR" --sha "$SHA"
+
+    - name: Open or update the pull request with the fixes
+      if: inputs.fix-pr == 'true' && github.event_name != 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        BASE: ${{ github.ref_name }}
+        INPUT_PATH: ${{ inputs.path }}
+        REPORT: ${{ steps.drift.outputs.json }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        mapfile -t files < <("$GLOWFIN_PYTHON" -m glowfin.drift.github fixed-files --report "$REPORT")
+        cd "$INPUT_PATH"
+        if [ "${#files[@]}" -eq 0 ] || git diff --quiet -- "${files[@]}"; then
+          echo "No certain fixes to propose."
+          exit 0
+        fi
+        branch="glowfin/docs-drift"
+        body="$RUNNER_TEMP/glowfin-fix-pr.md"
+        "$GLOWFIN_PYTHON" -m glowfin.drift.github pr-body --report "$REPORT" --run-url "$RUN_URL" > "$body"
+        git config user.name "github-actions[bot]"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+        git checkout -q -B "$branch"
+        git add -- "${files[@]}"
+        git commit -q -m "docs: fix documentation drift" -m "Found and fixed by Glowfin: names the code renamed, files it moved and defaults it changed."
+        git push -q -f origin "$branch"
+        existing=$(gh pr list --repo "$REPO" --head "$branch" --state open --json number --jq '.[0].number // empty')
+        if [ -n "$existing" ]; then
+          gh pr edit "$existing" --repo "$REPO" --body-file "$body" > /dev/null
+          echo "Updated pull request #$existing."
+        else
+          gh pr create --repo "$REPO" --base "$BASE" --head "$branch" \
+            --title "Fix documentation drift" --body-file "$body"
+        fi
+
+    - name: Update the tracking issue
+      if: inputs.issue == 'true' && github.event_name != 'pull_request'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        REPO: ${{ github.repository }}
+        PROBLEMS: ${{ steps.drift.outputs.problems }}
+        REPORT: ${{ steps.drift.outputs.markdown }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      run: |
+        "$GLOWFIN_PYTHON" -m glowfin.drift.github issue \
+          --markdown "$REPORT" --repo "$REPO" --problems "$PROBLEMS" --run-url "$RUN_URL"
 
     - name: Fail on drift
       if: inputs.fail-on-drift == 'true' && steps.drift.outputs.problems != '0'

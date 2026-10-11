@@ -53,7 +53,8 @@ def test_counts_and_problems() -> None:
         "medium": 0,
         "low": 0,
     }
-    assert [f.status for f in report.problems] == ["contradicted", "stale"]
+    # Most certain first, then in the order of the docs.
+    assert [f.status for f in report.problems] == ["stale", "contradicted"]
     assert report.has_contradictions()
 
 
@@ -111,7 +112,7 @@ def test_sarif_has_rules_locations_and_fingerprints() -> None:
         "contradicted-value",
         "stale-reference",
     }
-    value, stale = run["results"]
+    stale, value = run["results"]
     assert value["ruleId"] == "contradicted-value"
     region = value["locations"][0]["physicalLocation"]["region"]
     assert region == {"startLine": 12, "endLine": 12}

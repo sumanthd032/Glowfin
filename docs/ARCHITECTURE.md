@@ -452,6 +452,15 @@ app shows them within seconds.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.
 
+### fixes.py and github.py: certain fixes, and where they go
+- `fixes.py` turns a finding into exact line edits when its fix is certain: a rename from the
+  removing commit (the new name must exist now), a moved file, or a default of the same form,
+  replaced once in the statement (in a table, in the *Default* cell). Edits replace the name only
+  in code spans or example lines; `apply_fixes` re-checks each line before writing.
+- `github.py` is what the Action runs: suggested changes on a pull request's diff lines (marked
+  by fingerprint, so they aren't repeated), the description of the fix pull request, and one
+  tracking issue that is opened, updated and closed with the drift.
+
 ### findings.py, reporter.py, changes.py
 - A `DriftFinding` has a status (`stale` / `contradicted` / `supported` / `not_found`), a
   confidence (`high` / `medium` / `low`), the check that decided it (`reference` / `value` /

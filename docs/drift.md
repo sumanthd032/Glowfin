@@ -193,6 +193,28 @@ link to it once it is pushed, the lines where the name was before, and the fix. 
 grouped into *Needs attention*, *Not settled* and *Supported*, and can be filtered by check and
 by documentation file. Less certain findings are counted, and listed on request.
 
+### Fix what's certain
+
+```bash
+glowfin drift . --no-llm --fix      # then review the edits with git diff
+```
+
+Some drift has exactly one right fix, and Glowfin writes it for you:
+
+- **a renamed name**: the suggestion comes from the commit that renamed it, and the new name
+  must still be in the code now. The old name is replaced only where the docs write it as code
+  (inside backticks, or on a line of an example block), so prose that happens to share the word
+  is left alone;
+- **a moved file**: git's rename record gives the new path, which must exist;
+- **a changed default**: the documented value is replaced with the code's when it appears once in
+  the statement (in a table, once in the *Default* cell) and both have the same form (two numbers,
+  two booleans, two durations, two words). A `30s` is never rewritten to a bare `60`.
+
+`--fix` applies the fixes of high-confidence findings; `--fix-confidence medium` adds the likely
+ones. Each fix is checked against the file before it is written, so a line edited since the check
+ran is left alone. Reports show every fix as a diff, and the web app shows it under the finding
+as a **Suggested edit** with the changed words marked and a button to copy the fixed line.
+
 ### Fact-check one statement
 
 ```bash
@@ -238,6 +260,7 @@ role) and `notes` (limits of the run, such as a shallow clone). Each finding has
 | `suggestion` | What the code has instead, when known (a name, a path, a value). |
 | `subject` | The name or key the check was about. |
 | `code_file`, `code_start`, `code_end`, `code_symbol`, `code_excerpt` | The code that settles it. |
+| `fix` | A certain fix, as edits to the doc's lines: `[{"line", "before", "after"}]`. |
 | `evidence` | For names: `commit`, `date`, `subject` (the commit's), `published` (whether the commit is on the remote), `before` (`[file, line, text]` where the name was), `defined`, `read_from_env`. For values: `binding` (what kind of definition) and `sites` (how many). |
 | `fingerprint` | The finding's identity across runs; it doesn't change when lines move. |
 | `suppressed` | Dismissed by a person (listed, but not counted as a problem). |
@@ -300,6 +323,54 @@ statements too, give it an LLM:
 With `llm: "true"` the action caches the index, the local models and the verdicts between runs,
 so a pull request only pays for the statements its changes touch.
 
+### For organisations: suggestions, a fix pull request and a tracking issue
+
+On a pull request, `suggestions: "true"` posts each certain fix on a line the pull request
+touches as a suggested change, which the author applies with one click. A suggestion is posted
+once, not again on every push. Fixes on other lines are in the report the comment carries.
+
+On the default branch, run the action on a schedule to keep every repository's docs honest
+without anyone running it:
+
+```yaml
+name: Documentation drift sweep
+
+on:
+  schedule:
+    - cron: "0 6 * * 1" # every Monday
+  workflow_dispatch:
+
+permissions:
+  contents: write # push the branch with the fixes
+  pull-requests: write # open the pull request
+  issues: write # keep the tracking issue
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: sumanthd032/RepoLens@main
+        with:
+          fix-pr: "true"
+          issue: "true"
+          fail-on-drift: "false"
+```
+
+- `fix-pr: "true"` applies the certain fixes and keeps one pull request with them, from the
+  branch `glowfin/docs-drift`, with each fix and its reason in the description. A later run
+  updates the same pull request. GitHub only lets workflows open pull requests when **Allow
+  GitHub Actions to create and approve pull requests** is on in the repository's (or the
+  organisation's) Actions settings.
+- `issue: "true"` keeps one issue titled *Documentation drift* with the latest report: opened
+  when drift is found, updated on every run, closed when none is left.
+
+To roll this out across an organisation, put the workflow in a repository's
+`.github/workflows/` (or in the organisation's `.github` repository as a workflow template), and
+set `[drift]` options per repository in its `.glowfin.toml`.
+
 | Input | Default | Purpose |
 |---|---|---|
 | `path` | `.` | Repository directory to check. |
@@ -310,6 +381,9 @@ so a pull request only pays for the statements its changes touch.
 | `annotations` | `true` | Annotate each problem on its line. |
 | `sarif` | `false` | Upload to code scanning (needs `security-events: write`). |
 | `comment` | `false` | Keep one pull-request comment with the report (needs `pull-requests: write`). |
+| `suggestions` | `false` | On pull requests, post certain fixes as suggested changes (needs `pull-requests: write`). |
+| `fix-pr` | `false` | Outside pull requests, keep one pull request with the certain fixes (needs `contents: write` and `pull-requests: write`). |
+| `issue` | `false` | Keep one *Documentation drift* issue with the latest report (needs `issues: write`). |
 | `fail-on-drift` | `true` | Fail when stale or contradicted documentation is found. |
 | `fail-on` | `high` | The least certain findings that fail the check: `high`, `medium` or `low`. |
 | `min-confidence` | `medium` | The least certain findings the report lists. |

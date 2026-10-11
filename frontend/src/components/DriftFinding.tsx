@@ -18,6 +18,7 @@ import type {
   DriftEvidence,
   DriftFinding as DriftFindingModel,
   DriftKind,
+  DriftLineEdit,
   DriftStatus,
 } from "../lib/types";
 import { CONFIDENCE } from "../lib/drift";
@@ -230,6 +231,108 @@ function RemovalFigure({
   );
 }
 
+/** Where two versions of a line differ: [same prefix, changed part, same suffix]. */
+function splitChange(line: string, other: string): [string, string, string] {
+  let start = 0;
+  while (
+    start < line.length &&
+    start < other.length &&
+    line[start] === other[start]
+  ) {
+    start += 1;
+  }
+  let end = 0;
+  while (
+    end < line.length - start &&
+    end < other.length - start &&
+    line[line.length - 1 - end] === other[other.length - 1 - end]
+  ) {
+    end += 1;
+  }
+  return [
+    line.slice(0, start),
+    line.slice(start, line.length - end),
+    line.slice(line.length - end),
+  ];
+}
+
+function EditLine({
+  sign,
+  text,
+  other,
+}: {
+  sign: "-" | "+";
+  text: string;
+  other: string;
+}) {
+  const [head, changed, tail] = splitChange(text, other);
+  const removed = sign === "-";
+  return (
+    <div
+      className={cn(
+        "flex gap-2 px-3 py-0.5",
+        removed ? "bg-[#ff9b94]/[0.06]" : "bg-[#7ee2a0]/[0.06]",
+      )}
+    >
+      <span
+        aria-hidden="true"
+        className={cn(
+          "select-none",
+          removed ? "text-[#ff9b94]" : "text-[#7ee2a0]",
+        )}
+      >
+        {sign}
+      </span>
+      <span className="sr-only">{removed ? "Now: " : "Fixed: "}</span>
+      <code className="min-w-0 whitespace-pre-wrap text-text-soft [overflow-wrap:anywhere]">
+        {head}
+        <mark
+          className={cn(
+            "rounded-[3px] text-text-primary",
+            removed
+              ? "bg-[#ff9b94]/20 line-through decoration-[#ff9b94]/60"
+              : "bg-[#7ee2a0]/20",
+          )}
+        >
+          {changed}
+        </mark>
+        {tail}
+      </code>
+    </div>
+  );
+}
+
+/** The exact edit that fixes the docs, as a small diff with the changed words marked. */
+function SuggestedEdit({ edits }: { edits: DriftLineEdit[] }) {
+  const lines = edits.map((e) => e.line);
+  const where =
+    lines.length === 1 ? `line ${lines[0]}` : `lines ${lines.join(", ")}`;
+  const fixed = edits.map((e) => e.after).join("\n");
+  return (
+    <figure className="m-0 overflow-hidden rounded-md border border-border-subtle bg-base">
+      <figcaption className="flex items-center justify-between gap-2 border-b border-border-subtle py-0.5 pl-3 pr-0.5">
+        <span className="text-[11px] uppercase tracking-[0.06em] text-text-secondary">
+          Suggested edit · {where}
+        </span>
+        <CopyButton
+          text={fixed}
+          label={
+            edits.length === 1 ? "Copy the fixed line" : "Copy the fixed lines"
+          }
+        />
+      </figcaption>
+      <div className="py-1 font-mono text-[12.5px] leading-[1.65]">
+        {edits.map((edit) => (
+          <div key={edit.line}>
+            <EditLine sign="-" text={edit.before} other={edit.after} />
+            <EditLine sign="+" text={edit.after} other={edit.before} />
+          </div>
+        ))}
+      </div>
+    </figure>
+  );
+}
+
 interface Props {
   repoId: string;
   finding: DriftFindingModel;
@@ -326,6 +429,9 @@ export function DriftFinding({
             </code>
             .
           </p>
+        )}
+        {isProblem && finding.fix && finding.fix.length > 0 && (
+          <SuggestedEdit edits={finding.fix} />
         )}
         <div className="flex flex-wrap items-center gap-x-1 gap-y-1">
           {fix && (

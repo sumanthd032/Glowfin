@@ -129,6 +129,15 @@ export interface DriftFinding {
   evidence?: DriftEvidence | null;
   /** The documentation's role ("current", "process", ...). */
   doc_role?: string;
+  /** A certain fix (a renamed name, a moved file, a changed default) as line edits. */
+  fix?: DriftLineEdit[] | null;
+}
+
+/** One line of a documentation file, before and after a fix. */
+export interface DriftLineEdit {
+  line: number;
+  before: string;
+  after: string;
 }
 
 export type DriftConfidence = "high" | "medium" | "low";

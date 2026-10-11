@@ -347,9 +347,14 @@ export function DriftReport() {
         (kind === "all" || (f.kind ?? "claim") === kind) &&
         (docFile === "all" || f.doc_file === docFile),
     );
-    // Most certain first (a stable sort keeps the doc order within a level).
+    // Most certain first, then in the order of the docs.
     return tab === "attention"
-      ? [...shown].sort((a, b) => rank(b) - rank(a))
+      ? [...shown].sort(
+          (a, b) =>
+            rank(b) - rank(a) ||
+            a.doc_file.localeCompare(b.doc_file) ||
+            a.doc_line - b.doc_line,
+        )
       : shown;
   }, [report, tab, kind, docFile, showLess]);
 

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -13,28 +12,13 @@ from typer.testing import CliRunner
 from glowfin import cli
 from glowfin.cli import _common
 from tests.e2e.conftest import make_state
-from tests.e2e.test_drift_endpoint import _VERDICTS, CODE, README, index_drift_demo
-
-
-def _git(root: Path, *args: str) -> None:
-    subprocess.run(
-        ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(root), *args],
-        check=True,
-        capture_output=True,
-    )
+from tests.e2e.test_drift_endpoint import _VERDICTS, CODE, index_drift_demo, make_drift_repo
 
 
 @pytest.fixture
 def project(tmp_path: Path) -> Path:
-    """A committed project whose docs misname a function and misstate a default."""
-    root = tmp_path / "project"
-    root.mkdir()
-    (root / "README.md").write_text(README, encoding="utf-8")
-    (root / "router.py").write_text(CODE, encoding="utf-8")
-    _git(root, "init", "-q", ".")
-    _git(root, "add", "-A")
-    _git(root, "commit", "-qm", "init")
-    return root
+    """A committed project whose docs name a renamed function and misstate a default."""
+    return make_drift_repo(tmp_path / "project")
 
 
 def _drift(*args: str) -> Any:
@@ -53,7 +37,7 @@ def test_ci_fails_on_problems_and_baseline_accepts_them(project: Path, tmp_path:
     failing = _drift(str(project), "--no-llm", "--ci", "--format", "github")
     assert failing.exit_code == 1
     assert failing.stdout.count("::warning file=README.md,line=") == 2
-    assert "Documentation drift found." in failing.stderr
+    assert "Documentation drift: 2 high-confidence findings." in failing.stderr
 
     baseline = tmp_path / "baseline.json"
     _drift(str(project), "--no-llm", "--format", "json", "--out", str(baseline))
@@ -95,7 +79,7 @@ def test_changed_since_reports_only_what_the_change_caused(project: Path) -> Non
     unchanged = _drift(str(project), "--no-llm", "--ci", "--changed-since", "HEAD")
     assert unchanged.exit_code == 0, unchanged.output
 
-    (project / "router.py").write_text(CODE.replace("timeout = 10", "timeout = 15"))
+    (project / "router.py").write_text(CODE.replace("int = 10", "int = 15"))
     changed = _drift(str(project), "--no-llm", "--format", "json", "--changed-since", "HEAD")
     report = json.loads(changed.stdout)
     assert [(f["kind"], f["status"]) for f in report["findings"]] == [("value", "contradicted")]
@@ -133,7 +117,7 @@ def test_check_reports_a_stale_name(indexed: tuple[Any, str]) -> None:
     assert result.exit_code == 1
     printed = " ".join(result.stdout.split())  # rich wraps long lines
     assert "Names something that doesn't exist in the code" in printed
-    assert "Did you mean `handle_route`?" in printed
+    assert "It is now `handle_route`." in printed
 
 
 def test_check_a_supported_statement(indexed: tuple[Any, str]) -> None:
@@ -143,3 +127,22 @@ def test_check_a_supported_statement(indexed: tuple[Any, str]) -> None:
     )
     assert result.exit_code == 0, result.output
     assert "Supported by the code" in result.stdout
+
+
+def test_fix_edits_the_docs_where_the_fix_is_certain(project: Path) -> None:
+    result = _drift(str(project), "--no-llm", "--fix", "--format", "json")
+    assert result.exit_code == 0, result.output
+    report = json.loads(result.stdout)
+    value = next(f for f in report["findings"] if f["kind"] == "value")
+    assert value["fix"] == [
+        {
+            "line": 5,
+            "before": "| `request_timeout` | `30` | Seconds before a request is abandoned. |",
+            "after": "| `request_timeout` | `10` | Seconds before a request is abandoned. |",
+        }
+    ]
+    assert "Fixed" in result.stderr and "README.md" in result.stderr
+    readme = (project / "README.md").read_text(encoding="utf-8")
+    assert "| `request_timeout` | `10` |" in readme
+    again = _drift(str(project), "--no-llm", "--fix")
+    assert "Nothing to fix automatically." in again.stderr

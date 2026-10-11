@@ -1,0 +1,277 @@
+"""GitHub integration for the drift Action: suggested changes and a tracking issue.
+
+Run by ``action.yml`` (``python -m glowfin.drift.github <command>``) with the ``gh`` CLI that
+GitHub's runners provide:
+
+* ``suggest``: on a pull request, a review comment with a ``suggestion`` block for each certain
+  fix on a line the pull request touches, so the author applies it with one click. Comments carry
+  the finding's fingerprint, so a later run doesn't repeat them. Fixes on other lines are in the
+  pull-request comment's report instead (GitHub only allows review comments on the diff).
+* ``issue``: one issue that holds the latest report, opened when drift is found, updated on
+  every run, and closed when none is left;
+* ``pr-body`` and ``fixed-files``: the description of the pull request that carries the fixes
+  ``glowfin drift --fix`` made, and the files it changed.
+
+The parts that decide what to post are plain functions, tested without GitHub.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from glowfin.drift.findings import DriftFinding, at_least
+
+FIX_MARKER = "<!-- glowfin-fix:{} -->"
+ISSUE_MARKER = "<!-- glowfin-drift-issue -->"
+ISSUE_TITLE = "Documentation drift"
+_HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_MAX_BODY = 60_000  # GitHub's limit is 65,536 characters
+
+
+def diff_lines(patch: str) -> set[int]:
+    """The new-file lines a unified diff shows (added and context lines): where GitHub accepts
+    review comments."""
+    lines: set[int] = set()
+    number = 0
+    for row in patch.splitlines():
+        hunk = _HUNK_RE.match(row)
+        if hunk:
+            number = int(hunk.group(1))
+            continue
+        if not number or row.startswith("\\"):
+            continue
+        if row.startswith("-"):
+            continue
+        lines.add(number)
+        number += 1
+    return lines
+
+
+def review_comments(
+    findings: Iterable[DriftFinding],
+    commentable: dict[str, set[int]],
+    posted: set[str],
+    level: str = "high",
+) -> list[dict[str, Any]]:
+    """Review comments with a suggested change for each certain fix on a commentable line.
+
+    ``commentable`` maps a file to the lines the pull request's diff shows; ``posted`` holds
+    the fingerprints already suggested in earlier runs."""
+    out = []
+    for f in findings:
+        if not f.fix or f.suppressed or not at_least(f, level) or f.fingerprint in posted:
+            continue
+        lines = sorted(e["line"] for e in f.fix)
+        if lines != list(range(lines[0], lines[-1] + 1)):
+            continue  # a suggestion replaces one block of lines
+        shown = commentable.get(f.doc_file, set())
+        if not all(n in shown for n in lines):
+            continue
+        after = "\n".join(e["after"] for e in sorted(f.fix, key=lambda e: e["line"]))
+        fence = "````" if "```" in after else "```"
+        body = "\n".join(
+            [
+                FIX_MARKER.format(f.fingerprint),
+                f"**Documentation drift:** {f.reason}",
+                "",
+                f"{fence}suggestion",
+                after,
+                fence,
+            ]
+        )
+        comment: dict[str, Any] = {"path": f.doc_file, "line": lines[-1], "side": "RIGHT"}
+        if len(lines) > 1:
+            comment.update(start_line=lines[0], start_side="RIGHT")
+        comment["body"] = body
+        out.append(comment)
+    return out
+
+
+def fixed(findings: Iterable[DriftFinding], level: str = "high") -> list[DriftFinding]:
+    """The findings ``glowfin drift --fix`` fixes at ``level``, in the order of the docs."""
+    out = [f for f in findings if f.fix and not f.suppressed and at_least(f, level)]
+    return sorted(out, key=lambda f: (f.doc_file, f.doc_line))
+
+
+def pr_body(findings: Iterable[DriftFinding], level: str = "high", run_url: str = "") -> str:
+    """The description of the pull request that carries the fixes."""
+    done = fixed(findings, level)
+    noun = "statement" if len(done) == 1 else "statements"
+    lines = [
+        f"Glowfin found {len(done)} documentation {noun} that no longer match the code, each "
+        "with a certain fix: a name the code renamed, a file it moved, or a default it changed.",
+        "",
+    ]
+    for f in done:
+        lines += [f"### `{f.doc_file}:{f.doc_line}`", "", f.reason, "", "```diff"]
+        for edit in f.fix or []:
+            lines += [f"-{edit['before']}", f"+{edit['after']}"]
+        lines += ["```", ""]
+    if run_url:
+        lines.append(f"Found by [this workflow run]({run_url}).")
+    text = "\n".join(lines)
+    return text if len(text) <= _MAX_BODY else text[:_MAX_BODY] + "\n\n... (cut short)\n"
+
+
+def issue_body(markdown: str, run_url: str = "") -> str:
+    """The tracking issue's text: the report, cut to GitHub's limit."""
+    text = markdown
+    if len(text) > _MAX_BODY:
+        text = text[:_MAX_BODY] + "\n\n... (cut short: the full report is in the workflow run)\n"
+    footer = f"\n---\nUpdated by [this workflow run]({run_url}).\n" if run_url else ""
+    return f"{ISSUE_MARKER}\n{text}{footer}"
+
+
+# --- GitHub calls (through the gh CLI) ------------------------------------------------------
+
+
+def _gh(*args: str, body: dict[str, Any] | None = None) -> Any:
+    command = ["gh", "api", *args]
+    if body is not None:
+        command += ["--input", "-"]
+    done = subprocess.run(
+        command,
+        input=json.dumps(body) if body is not None else None,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"gh api {args[0]}: {done.stderr.strip() or done.stdout.strip()}")
+    return json.loads(done.stdout) if done.stdout.strip() else None
+
+
+def _pages(path: str) -> list[Any]:
+    out: list[Any] = []
+    page = 1
+    while True:
+        sep = "&" if "?" in path else "?"
+        batch = _gh(f"{path}{sep}per_page=100&page={page}")
+        if not batch:
+            return out
+        out += batch
+        if len(batch) < 100:
+            return out
+        page += 1
+
+
+def _load(report: Path) -> list[DriftFinding]:
+    data = json.loads(report.read_text(encoding="utf-8"))
+    return [DriftFinding.from_dict(f) for f in data.get("findings", [])]
+
+
+def suggest(report: Path, repo: str, pr: int, sha: str, level: str) -> int:
+    findings = _load(report)
+    if not any(f.fix for f in findings):
+        return 0
+    files = _pages(f"repos/{repo}/pulls/{pr}/files")
+    commentable = {f["filename"]: diff_lines(f.get("patch") or "") for f in files}
+    existing = _pages(f"repos/{repo}/pulls/{pr}/comments")
+    posted = {
+        m.group(1)
+        for c in existing
+        for m in [re.search(r"<!-- glowfin-fix:([0-9a-f]+) -->", c.get("body") or "")]
+        if m
+    }
+    comments = review_comments(findings, commentable, posted, level)
+    if not comments:
+        return 0
+    noun = "fix" if len(comments) == 1 else "fixes"
+    _gh(
+        f"repos/{repo}/pulls/{pr}/reviews",
+        "-X",
+        "POST",
+        body={
+            "commit_id": sha,
+            "event": "COMMENT",
+            "body": f"Glowfin found documentation drift with {len(comments)} certain {noun}.",
+            "comments": comments,
+        },
+    )
+    return len(comments)
+
+
+def issue(markdown: Path, repo: str, problems: int, run_url: str) -> str:
+    """Open, update or close the tracking issue; returns what was done."""
+    query = f'repo:{repo} is:issue is:open in:title "{ISSUE_TITLE}"'
+    found = _gh("search/issues", "-X", "GET", "-f", f"q={query}") or {}
+    current = next(
+        (i for i in found.get("items", []) if (i.get("body") or "").startswith(ISSUE_MARKER)),
+        None,
+    )
+    body = issue_body(markdown.read_text(encoding="utf-8"), run_url)
+    if problems == 0:
+        if current is None:
+            return "none"
+        _gh(
+            f"repos/{repo}/issues/{current['number']}/comments",
+            "-X",
+            "POST",
+            body={"body": "No documentation drift is left. Closing."},
+        )
+        _gh(
+            f"repos/{repo}/issues/{current['number']}",
+            "-X",
+            "PATCH",
+            body={"state": "closed", "state_reason": "completed", "body": body},
+        )
+        return "closed"
+    if current is None:
+        _gh(f"repos/{repo}/issues", "-X", "POST", body={"title": ISSUE_TITLE, "body": body})
+        return "opened"
+    _gh(f"repos/{repo}/issues/{current['number']}", "-X", "PATCH", body={"body": body})
+    return "updated"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="python -m glowfin.drift.github")
+    sub = parser.add_subparsers(dest="command", required=True)
+    s = sub.add_parser("suggest", help="suggested changes on a pull request")
+    s.add_argument("--report", type=Path, required=True)
+    s.add_argument("--repo", required=True)
+    s.add_argument("--pr", type=int, required=True)
+    s.add_argument("--sha", required=True)
+    s.add_argument("--level", default="high", choices=["high", "medium"])
+    i = sub.add_parser("issue", help="keep one tracking issue with the report")
+    i.add_argument("--markdown", type=Path, required=True)
+    i.add_argument("--repo", required=True)
+    i.add_argument("--problems", type=int, required=True)
+    i.add_argument("--run-url", default="")
+    b = sub.add_parser("pr-body", help="the description of the pull request with the fixes")
+    b.add_argument("--report", type=Path, required=True)
+    b.add_argument("--level", default="high", choices=["high", "medium"])
+    b.add_argument("--run-url", default="")
+    f = sub.add_parser("fixed-files", help="the files the fixes changed, one per line")
+    f.add_argument("--report", type=Path, required=True)
+    f.add_argument("--level", default="high", choices=["high", "medium"])
+    args = parser.parse_args(argv)
+    if args.command == "pr-body":
+        print(pr_body(_load(args.report), args.level, args.run_url))
+        return 0
+    if args.command == "fixed-files":
+        for name in sorted({f.doc_file for f in fixed(_load(args.report), args.level)}):
+            print(name)
+        return 0
+    try:
+        if args.command == "suggest":
+            count = suggest(args.report, args.repo, args.pr, args.sha, args.level)
+            print(f"Suggested {count} change(s).")
+        else:
+            print(
+                f"Tracking issue: {issue(args.markdown, args.repo, args.problems, args.run_url)}."
+            )
+    except RuntimeError as exc:
+        print(f"::warning::{exc}", file=sys.stderr)
+        return 0  # reporting must not fail the job; the check step decides that
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
