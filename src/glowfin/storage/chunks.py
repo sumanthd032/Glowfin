@@ -166,7 +166,7 @@ class ChunkStore:
         query = vectors.search(vector)
         if where:
             query = query.where(where, prefilter=True)
-        rows = query.select(["chunk_id"]).limit(top_k).to_list()
+        rows = query.select(["chunk_id", "_distance"]).limit(top_k).to_list()
         return self.get_by_ids([row["chunk_id"] for row in rows])
 
     def has_vectors(self) -> bool:
