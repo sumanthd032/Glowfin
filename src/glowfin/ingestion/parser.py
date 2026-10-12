@@ -393,7 +393,27 @@ class _Extractor:
             kind = "method"
         if node.type == "method" and parent is None:
             kind = "function"  # a Ruby method outside any class
-        return self._make(node, node, name or "<anonymous>", kind, parent), node
+        definition = self._make(node, node, name or "<anonymous>", kind, parent)
+        if node.type == "method_declaration" and self.grammar == "go":
+            definition.parent = self._go_receiver(node)  # `func (c *Command) Run()`: Command.Run
+        return definition, node
+
+    def _go_receiver(self, node: Node) -> str:
+        """The type a Go method is declared on: `Command` for `(c *Command)`, `List` for
+        `(l List[T])`."""
+        receiver = node.child_by_field_name("receiver")
+        if receiver is None:
+            return ""
+        for parameter in receiver.named_children:
+            kind = parameter.child_by_field_name("type")
+            while kind is not None and kind.type in {"pointer_type", "generic_type"}:
+                inner = kind.child_by_field_name("type")
+                if inner is None:  # pointer_type keeps its type as the last named child
+                    inner = kind.named_children[-1] if kind.named_children else None
+                kind = inner
+            if kind is not None and kind.type == "type_identifier":
+                return self._text(kind)
+        return ""
 
     def _function_variable(
         self, node: Node, parent: Definition | None

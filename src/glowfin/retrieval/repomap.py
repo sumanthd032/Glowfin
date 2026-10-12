@@ -12,6 +12,7 @@ the opening chunks of the most central files into the candidates for overview qu
 from __future__ import annotations
 
 import json
+from collections import Counter
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING
 
@@ -20,7 +21,6 @@ import numpy as np
 from glowfin.retrieval.router import is_test_path
 
 if TYPE_CHECKING:
-    from collections import Counter
     from pathlib import Path
 
     from glowfin.storage.symbols import SymbolTable
@@ -37,6 +37,7 @@ class MapSymbol:
     line: int
     signature: str
     references: int
+    lines: int = 0  # 0 in maps built before it was recorded
 
 
 @dataclass
@@ -102,12 +103,24 @@ def build_repo_map(table: SymbolTable, files: list[str]) -> RepoMap:
         if is_test_path(path):
             scores[i] *= _TEST_WEIGHT
     incoming = table.incoming()
+    # A Rust type's methods are in `impl` blocks of its own: they count toward its size.
+    impl_lines: Counter[tuple[str, str]] = Counter()
+    for d in table.defs:
+        if d.kind == "impl":
+            impl_lines[(d.file, d.name)] += d.end - d.start + 1
     defs_by_file: dict[str, list[MapSymbol]] = {}
     for d in table.defs:
         if d.kind in {"section", "config", "target", "stage", "cell", "markdown cell"}:
             continue
         defs_by_file.setdefault(d.file, []).append(
-            MapSymbol(d.qualified_name, d.kind, d.start, d.signature, incoming[(d.file, d.start)])
+            MapSymbol(
+                d.qualified_name,
+                d.kind,
+                d.start,
+                d.signature,
+                incoming[(d.file, d.start)],
+                d.end - d.start + 1 + (impl_lines[(d.file, d.name)] if d.kind != "impl" else 0),
+            )
         )
     entries = []
     for i in np.argsort(-scores, kind="stable"):

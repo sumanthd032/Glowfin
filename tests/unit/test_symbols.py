@@ -8,7 +8,7 @@ from glowfin.ingestion.chunker import SemanticChunker
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.retrieval.repomap import build_repo_map, pagerank
 from glowfin.storage.pipeline import file_symbols
-from glowfin.storage.symbols import SymbolStore, SymbolTable
+from glowfin.storage.symbols import DefRow, RefRow, SymbolStore, SymbolTable
 
 FILES = {
     "pkg/store.py": (
@@ -114,3 +114,121 @@ def test_pagerank_sums_to_one_and_favours_the_target() -> None:
     scores = pagerank(["a", "b", "c"], Counter({("a", "c"): 1, ("b", "c"): 1}))
     assert abs(scores.sum() - 1.0) < 1e-6
     assert scores[2] > scores[0]
+
+
+def _d(file: str, name: str, kind: str = "function", parent: str = "") -> DefRow:
+    return DefRow(file, name, parent, kind, 1, 2, None)
+
+
+def _r(file: str, name: str, qualifier: str = "") -> RefRow:
+    return RefRow(file, None, name, qualifier, 1)
+
+
+def _resolved(table: SymbolTable, ref: RefRow) -> str | None:
+    target = table.resolve(ref)
+    return f"{target.file}:{target.qualified_name}" if target else None
+
+
+def test_go_builtins_and_other_modules_are_not_this_repositorys_code() -> None:
+    table = SymbolTable(
+        [
+            _d("tsdb/head.go", "len", "method"),
+            _d("tsdb/series.go", "newSeries"),
+            _d("model/labels/labels.go", "FromMap"),
+            _d("util/strutil/quote.go", "Quote"),
+            _d("model/duration.go", "Duration", "type"),
+        ],
+        [
+            _r("tsdb/db.go", "len"),
+            _r("tsdb/db.go", "newSeries"),
+            _r("tsdb/db.go", "FromMap", "labels"),
+            _r("tsdb/db.go", "Quote", "strutil"),
+            _r("tsdb/db.go", "Duration", "time"),
+            _r("tsdb/db.go", "Duration", "model"),
+        ],
+        [
+            ("tsdb/db.go", "labels", "github.com/org/repo/model/labels", ""),
+            ("tsdb/db.go", "strutil", "github.com/org/repo/util/strutil", ""),
+            ("tsdb/db.go", "time", "time", ""),
+            ("tsdb/db.go", "model", "github.com/other/common/model", ""),
+        ],
+    )
+    calls = {(r.qualifier, r.name): _resolved(table, r) for r in table.refs}
+    assert calls[("", "len")] is None  # the builtin, not `func (h *Head) len()`
+    assert calls[("", "newSeries")] == "tsdb/series.go:newSeries"  # same package
+    assert calls[("labels", "FromMap")] == "model/labels/labels.go:FromMap"
+    assert calls[("strutil", "Quote")] == "util/strutil/quote.go:Quote"
+    assert calls[("time", "Duration")] is None  # the standard library
+    assert calls[("model", "Duration")] is None  # another module, despite the `model` folder
+
+
+def test_standard_type_methods_and_literals_are_not_linked_to_a_lone_definition() -> None:
+    writer = "src/com/ex/internal/Streams.java"
+    table = SymbolTable(
+        [
+            _d(writer, "length", "method", "Streams.CurrentWrite"),
+            _d("src/com/ex/Builder.java", "registerAdapter", "method", "Builder"),
+            _d("src/com/ex/Json.java", "Json", "class"),
+            _d("src/com/ex/JsonArray.java", "asList", "method", "JsonArray"),
+            _d("src/com/ex/common/TestTypes.java", "Bag", "class", "TestTypes"),
+        ],
+        [
+            _r("src/com/ex/Util.java", "length", "value"),
+            _r("src/com/ex/Util.java", "length", "currentWrite"),
+            _r("src/com/ex/Util.java", "length", '"yyyy"'),
+            _r("src/com/ex/Util.java", "registerAdapter", "newBuilder()"),
+            _r("src/com/ex/Util.java", "Json"),
+            _r("src/com/ex/Util.java", "asList", "Arrays"),
+            _r("src/com/ex/Util.java", "Bag"),
+        ],
+        [
+            ("src/com/ex/Util.java", "Json", "com.ex", "Json"),
+            ("src/com/ex/Util.java", "Arrays", "java.util", "Arrays"),
+            ("src/com/ex/Util.java", "Bag", "com.ex.common.TestTypes", "Bag"),
+        ],
+    )
+    calls = {(r.qualifier, r.name): _resolved(table, r) for r in table.refs}
+    assert calls[("value", "length")] is None  # a String's
+    assert calls[("currentWrite", "length")] == f"{writer}:Streams.CurrentWrite.length"
+    assert calls[('"yyyy"', "length")] is None
+    assert (
+        calls[("newBuilder()", "registerAdapter")]
+        == "src/com/ex/Builder.java:Builder.registerAdapter"
+    )
+    assert calls[("", "Json")] == "src/com/ex/Json.java:Json"  # through the class import
+    assert calls[("Arrays", "asList")] is None  # java.util
+    assert calls[("", "Bag")] == "src/com/ex/common/TestTypes.java:TestTypes.Bag"
+
+
+def test_python_imports_re_exports_fixtures_and_attributes() -> None:
+    table = SymbolTable(
+        [
+            _d("tests/test_testing.py", "echo"),
+            _d("src/flask/app.py", "Flask", "class"),
+            _d("tests/test_config.py", "Flask", "class", "test_custom"),
+            _d("tests/conftest.py", "purge_module"),
+            _d("src/flask/ctx.py", "append", "method", "Stack"),
+            _d("src/flask/ctx.py", "push", "method", "Stack"),
+        ],
+        [
+            _r("src/flask/cli.py", "echo", "click"),
+            _r("src/flask/cli.py", "echo"),
+            _r("examples/app.py", "Flask"),
+            _r("tests/test_instance.py", "purge_module"),
+            _r("src/flask/ctx.py", "append", "self.items"),
+            _r("src/flask/ctx.py", "push", "self"),
+        ],
+        [
+            ("src/flask/cli.py", "click", "click", ""),
+            ("src/flask/cli.py", "echo", "click", "echo"),
+            ("examples/app.py", "Flask", "flask", "Flask"),
+            ("src/flask/__init__.py", "Flask", ".app", "Flask"),
+        ],
+    )
+    calls = {(r.file, r.qualifier, r.name): _resolved(table, r) for r in table.refs}
+    assert calls[("src/flask/cli.py", "click", "echo")] is None
+    assert calls[("src/flask/cli.py", "", "echo")] is None  # `from click import echo`
+    assert calls[("examples/app.py", "", "Flask")] == "src/flask/app.py:Flask"  # re-exported
+    assert calls[("tests/test_instance.py", "", "purge_module")] == "tests/conftest.py:purge_module"
+    assert calls[("src/flask/ctx.py", "self.items", "append")] is None  # a list's
+    assert calls[("src/flask/ctx.py", "self", "push")] == "src/flask/ctx.py:Stack.push"

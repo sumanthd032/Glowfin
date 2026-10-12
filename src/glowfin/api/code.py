@@ -10,6 +10,7 @@ without any LLM call.
 from __future__ import annotations
 
 import asyncio
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,9 +20,10 @@ from pydantic import BaseModel, Field
 from glowfin.api.deps import get_repo, get_state
 from glowfin.api.engine import AppState, LLMUnavailableError, check_statement
 from glowfin.ingestion.walker import detect_language
-from glowfin.retrieval.repomap import RepoMap
+from glowfin.retrieval.repomap import MapSymbol, RepoMap
 from glowfin.retrieval.router import is_test_path
 from glowfin.storage.paths import repomap_path
+from glowfin.storage.symbols import BUILTIN_MEMBERS
 from glowfin.utils.links import editor_url, forge_for, permalink
 
 if TYPE_CHECKING:
@@ -154,46 +156,101 @@ async def find_symbols(
 
 
 _SUGGEST_KINDS = {"class", "struct", "interface", "trait", "function", "method", "type"}
+_TYPE_KINDS = {"class", "struct", "interface", "trait", "type"}
+# Plumbing: everything uses it, so it ranks high, but it is rarely where a newcomer starts.
+_PLUMBING = frozenset(
+    {
+        "util", "utils", "helper", "helpers", "common", "compat", "typing", "logger", "logging",
+        "log", "paths", "constants", "consts", "errors", "testing", "testutil", "testutils",
+        "teststorage", "fixtures", "mock", "mocks", "fake", "fakes",
+    }
+)  # fmt: skip
+# Not the project's own code paths: samples, docs, build and maintenance scripts.
+_ASIDE = frozenset(
+    {"examples", "example", "docs", "doc", "scripts", "benchmarks", "bench", "hack", "vendor"}
+)
 
 
 def suggestions_from_map(repo_map: RepoMap, limit: int = 3) -> list[dict[str, str]]:
-    """Starter questions about the repo's most central definitions (no LLM)."""
-    out: list[dict[str, str]] = []
-    seen: set[str] = set()
+    """Starter questions about the code a newcomer should understand first (no LLM).
+
+    A candidate scores for how much other code uses it, how central its file is, how much there
+    is to it (a 1-line type alias or getter explains little), and for being a type (the
+    project's nouns). Plumbing (helpers, logging, paths) counts for less, and the picks come
+    from different files and, where possible, different folders.
+    """
+    scored: list[tuple[float, str, MapSymbol]] = []
+    rank = 0
     for entry in repo_map.files:
         if is_test_path(entry.path) or detect_language(entry.path, include_docs=False) is None:
             continue
-        symbols = sorted(entry.symbols, key=lambda s: -s.references)
-        for symbol in symbols:
-            name = symbol.name.rsplit(".", 1)[-1]
-            if (
-                symbol.kind not in _SUGGEST_KINDS
-                # Private, or inside something private (a helper nested in `_linked`).
-                or any(part.startswith("_") for part in symbol.name.split("."))
-                # A function nested in a function (methods are "method"): a local helper.
-                or (symbol.kind == "function" and "." in symbol.name)
-                or len(name) < 4
-                or name.lower() in seen
-                or symbol.references < 2
-            ):
-                continue
-            seen.add(name.lower())
-            question = (
-                f"How does the `{symbol.name}` {symbol.kind} work?"
-                if symbol.kind in {"class", "struct", "interface", "trait"}
-                else f"What does `{symbol.name}` do, and where is it used?"
-            )
-            out.append(
-                {
-                    "title": question,
-                    "detail": f"Used in {symbol.references} places · {entry.path}",
-                    "prompt": question,
-                }
-            )
-            break  # one per file, so the suggestions cover different parts of the code
-        if len(out) >= limit:
+        *folders, filename = entry.path.lower().split("/")
+        if _ASIDE.intersection(folders):
+            continue
+        plumbing = bool(_PLUMBING.intersection([*folders, filename.rsplit(".", 1)[0]]))
+        centrality = 1 / (1 + rank / 8)
+        rank += 1
+        for symbol in entry.symbols:
+            if _suggestible(symbol):
+                size = min(1.0, symbol.lines / 20) ** 0.5 if symbol.lines else 0.7
+                score = (
+                    math.log1p(symbol.references)
+                    * centrality
+                    * size
+                    * (1.5 if symbol.kind in _TYPE_KINDS else 1.0)
+                    * (0.35 if plumbing else 1.0)
+                    # Go's lowercase names are private to their package.
+                    * (0.5 if entry.path.endswith(".go") and symbol.name[:1].islower() else 1.0)
+                )
+                scored.append((score, entry.path, symbol))
+    picked: list[tuple[str, MapSymbol]] = []
+    while len(picked) < limit:
+        files = {path for path, _ in picked}
+        names = {s.name.rsplit(".", 1)[-1].lower() for _, s in picked}
+        folders = [_folder(path) for path, _ in picked]
+        options = [
+            # Each pick from the same folder makes another one from there less likely.
+            (score * 0.6 ** folders.count(_folder(path)), path, symbol)
+            for score, path, symbol in scored
+            if path not in files and symbol.name.rsplit(".", 1)[-1].lower() not in names
+        ]
+        if not options:
             break
-    return out
+        _, path, symbol = max(options, key=lambda option: option[0])
+        picked.append((path, symbol))
+    return [_suggestion(path, symbol) for path, symbol in picked]
+
+
+def _suggestible(symbol: MapSymbol) -> bool:
+    name = symbol.name.rsplit(".", 1)[-1]
+    return not (
+        symbol.kind not in _SUGGEST_KINDS
+        # Private, or inside something private (a helper nested in `_linked`).
+        or any(part.startswith("_") for part in symbol.name.split("."))
+        # A function nested in a function (methods are "method"): a local helper.
+        or (symbol.kind == "function" and "." in symbol.name)
+        or symbol.name.count(".") > 1  # a member of a nested class
+        or len(name) < 4
+        or name in BUILTIN_MEMBERS  # `Glob.as_ref`, `Node.getKey`: a standard interface
+        or symbol.references < 2
+    )
+
+
+def _folder(path: str) -> str:
+    return path.rsplit("/", 1)[0] if "/" in path else ""
+
+
+def _suggestion(path: str, symbol: MapSymbol) -> dict[str, str]:
+    question = (
+        f"How does the `{symbol.name}` {symbol.kind} work?"
+        if symbol.kind in _TYPE_KINDS
+        else f"What does `{symbol.name}` do, and where is it used?"
+    )
+    return {
+        "title": question,
+        "detail": f"Used in {symbol.references} places · {path}",
+        "prompt": question,
+    }
 
 
 @router.get("/{repo_id}/suggestions")

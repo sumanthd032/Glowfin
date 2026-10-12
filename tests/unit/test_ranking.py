@@ -58,3 +58,32 @@ def test_starter_questions_skip_private_and_nested_helpers() -> None:
     )
     titles = [s["title"] for s in suggestions_from_map(repo_map)]
     assert titles == ["How does the `Tour` class work?"]
+
+
+def test_starter_questions_prefer_the_projects_core_types_over_plumbing() -> None:
+    from glowfin.api.code import suggestions_from_map
+    from glowfin.retrieval.repomap import MapFile, MapSymbol, RepoMap
+
+    repo_map = RepoMap(
+        files=[
+            # Everything logs and reads config: central, but not where to start.
+            MapFile(
+                "src/app/utils/logger.py", 3.0, [MapSymbol("get_logger", "function", 1, "", 90, 8)]
+            ),
+            MapFile(
+                "src/app/internal/streams.py",
+                2.0,
+                [
+                    MapSymbol("Streams.Writer.length", "method", 9, "", 78, 3),  # nested member
+                    MapSymbol("Glob.as_ref", "method", 20, "", 60, 4),  # a standard trait
+                ],
+            ),
+            MapFile("src/app/engine.py", 1.0, [MapSymbol("Engine", "class", 5, "", 40, 300)]),
+            MapFile("src/app/routing.py", 0.9, [MapSymbol("Router", "class", 3, "", 25, 120)]),
+            MapFile("src/app/alias.py", 0.8, [MapSymbol("SeriesRef", "type", 3, "", 200, 1)]),
+            MapFile("examples/demo.py", 0.7, [MapSymbol("Demo", "class", 1, "", 50, 80)]),
+        ]
+    )
+    titles = [s["title"] for s in suggestions_from_map(repo_map)]
+    assert titles[:2] == ["How does the `Engine` class work?", "How does the `Router` class work?"]
+    assert not any("length" in t or "as_ref" in t or "Demo" in t for t in titles)

@@ -8,7 +8,9 @@ its in-memory form, used to:
 * resolve a call site to the definition it calls: in the same file first, then through the
   file's imports (Python modules, relative JS/TS paths, Go packages, Java classes), then a name
   defined exactly once in the repository. Ambiguous names (``get``, ``run``, ``parse``) are left
-  unresolved rather than linked to every function that happens to share the name;
+  unresolved rather than linked to every function that happens to share the name, and so are
+  calls on literals and standard-type methods (``value.length()``, ``entry.getKey()``) unless the
+  object is named after the class that defines them;
 * list a chunk's callees and callers (graph expansion at query time);
 * build the file dependency graph that ranks files for the repo map.
 """
@@ -16,6 +18,7 @@ its in-memory form, used to:
 from __future__ import annotations
 
 import posixpath
+import re
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Iterator
@@ -43,6 +46,56 @@ CREATE INDEX IF NOT EXISTS idx_imports_file ON imports(file);
 """
 
 _SELF_NAMES = frozenset({"self", "this", "cls", "super", "static", "Self"})
+# Methods the standard types of most languages have (strings, collections, streams, objects,
+# futures). A call like `value.length()` or `entry.getKey()` is almost always one of those, even
+# when the repository happens to define a single method of that name, so it is only linked when
+# the object it is called on is named after the class (`currentWrite.length()`).
+BUILTIN_MEMBERS = frozenset(
+    {
+        # strings
+        "length", "charAt", "substring", "indexOf", "lastIndexOf", "startsWith", "endsWith",
+        "startswith", "endswith", "toLowerCase", "toUpperCase", "lower", "upper", "strip",
+        "lstrip", "rstrip", "trim", "trimStart", "trimEnd", "split", "rsplit", "splitlines",
+        "join", "replace", "replaceAll", "format", "encode", "decode", "isEmpty", "isBlank",
+        "matches", "repeat", "padStart", "padEnd", "concat", "chars", "toCharArray", "getBytes",
+        "as_bytes", "as_str", "to_string", "to_owned", "equalsIgnoreCase", "compareTo",
+        "contains", "includes", "capitalize", "casefold", "isdigit", "isalpha", "isspace",
+        # objects and numbers
+        "equals", "hashCode", "toString", "getClass", "clone", "valueOf", "intValue",
+        "longValue", "doubleValue", "booleanValue", "toFixed", "toJSON", "getMessage",
+        "getCause", "printStackTrace", "Error", "String",
+        # collections and iterators
+        "size", "append", "extend", "insert", "push", "shift", "unshift", "slice", "splice",
+        "keys", "values", "items", "entries", "getKey", "getValue", "setValue", "containsKey",
+        "containsValue", "keySet", "entrySet", "putAll", "addAll", "removeAll", "retainAll",
+        "putIfAbsent", "getOrDefault", "computeIfAbsent", "toArray", "asList", "stream",
+        "iterator", "hasNext", "next", "forEach", "filter", "reduce", "find", "findIndex",
+        "some", "every", "sort", "sorted", "reverse", "count", "index", "update", "setdefault",
+        "copy", "first", "last", "peek", "poll", "offer", "delete", "flat", "flatMap", "fill",
+        "collect", "toList", "subList", "remove", "clear", "isPresent", "orElse", "ifPresent",
+        "unwrap", "expect", "is_some", "is_none", "is_empty", "iter", "into_iter",
+        # streams, files, futures, locks
+        "read", "write", "close", "flush", "readline", "readlines", "writelines", "seek",
+        "tell", "readLine", "print", "println", "printf", "then", "catch", "finally",
+        "wait", "notify", "notifyAll", "sleep", "interrupt", "Lock", "Unlock", "RLock",
+        "RUnlock", "Done", "Close", "Read", "Write", "Wait", "Load", "Store", "Reset",
+        # Rust standard traits
+        "as_ref", "as_mut", "borrow", "borrow_mut", "deref", "deref_mut", "default", "from_str",
+        "to_vec", "push_str", "unwrap_or", "unwrap_or_else", "map_err", "and_then", "ok_or",
+        "read_to_end", "read_to_string", "write_all", "write_str", "try_from", "try_into",
+        "partial_cmp", "hash", "drop", "strip_prefix", "strip_suffix", "starts_with", "ends_with",
+        "split_once", "to_lowercase", "to_uppercase", "open",
+    }
+)  # fmt: skip
+_TYPE_KINDS = frozenset({"class", "struct", "interface", "trait", "type", "enum"})
+_LITERAL_STARTS = ('"', "'", "`", "[", "{")
+# Languages where a bare call never reaches a method (it needs an object: Go's `len(x)` is not
+# `func (h *Head) len()`). Java and C++ call their own class's methods bare.
+_RECEIVER_FAMILIES = frozenset({"go", "python", "js", "rust"})
+# Languages whose bare calls reach only their own module's names, imported names and (Go) their
+# package's, and whose imports the parser records. Elsewhere (C, Rust, Java's inherited methods,
+# Ruby, PHP) a name defined once in the repository is still followed.
+_IMPORT_FAMILIES = frozenset({"go", "python", "js"})
 _JS_EXTENSIONS = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".mts", ".cjs", ".cts")
 # Callers scanned per name; a name referenced more often than this is too generic to follow.
 _MAX_CALLER_REFS = 300
@@ -180,7 +233,15 @@ class SymbolTable:
         self._dirs: dict[str, list[str]] = defaultdict(list)
         for f in self.files:
             self._dirs[posixpath.dirname(f)].append(f)
+        # Every directory name and file stem: the packages an import can name.
+        self._package_names: set[str] = set()
+        for f in self.files:
+            *folders, name = f.split("/")
+            self._package_names.update(folders)
+            self._package_names.add(posixpath.splitext(name)[0])
         self._module_cache: dict[tuple[str, str], list[str]] = {}
+        self._imported_cache: dict[tuple[str, str, str], set[str] | None] = {}
+        self._go_module_roots: list[str] | None = None
         self._file_edges: Counter[tuple[str, str]] | None = None
 
     # --- lookups --------------------------------------------------------------------------------
@@ -238,19 +299,36 @@ class SymbolTable:
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
-        if root in _SELF_NAMES:
+        if ref.qualifier in _SELF_NAMES:  # `self.run()`; not `self.items.append()`
             same = [d for d in candidates if d.file == ref.file]
             return same[0] if len(same) == 1 else None
         imported = self.imports.get(ref.file, {})
         if ref.qualifier:
             if root in imported:
-                module, _ = imported[root]
-                files = set(self.module_files(module, ref.file))
+                files = self.imported_files(*imported[root], ref.file)
+                if files is None:
+                    return None  # `time.Duration`, `Arrays.asList`: another project's code
                 found = [d for d in candidates if d.file in files]
                 if len(found) == 1:
                     return found[0]
-            # A method called on some object: only follow a name defined exactly once.
-            return candidates[0] if len(candidates) == 1 and len(ref.name) >= 4 else None
+            # A method called on some object: only follow a name defined exactly once, never
+            # from a literal (`"1".repeat(3)`), and a standard-type method name only when the
+            # object is named after the class.
+            if (
+                len(candidates) != 1
+                or len(ref.name) < 4
+                or ref.qualifier.startswith(_LITERAL_STARTS)
+                or ref.qualifier[:1].isdigit()
+            ):
+                return None
+            target = candidates[0]
+            if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
+                return None
+            return target
+        family = _language_family(ref.file)
+        receiver = family in _RECEIVER_FAMILIES
+        if receiver:
+            candidates = [d for d in candidates if d.kind != "method"]
         same_file = [d for d in candidates if d.file == ref.file]
         if len(same_file) == 1:
             return same_file[0]
@@ -259,21 +337,109 @@ class SymbolTable:
             return top[0] if len(top) == 1 else None
         if ref.name in imported:
             module, original = imported[ref.name]
-            files = set(self.module_files(module, ref.file))
+            files = self.imported_files(module, original, ref.file)
+            if files is None:
+                return None  # `from click import echo`: not this repository's `echo`
             wanted = original if original and original != "default" else ref.name
-            found = [
+            named = [
                 d
                 for d in _same_language(self.by_name.get(wanted, candidates), ref.file)
-                if d.file in files
+                if not (receiver and d.kind == "method")
             ]
+            found = [d for d in named if d.file in files]
+            if not found:  # re-exported: `from .app import Flask` in `flask/__init__.py`
+                for file in files:
+                    if wanted in self.imports.get(file, {}):
+                        again = self.imported_files(*self.imports[file][wanted], file) or set()
+                        found += [d for d in named if d.file in again]
             if found:
                 return found[0]
+            if files and len(named) == 1:
+                return named[0]  # this repository's module says so, and only one is defined
+        if family == "python":  # pytest fixtures: a conftest.py in this folder or above
+            shared = [
+                d
+                for d in candidates
+                if posixpath.basename(d.file) == "conftest.py"
+                and ref.file.startswith(posixpath.dirname(d.file) + "/" if "/" in d.file else "")
+            ]
+            return shared[0] if len(shared) == 1 else None
+        if family == "js":
+            return None  # other modules' code is named through imports
         same_dir = [
             d for d in candidates if posixpath.dirname(d.file) == posixpath.dirname(ref.file)
         ]
         if len(same_dir) == 1:
             return same_dir[0]  # Go and C: same package / same directory
+        if family == "go":
+            return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
+
+    def imported_files(self, module: str, original: str, from_file: str) -> set[str] | None:
+        """Files a name imported in ``from_file`` comes from.
+
+        A class or submodule has its own file (Java's ``com.google.gson.Gson``, Python's
+        ``from flask import json``); else the name is in its module's files. Empty when the
+        import is the repository's but can't be placed, ``None`` when it is another project's:
+        the standard library or a dependency.
+        """
+        key = (module, original, from_file if module.startswith(".") else "")
+        if key in self._imported_cache:
+            return self._imported_cache[key]
+        found: set[str] | None = None
+        if not self._outside(module, from_file):
+            own: list[str] = []
+            if original and original != "default" and "/" not in module:
+                submodule = module + original if module.endswith(".") else f"{module}.{original}"
+                own = self.module_files(submodule, from_file)
+            found = set(own or self.module_files(module, from_file))
+        self._imported_cache[key] = found
+        return found
+
+    def _outside(self, module: str, from_file: str) -> bool:
+        """Whether an import names another project's code: a Python, Java or JS/TS package the
+        repository doesn't contain, or a Go path outside the repository's own modules."""
+        family = _language_family(from_file)
+        if module.startswith(".") or family not in {"go", "python", "jvm", "js"}:
+            return False
+        if family == "go":
+            roots = self._go_roots()
+            if roots:
+                return not any(module.startswith(root) for root in roots)
+            return "." not in module.split("/", 1)[0]  # the standard library: `fmt`, `net/http`
+        if family == "jvm":  # the package's folder; `common.TestTypes` is a class in `common`
+            parts = module.split(".")
+            while len(parts) > 1 and parts[-1][:1].isupper():
+                parts.pop()
+            package = "/".join(parts)
+            return not any(d == package or d.endswith("/" + package) for d in self._dirs)
+        if family == "js":
+            parts = module.split("/")
+            name = parts[1] if module.startswith("@") and len(parts) > 1 else parts[0]
+        else:
+            name = module.split(".", 1)[0]
+        return name not in self._package_names
+
+    def _go_roots(self) -> list[str]:
+        """This repository's Go module paths, learned from its imports: the prefix that most
+        import paths share before a directory of the repository (`github.com/org/repo/`)."""
+        if self._go_module_roots is None:
+            votes: dict[str, set[str]] = defaultdict(set)
+            for file, bound in self.imports.items():
+                if _language_family(file) != "go":
+                    continue
+                for module, _ in bound.values():
+                    segments = module.split("/")
+                    for size in range(len(segments) - 1, 0, -1):
+                        suffix = "/".join(segments[-size:])
+                        if suffix in self._dirs:
+                            votes["/".join(segments[:-size]) + "/"].add(suffix)
+                            break
+            best = max((len(dirs) for dirs in votes.values()), default=0)
+            self._go_module_roots = [
+                root for root, dirs in votes.items() if len(dirs) >= max(2, best // 5)
+            ]
+        return self._go_module_roots
 
     def module_files(self, module: str, from_file: str) -> list[str]:
         """Files in this repository that an import of ``module`` from ``from_file`` refers to."""
@@ -332,20 +498,43 @@ class SymbolTable:
             if target is not None and target.file != ref.file:
                 edges[(ref.file, target.file)] += 1
         for file, bound in self.imports.items():
-            for module, _ in bound.values():
-                for target_file in self.module_files(module, file):
+            for module, original in bound.values():
+                for target_file in self.imported_files(module, original, file) or ():
                     if target_file != file:
                         edges[(file, target_file)] += 1
         return edges
 
     def incoming(self) -> Counter[tuple[str, int]]:
-        """How many resolved call sites in other files point at each definition."""
+        """How many places in other files use each definition: resolved calls and, for a type,
+        lines that call it, its methods (`head.Appender()`) or through it
+        (`SearcherBuilder::new()`, `TypeToken.get(...)`)."""
         counts: Counter[tuple[str, int]] = Counter()
+        type_lines: dict[tuple[str, int], set[tuple[str, int]]] = defaultdict(set)
         for ref in self.refs:
             target = self.resolve(ref)
             if target is not None and target.file != ref.file:
                 counts[(target.file, target.start)] += 1
+                if target.parent:
+                    owner = self._type_named(target.parent.rsplit(".", 1)[-1], target.file)
+                    if owner is not None and owner.file != ref.file:
+                        type_lines[(owner.file, owner.start)].add((ref.file, ref.line))
+                if target.kind in _TYPE_KINDS:
+                    type_lines[(target.file, target.start)].add((ref.file, ref.line))
+            if ref.qualifier and ref.qualifier[:1].isupper():
+                owner = self._type_named(ref.qualifier.split(".", 1)[0].split("(", 1)[0], ref.file)
+                if owner is not None and owner.file != ref.file:
+                    type_lines[(owner.file, owner.start)].add((ref.file, ref.line))
+        for key, lines in type_lines.items():
+            counts[key] = len(lines)  # one per line: `new Builder().add()` uses Builder once
         return counts
+
+    def _type_named(self, name: str, from_file: str) -> DefRow | None:
+        types = [
+            d
+            for d in _same_language(self.by_name.get(name, []), from_file)
+            if d.kind in _TYPE_KINDS
+        ]
+        return types[0] if len(types) == 1 else None
 
 
 def _segment_match(path: str, dotted: str) -> bool:
@@ -371,6 +560,23 @@ _LANGUAGE_FAMILIES = {
     ".swift": "swift",
     ".sql": "sql",
 }
+
+
+def _named_after(qualifier: str, parent: str) -> bool:
+    """Whether the object in ``qualifier`` is named after the class ``parent``: `currentWrite`,
+    `new CurrentWrite()` or `self.currentWrite` for `CurrentWrite`; `map` for `LinkedTreeMap`."""
+    owner = parent.rsplit(".", 1)[-1].lower()
+    if not owner:
+        return False
+    # Qualifiers are stored without spaces: `new CurrentWrite()` is `newCurrentWrite()`.
+    words = {
+        re.sub(r"^new(?=[A-Z])", "", word).lower()
+        for word in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", qualifier)
+        if word not in _SELF_NAMES
+    }
+    camel = re.findall(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z])", parent.rsplit(".", 1)[-1])
+    tail = camel[-1].lower() if camel else ""
+    return any(owner in word or (len(word) >= 3 and word == tail) for word in words)
 
 
 def _language_family(path: str) -> str | None:

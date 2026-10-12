@@ -60,7 +60,8 @@ def test_go_doc_comment_and_methods(parser: TreeSitterParser) -> None:
     route = defs["handleRoute"]
     assert "processes a single route" in route.docstring  # type: ignore[attr-defined]
     assert route.signature.startswith("func handleRoute(path string)")  # type: ignore[attr-defined]
-    assert defs["Start"].kind == "method"  # type: ignore[attr-defined]
+    # A method is named after the type it is declared on, as in other languages.
+    assert defs["Server.Start"].kind == "method"  # type: ignore[attr-defined]
     assert defs["Server"].kind == "type"  # type: ignore[attr-defined]
 
 

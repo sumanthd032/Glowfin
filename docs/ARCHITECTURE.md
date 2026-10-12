@@ -213,14 +213,30 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
 ### symbols.py: Symbol table (SQLite)
 - Per file: definitions (with the chunk holding each), call sites and imports
 - Loaded into memory as a `SymbolTable`, which resolves a call to its definition: same file
-  first, then through the file's imports (Python modules, relative JS/TS paths, Go packages, Java
-  classes), then a name defined exactly once in the repository. Ambiguous names (`get`, `run`)
-  stay unresolved instead of linking to every function that shares the name
+  first, then through the file's imports (Python modules and re-exports, relative JS/TS paths,
+  Go packages, Java classes), then a name defined exactly once in the repository. It follows
+  each language's rules, so a link is left out rather than guessed:
+  - ambiguous names (`get`, `run`) stay unresolved instead of linking to every function that
+    shares the name;
+  - an import of another project's code (Go's standard library or another module, a Python,
+    Java or JS package the repository doesn't contain) never resolves to a definition here;
+    the repository's Go module paths are learned from its own imports;
+  - a bare call never reaches a method in Go, Python, JS/TS or Rust (Go's `len(x)` is not a
+    `len` method), and in Python and JS/TS it reaches other files only through imports (and
+    pytest's `conftest.py`);
+  - calls on literals, and methods every standard type has (`value.length()`,
+    `entry.getKey()`, `x.as_ref()`), link only when the object is named after the class
+- Go methods are named after their receiver type (`Command.AddCommand`), as other languages'
+  methods are after their class
 - Powers the exact-symbol search channel, graph neighbours, citation labels and the repo map
 
 ### repomap.json: Repo map
 - Files ranked with PageRank over the dependency graph from the symbol table (tests and examples
   count less), each with its most-referenced definitions, rendered in about 1,000 tokens
+- A type's uses count the lines that call it, its methods or through it
+  (`SearcherBuilder::new()`); its size includes Rust `impl` blocks
+- The app's starting points come from it: substantial, widely used definitions in central files,
+  types first, helpers and logging discounted, spread across folders
 - Rebuilt after every (re-)index
 
 ### metadata.py: SQLite
