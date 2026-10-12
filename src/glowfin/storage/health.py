@@ -10,7 +10,7 @@ import shlex
 from typing import TYPE_CHECKING
 
 from glowfin.models import embedder_fingerprint
-from glowfin.storage.metadata import INDEX_FORMAT_VERSION
+from glowfin.storage.metadata import INDEX_FORMAT_VERSION, OLDEST_SERVED_FORMAT
 
 if TYPE_CHECKING:
     from glowfin.config import Config
@@ -31,7 +31,7 @@ def index_problem(config: Config, repo: RepoRecord) -> str | None:
             f"{repo.name} was indexed by a newer Glowfin release. Upgrade Glowfin, or rebuild "
             f"it with: {command}"
         )
-    if repo.index_version < INDEX_FORMAT_VERSION and repo.status == "ready":
+    if repo.index_version < OLDEST_SERVED_FORMAT and repo.status == "ready":
         return (
             f"{repo.name} was indexed by an older Glowfin release, before search was upgraded. "
             f"{rebuild}"

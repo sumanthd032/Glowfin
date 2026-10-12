@@ -21,7 +21,7 @@ import { ConfirmDialog } from "../components/ui/Dialog";
 import { Menu } from "../components/ui/Menu";
 import { useDeleteRepo, useRepos } from "../hooks/useRepos";
 import { api } from "../lib/api";
-import { indexPercent, shortSha } from "../lib/repos";
+import { indexPercent, meaningSearch, shortSha } from "../lib/repos";
 import type { Repo } from "../lib/types";
 import { cn, formatEta, relativeTime } from "../lib/utils";
 import { useShell } from "../state/shell";
@@ -35,7 +35,11 @@ function RepoRow({ repo }: { repo: Repo }) {
     mutationFn: () => api.reindexRepo(repo.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["repos"] }),
   });
-  const busy = repo.status === "indexing" || repo.status === "pending";
+  const meaning = meaningSearch(repo);
+  const busy =
+    repo.status === "indexing" ||
+    repo.status === "pending" ||
+    meaning?.running === true;
   const percent = indexPercent(repo);
   const eta = formatEta(repo.progress?.eta_seconds);
   const sha = shortSha(repo);
@@ -108,7 +112,14 @@ function RepoRow({ repo }: { repo: Repo }) {
         </div>
       </div>
 
-      {busy && (
+      {meaning && (
+        <p className="text-[13px] text-text-secondary" role="status">
+          {meaning.running
+            ? `Ready to ask. Adding search by meaning: ${meaning.percent}%${eta ? ` · ${eta}` : ""}`
+            : `Ready to ask. Search by meaning covers ${meaning.percent}%; index again to finish it.`}
+        </p>
+      )}
+      {busy && !meaning && (
         <div role="status" aria-live="polite">
           <div className="mb-1.5 flex justify-between gap-3 text-[13px]">
             <span className="truncate text-text-soft">

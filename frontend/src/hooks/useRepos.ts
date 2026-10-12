@@ -1,5 +1,6 @@
 // react-query hooks for repository data. The list auto-refetches while any repo is mid-index so
-// the UI reflects indexing → ready transitions without a manual reload.
+// the UI reflects indexing → ready transitions without a manual reload, and, less often, while a
+// ready repo is still being embedded.
 
 import {
   useMutation,
@@ -9,21 +10,24 @@ import {
 } from "@tanstack/react-query";
 
 import { api } from "../lib/api";
+import { isIndexing } from "../lib/repos";
 import type { AddRepoRequest, Repo } from "../lib/types";
 
 const REPOS_KEY = ["repos"] as const;
 
-function anyIndexing(repos: Repo[] | undefined): boolean {
-  return (repos ?? []).some(
-    (r) => r.status === "pending" || r.status === "indexing",
-  );
+/** How often to refresh: quickly while a repo is being indexed, slowly while one is only being
+ * embedded (it can be used meanwhile), not at all otherwise. */
+function refreshEvery(repos: Repo[]): number | false {
+  if (repos.some((r) => r.status === "pending" || r.status === "indexing"))
+    return 1500;
+  return repos.some(isIndexing) ? 5000 : false;
 }
 
 export function useRepos(): UseQueryResult<Repo[]> {
   return useQuery({
     queryKey: REPOS_KEY,
     queryFn: api.listRepos,
-    refetchInterval: (query) => (anyIndexing(query.state.data) ? 1500 : false),
+    refetchInterval: (query) => refreshEvery(query.state.data ?? []),
   });
 }
 
@@ -32,10 +36,8 @@ export function useRepo(id: string | undefined): UseQueryResult<Repo> {
     queryKey: ["repo", id],
     queryFn: () => api.getRepo(id as string),
     enabled: Boolean(id),
-    refetchInterval: (query) => {
-      const status = query.state.data?.status;
-      return status === "pending" || status === "indexing" ? 1500 : false;
-    },
+    refetchInterval: (query) =>
+      query.state.data ? refreshEvery([query.state.data]) : false,
   });
 }
 

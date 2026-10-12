@@ -40,10 +40,24 @@ if TYPE_CHECKING:
 _STAGES = {
     "scan": "Scanning files",
     "parse": "Reading code",
-    "embed": "Embedding",
     "store": "Writing index",
+    "ready": "Embedding",
+    "embed": "Embedding",
     "done": "Done",
 }
+# Below this many sections to embed, the run ends too soon to point out it is searchable early.
+_EARLY_NOTICE_SECTIONS = 300
+
+
+def meaning_coverage(record: RepoRecord) -> str | None:
+    """How much of a ready repo can be searched by meaning, while embedding is unfinished."""
+    if record.status != "ready" or record.vectors_pending <= 0 or not record.num_chunks:
+        return None
+    done = max(record.num_chunks - record.vectors_pending, 0)
+    return (
+        f"search by meaning covers {done:,} of {record.num_chunks:,} sections "
+        f"({done * 100 // record.num_chunks}%)"
+    )
 
 
 def _fail(message: str, code: int = 1) -> typer.Exit:
@@ -125,7 +139,24 @@ def index_target(
         name = name or f"{Path(source).name}@{ref}"
         source, repo_id = str(snapshot), None
 
-    result = _run_pipeline(state, source, repo_id, name, full, out)
+    from glowfin.storage.pipeline import IndexBusyError
+
+    try:
+        result = _run_pipeline(state, source, repo_id, name, full, out)
+    except IndexBusyError as exc:
+        raise _fail(str(exc)) from None
+    except KeyboardInterrupt:
+        record = state.metadata.find_repo_by_source(str(Path(source).resolve()))
+        if record is not None and record.status == "ready":
+            coverage = meaning_coverage(record)
+            again = f"glowfin index {escape(shlex.quote(record.name))}"
+            out.print(
+                f"[yellow]Stopped.[/yellow] {escape(record.name)} can be asked about"
+                + (f"; {coverage}. Finish with: {again}" if coverage else ".")
+            )
+        else:
+            out.print("[yellow]Stopped before the index was updated.[/yellow]")
+        raise typer.Exit(130) from None
     if result.full_rebuild:
         what = f"built from scratch, {result.embedded_chunks:,} sections embedded"
     elif result.changed_files or result.removed_files:
@@ -133,6 +164,8 @@ def index_target(
             f"{result.changed_files} changed and {result.removed_files} removed files updated, "
             f"{result.embedded_chunks:,} sections embedded"
         )
+    elif result.embedded_chunks:
+        what = f"finished embedding the last {result.embedded_chunks:,} sections"
     else:
         what = "already up to date"
     out.print(
@@ -173,6 +206,13 @@ def _run_pipeline(
         task = bar.add_task(_STAGES["scan"], total=None)
 
         def on_progress(event: IndexProgress) -> None:
+            if event.stage == "ready" and event.total >= _EARLY_NOTICE_SECTIONS:
+                label = name or Path(source).name
+                bar.console.print(
+                    f"[green]✓[/green] {escape(label)} can be asked about now, by words and "
+                    f"names. Adding search by meaning to {event.total:,} sections: Ctrl-C stops "
+                    "it, and indexing again picks up where it stopped."
+                )
             bar.update(
                 task,
                 description=_STAGES.get(event.stage, event.stage),
@@ -243,6 +283,9 @@ def _state_label(config: Config, record: RepoRecord) -> str:
         return "[yellow]folder missing[/yellow]"
     if index_problem(config, record):
         return "[yellow]needs rebuild[/yellow]"
+    if meaning_coverage(record):
+        done = record.num_chunks - record.vectors_pending
+        return f"[green]ready[/green] [dim](meaning {done * 100 // record.num_chunks}%)[/dim]"
     return "[green]ready[/green]"
 
 
@@ -359,6 +402,12 @@ def status(
     grid.add_row(
         "Contents", f"{record.num_files:,} files, {record.num_chunks:,} sections ({languages})"
     )
+    coverage = meaning_coverage(record)
+    if coverage:
+        grid.add_row(
+            "Search",
+            f"by words and names; {coverage}. Finish with: glowfin index {escape(name)}",
+        )
     if record.status == "error" and record.error:
         grid.add_row("Last error", f"[red]{escape(record.error)}[/red]")
     if info["problem"]:

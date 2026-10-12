@@ -8,6 +8,8 @@ routers under ``/api`` plus, when present, the built React frontend served as st
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -41,7 +43,15 @@ def create_app(
     """
     config = config or get_config()
     state = state or build_state(config)
-    app = FastAPI(title="Glowfin", version=__version__)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        # Closing: embedding runs in a worker thread that would otherwise keep the process
+        # alive until it ends. Stopped runs resume on the next index.
+        await state.stop_indexing(timeout=30)
+
+    app = FastAPI(title="Glowfin", version=__version__, lifespan=lifespan)
     app.state.engine = state
 
     extra_hosts = set(config.server.allowed_hosts)

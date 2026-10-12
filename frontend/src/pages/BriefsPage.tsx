@@ -38,6 +38,7 @@ import type { CodeSpan } from "../components/code/CodePanel";
 import { GlowfinMark } from "../components/GlowfinMark";
 import { ConfirmDialog } from "../components/ui/Dialog";
 import { Menu } from "../components/ui/Menu";
+import { MeaningSearchNotice } from "../components/repos/MeaningSearchNotice";
 import {
   useConversation,
   useDeleteConversation,
@@ -868,6 +869,7 @@ function Briefs({ repoId }: { repoId: string }) {
         activeId={conversationId ?? null}
         pendingTitle={pendingTitle}
       />
+      <MeaningSearchNotice repo={repo} />
       {conversationId || live ? (
         <BriefView
           key={conversationId ?? live?.id}

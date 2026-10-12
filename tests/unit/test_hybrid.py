@@ -75,6 +75,9 @@ class FakeStore:
     def get_by_ids(self, ids: list[str]) -> list[IndexChunk]:
         return [self.by_id[i] for i in ids if i in self.by_id]
 
+    def has_vectors(self) -> bool:
+        return bool(self.dense)
+
 
 class FakeEmbedder:
     def __init__(self) -> None:
@@ -135,6 +138,14 @@ async def test_retrieve_without_llm_embeds_raw_query() -> None:
     retriever, embedder = _retriever(FakeStore([make_chunk("a")]))
     await retriever.retrieve("how does auth work")
     assert embedder.seen == ["how does auth work"]
+
+
+async def test_before_any_vector_the_question_is_not_embedded() -> None:
+    store = FakeStore([], keyword=[make_chunk("a")])
+    retriever, embedder = _retriever(store)
+    found = await retriever.retrieve("how does auth work")
+    assert [c.chunk_id for c in found] == ["a"]
+    assert embedder.seen == [] and store.where == []
 
 
 async def test_retrieve_with_llm_expands_query_via_hyde() -> None:

@@ -34,8 +34,9 @@ DEFAULT_DIMENSION = 768
 # batch_size * max_length**2. With the 1024-token cap set in glowfin.models.registry,
 # batch_size=8 keeps the forward pass well under a few GB on CPU.
 _BATCH_SIZE = 8
-# Texts encoded between progress reports (sorted by length, so each slice pads little).
-_PROGRESS_SLICE = 64
+# Texts encoded between progress reports (sorted by length, so each slice pads little). Small
+# enough that a run asked to stop ends within seconds.
+_PROGRESS_SLICE = 32
 
 
 class _EncoderModel(Protocol):

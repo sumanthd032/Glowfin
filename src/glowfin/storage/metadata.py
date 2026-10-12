@@ -25,10 +25,13 @@ from glowfin.storage.paths import metadata_db_path
 RepoStatus = Literal["pending", "indexing", "ready", "error"]
 MessageRole = Literal["user", "assistant"]
 
-# Bump when the on-disk index layout changes; indexes built with an older format need a rebuild.
+# Bump when the on-disk index layout changes. The next ``glowfin index`` rebuilds an index of an
+# older format; until then it serves questions if its format is at least OLDEST_SERVED_FORMAT.
 # 2: syntax-tree chunks with context headers, docs/config files, full-text index in LanceDB,
 #    symbol table instead of the call graph and BM25 pickle.
-INDEX_FORMAT_VERSION = 2
+# 3: vectors in their own table, filled after the chunks are searchable.
+INDEX_FORMAT_VERSION = 3
+OLDEST_SERVED_FORMAT = 2
 # Saved drift reports kept per repository (older ones are pruned).
 _DRIFT_REPORTS_KEPT = 20
 
@@ -125,6 +128,10 @@ _MIGRATIONS: tuple[str, ...] = (
         FOREIGN KEY (repo_id) REFERENCES repos(id) ON DELETE CASCADE
     );
     """,
+    # 5: chunks still waiting for a vector (searchable by words and names, not yet by meaning).
+    """
+    ALTER TABLE repos ADD COLUMN vectors_pending INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 
@@ -148,6 +155,7 @@ class RepoRecord:
     index_version: int = 0
     embedder: str | None = None
     index_settings: str | None = None
+    vectors_pending: int = 0  # chunks not yet searchable by meaning
 
 
 @dataclass
@@ -287,6 +295,11 @@ class MetadataStore:
                 "WHERE id=?",
                 (INDEX_FORMAT_VERSION, embedder, settings, _now(), repo_id),
             )
+
+    def set_vectors_pending(self, repo_id: str, pending: int) -> None:
+        """Record how many chunks still wait for a vector (0: search by meaning is complete)."""
+        with self._connect() as conn:
+            conn.execute("UPDATE repos SET vectors_pending=? WHERE id=?", (pending, repo_id))
 
     def get_repo(self, repo_id: str) -> RepoRecord | None:
         with self._connect() as conn:
@@ -607,6 +620,7 @@ class MetadataStore:
             index_version=row["index_version"],
             embedder=row["embedder"],
             index_settings=row["index_settings"],
+            vectors_pending=row["vectors_pending"],
         )
 
     @staticmethod

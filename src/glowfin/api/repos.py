@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 import uuid
 from dataclasses import asdict
 from pathlib import Path
@@ -56,8 +57,8 @@ def repo_dict(state: AppState, record: RepoRecord) -> dict[str, Any]:
     forge = forge_for(str(Path(record.source).resolve())) if record.source else None
     data["web_url"] = forge.web_url if forge else None
     data["forge"] = forge.kind if forge else None
-    busy = record.status in ("pending", "indexing")
-    data["progress"] = state.index_progress.get(record.id) if busy else None
+    # Also while a ready repo is still being embedded (stage "embed").
+    data["progress"] = state.index_progress.get(record.id)
     return data
 
 
@@ -89,9 +90,23 @@ async def _resolve_source(state: AppState, req: AddRepoRequest, repo_id: str) ->
     return str(target), req.name or repo_name_from_url(req.url)
 
 
-async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> None:
-    """Background task: run the indexing pipeline, publishing progress to the repo's queue."""
-    queue = state.index_queues.setdefault(repo_id, asyncio.Queue())
+def _start_index(state: AppState, repo_id: str, source: str, name: str) -> None:
+    """Index in the background (one job per repo), publishing progress to the repo's queue."""
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    state.index_queues[repo_id] = queue
+    stop = threading.Event()
+    task = asyncio.create_task(_run_index(state, repo_id, source, name, queue, stop))
+    state.index_jobs[repo_id] = (task, stop)
+
+
+async def _run_index(
+    state: AppState,
+    repo_id: str,
+    source: str,
+    name: str,
+    queue: asyncio.Queue[dict[str, Any]],
+    stop: threading.Event,
+) -> None:
     loop = asyncio.get_running_loop()
 
     def on_progress(event: IndexProgress) -> None:
@@ -100,12 +115,16 @@ async def _run_index(state: AppState, repo_id: str, source: str, name: str) -> N
         loop.call_soon_threadsafe(queue.put_nowait, data)
 
     try:
-        await asyncio.to_thread(state.pipeline.index, source, repo_id, name, on_progress)
+        await asyncio.to_thread(state.pipeline.index, source, repo_id, name, on_progress, stop=stop)
         await queue.put({"stage": "done", "message": "Indexing complete"})
     except Exception as exc:  # noqa: BLE001 - already logged + marked errored by pipeline.index()
         await queue.put({"stage": "error", "message": str(exc)})
     finally:
         state.index_progress.pop(repo_id, None)
+        if state.index_queues.get(repo_id) is queue:
+            del state.index_queues[repo_id]
+        if state.index_jobs.get(repo_id, (None, None))[1] is stop:
+            del state.index_jobs[repo_id]
 
 
 @router.post("", status_code=status.HTTP_201_CREATED)
@@ -120,9 +139,10 @@ async def add_repo(req: AddRepoRequest, state: AppState = Depends(get_state)) ->
     existing = state.metadata.find_repo_by_source(source) if req.path else None
     if existing is not None:
         repo_id, name = existing.id, req.name or existing.name
+    if repo_id in state.index_jobs:
+        raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
     record = state.metadata.upsert_repo(repo_id, name, source, status="pending")
-    state.index_queues[repo_id] = asyncio.Queue()
-    asyncio.create_task(_run_index(state, repo_id, source, name))  # noqa: RUF006
+    _start_index(state, repo_id, source, name)
     return repo_dict(state, record)
 
 
@@ -143,13 +163,12 @@ async def reindex_repo(
     repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
 ) -> dict[str, Any]:
     """Index the repository again (only files that changed are re-read)."""
-    if repo.status in ("pending", "indexing"):
+    if repo.id in state.index_jobs or repo.status in ("pending", "indexing"):
         raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
     if not Path(repo.source).is_dir():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{repo.source} no longer exists")
     record = state.metadata.upsert_repo(repo.id, repo.name, repo.source, status="pending")
-    state.index_queues[repo.id] = asyncio.Queue()
-    asyncio.create_task(_run_index(state, repo.id, repo.source, repo.name))  # noqa: RUF006
+    _start_index(state, repo.id, repo.source, repo.name)
     return repo_dict(state, record)
 
 
@@ -157,6 +176,7 @@ async def reindex_repo(
 async def delete_repo(
     repo: RepoRecord = Depends(get_repo), state: AppState = Depends(get_state)
 ) -> None:
+    await state.stop_indexing(repo.id)  # its files can't be removed while they are written
     state.index_queues.pop(repo.id, None)
     await asyncio.to_thread(remove_repo, state.metadata, state.data_dir, repo)
 

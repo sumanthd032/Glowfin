@@ -48,10 +48,12 @@ glowfin config set-key anthropic
 glowfin index ./path/to/repo
 ```
 
-This walks the repo (code plus docs and config files), parses it with tree-sitter, embeds the
-chunks, and builds the full-text index, symbol table and repo map under `~/.glowfin/`. Run it
-again after editing code: only the files that changed are processed (`--full` rebuilds
-everything). `glowfin index https://github.com/owner/repo` clones a repository first; indexing
+This walks the repo (code plus docs and config files), parses it with tree-sitter, builds the
+full-text index, symbol table and repo map under `~/.glowfin/`, and embeds the chunks for search
+by meaning. On a large repository you can start asking as soon as the text is indexed (seconds);
+embedding goes on meanwhile, code first, and `glowfin status` shows how far it has got. Ctrl-C
+stops it safely and the next `glowfin index` picks up where it stopped. Run it again after
+editing code: only the files that changed are processed (`--full` rebuilds everything). `glowfin index https://github.com/owner/repo` clones a repository first; indexing
 the same URL again pulls the latest commits.
 
 Every command finds its repository from the current folder, or from `--repo` (or a positional

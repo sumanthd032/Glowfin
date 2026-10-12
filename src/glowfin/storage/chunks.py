@@ -1,16 +1,22 @@
-"""LanceDB chunk store: vectors and full-text search in one embedded table per repository.
+"""LanceDB chunk store: full-text search and vectors, embedded, per repository.
 
-:class:`ChunkStore` keeps every :class:`~glowfin.ingestion.chunker.IndexChunk` with its embedding
-and two search-text columns:
+:class:`ChunkStore` keeps two tables:
 
-* ``keywords``: the chunk's header and body as identifier-aware tokens (see
-  :mod:`glowfin.ingestion.keywords`), searched with BM25;
-* ``names``: the tokens of its path and symbol names, searched alongside with a boost, so a
-  question naming a function ranks that function's definition above its call sites.
+* ``chunks``: every :class:`~glowfin.ingestion.chunker.IndexChunk` with two search-text columns,
+  ``keywords`` (the chunk's header and body as identifier-aware tokens, see
+  :mod:`glowfin.ingestion.keywords`, searched with BM25) and ``names`` (the tokens of its path
+  and symbol names, searched alongside with a boost, so a question naming a function ranks that
+  function's definition above its call sites);
+* ``vectors``: each chunk's embedding, by chunk id.
 
-Both use LanceDB's native full-text index, which updates incrementally: re-indexing deletes the
-rows of changed files and appends their new chunks, and rows not yet folded into the index are
-still searched. There is no separate keyword index file to rebuild or load.
+Keeping the vectors apart lets a repository be searched by words and names as soon as its chunks
+are stored, while embedding (the slow part of indexing) fills ``vectors`` in batches afterwards;
+search by meaning covers whatever is embedded so far, and an interrupted run resumes with the
+chunks that have no vector yet (:meth:`ChunkStore.missing_vectors`). Indexes from before the split
+(format 2) keep their vectors in a ``vector`` column of ``chunks`` and are still searched.
+
+Both tables update incrementally: re-indexing deletes the rows of changed files and appends their
+new rows, and rows not yet folded into the full-text index are still searched.
 """
 
 from __future__ import annotations
@@ -35,6 +41,7 @@ if TYPE_CHECKING:
 logger = get_logger("storage.chunks")
 
 _TABLE = "chunks"
+_VECTORS = "vectors"
 _CHUNK_FIELDS = [f.name for f in fields(IndexChunk)]
 # Boost on symbol/path names relative to the chunk text in keyword search.
 NAME_BOOST = 2.0
@@ -57,18 +64,22 @@ class ChunkStore:
         self.path = lancedb_path(data_dir, repo_id)
         self.path.mkdir(parents=True, exist_ok=True)
         self.table_name = table_name
+        self.vectors_name = f"{_VECTORS}_{table_name}" if table_name != _TABLE else _VECTORS
         self._db = lancedb.connect(str(self.path))
 
     # --- writing ----------------------------------------------------------------------------
 
     def reset(self) -> None:
-        """Drop all of this repo's chunks (before a full rebuild)."""
-        if self.table_name in self._table_names():
-            self._db.drop_table(self.table_name)
+        """Drop all of this repo's chunks and vectors (before a full rebuild)."""
+        names = self._table_names()
+        for name in (self.table_name, self.vectors_name):
+            if name in names:
+                self._db.drop_table(name)
 
-    def add(self, chunks: list[IndexChunk], embeddings: np.ndarray) -> int:
-        """Append ``chunks`` with their row-aligned ``embeddings``. Returns the count."""
-        if len(chunks) != len(embeddings):
+    def add(self, chunks: list[IndexChunk], embeddings: np.ndarray | None = None) -> int:
+        """Append ``chunks`` (searchable by words and names at once) and, if given, their
+        row-aligned ``embeddings``. Returns the count."""
+        if embeddings is not None and len(chunks) != len(embeddings):
             raise ValueError(
                 f"chunks ({len(chunks)}) and embeddings ({len(embeddings)}) length mismatch"
             )
@@ -80,9 +91,8 @@ class ChunkStore:
                 "category": chunk.category,
                 "keywords": keyword_text(search_text(chunk)),
                 "names": name_text(chunk),
-                "vector": np.asarray(vector, dtype=np.float32).tolist(),
             }
-            for chunk, vector in zip(chunks, embeddings, strict=True)
+            for chunk in chunks
         ]
         table = self._table()
         if table is None:
@@ -91,38 +101,99 @@ class ChunkStore:
                 table.create_fts_index(column, replace=True, **_FTS_OPTIONS)
         else:
             table.add(rows)
+        if embeddings is not None:
+            self.add_vectors(chunks, embeddings)
+        return len(rows)
+
+    def add_vectors(self, chunks: list[IndexChunk], embeddings: np.ndarray) -> int:
+        """Store the embeddings of chunks already added. Returns the count."""
+        if len(chunks) != len(embeddings):
+            raise ValueError(
+                f"chunks ({len(chunks)}) and embeddings ({len(embeddings)}) length mismatch"
+            )
+        if not chunks:
+            return 0
+        rows = [
+            {
+                "chunk_id": chunk.chunk_id,
+                "file_path": chunk.file_path,
+                "category": chunk.category,
+                "vector": np.asarray(vector, dtype=np.float32).tolist(),
+            }
+            for chunk, vector in zip(chunks, embeddings, strict=True)
+        ]
+        table = self._open(self.vectors_name)
+        if table is None:
+            self._db.create_table(self.vectors_name, data=rows)
+        else:
+            table.add(rows)
         return len(rows)
 
     def delete_files(self, paths: Iterable[str]) -> None:
-        """Remove every chunk of the given files."""
-        table = self._table()
-        if table is None:
-            return
+        """Remove every chunk (and vector) of the given files."""
         paths = list(paths)
-        for i in range(0, len(paths), _DELETE_BATCH):
-            batch = paths[i : i + _DELETE_BATCH]
-            table.delete(f"file_path IN ({', '.join(_quote(p) for p in batch)})")
+        for table in (self._table(), self._open(self.vectors_name)):
+            if table is None:
+                continue
+            for i in range(0, len(paths), _DELETE_BATCH):
+                batch = paths[i : i + _DELETE_BATCH]
+                table.delete(f"file_path IN ({', '.join(_quote(p) for p in batch)})")
 
     def optimize(self) -> None:
         """Fold appended rows into the indexes and compact deleted ones away."""
-        table = self._table()
-        if table is not None:
-            table.optimize()
+        for table in (self._table(), self._open(self.vectors_name)):
+            if table is not None:
+                table.optimize()
 
     # --- reading ----------------------------------------------------------------------------
 
     def search(
         self, query_embedding: np.ndarray, top_k: int = 20, *, where: str | None = None
     ) -> list[IndexChunk]:
-        """The ``top_k`` chunks nearest to ``query_embedding`` (closest first)."""
-        table = self._table()
-        if table is None:
-            return []
+        """The ``top_k`` embedded chunks nearest to ``query_embedding`` (closest first).
+
+        ``where`` filters on ``category`` or ``file_path``."""
         vector = np.asarray(query_embedding, dtype=np.float32).reshape(-1).tolist()
-        query = table.search(vector)
+        vectors = self._open(self.vectors_name)
+        if vectors is None:
+            table = self._table()
+            if table is None or "vector" not in table.schema.names:
+                return []
+            query = table.search(vector)  # an index from before vectors had their own table
+            if where:
+                query = query.where(where, prefilter=True)
+            return [self._row_to_chunk(row) for row in query.limit(top_k).to_list()]
+        query = vectors.search(vector)
         if where:
             query = query.where(where, prefilter=True)
-        return [self._row_to_chunk(row) for row in query.limit(top_k).to_list()]
+        rows = query.select(["chunk_id"]).limit(top_k).to_list()
+        return self.get_by_ids([row["chunk_id"] for row in rows])
+
+    def has_vectors(self) -> bool:
+        """Whether any chunk can be searched by meaning yet."""
+        vectors = self._open(self.vectors_name)
+        if vectors is not None:
+            return bool(vectors.count_rows() > 0)
+        table = self._table()
+        return table is not None and "vector" in table.schema.names and table.count_rows() > 0
+
+    def vector_count(self) -> int:
+        """How many chunks have a vector."""
+        vectors = self._open(self.vectors_name)
+        if vectors is not None:
+            return int(vectors.count_rows())
+        table = self._table()
+        return table.count_rows() if table is not None and "vector" in table.schema.names else 0
+
+    def missing_vectors(self) -> list[str]:
+        """Ids of the chunks without a vector yet (embedding still to do), in table order."""
+        table = self._table()
+        if table is None or "vector" in table.schema.names:
+            return []
+        ids = self._column(table, "chunk_id")
+        vectors = self._open(self.vectors_name)
+        done = set(self._column(vectors, "chunk_id")) if vectors is not None else set()
+        return [cid for cid in ids if cid not in done]
 
     def search_keywords(
         self, tokens: list[str], top_k: int = 20, *, where: str | None = None
@@ -194,9 +265,21 @@ class ChunkStore:
     # --- helpers ----------------------------------------------------------------------------
 
     def _table(self) -> Table | None:
-        if self.table_name in self._table_names():
-            return self._db.open_table(self.table_name)
+        return self._open(self.table_name)
+
+    def _open(self, name: str) -> Table | None:
+        if name in self._table_names():
+            return self._db.open_table(name)
         return None
+
+    @staticmethod
+    def _column(table: Table, column: str) -> list[str]:
+        """One column of every row (a projected scan, not the whole table)."""
+        rows = table.count_rows()
+        if not rows:
+            return []
+        data = table.search().select([column]).limit(rows).to_arrow()
+        return [str(v) for v in data.column(column).to_pylist()]
 
     def _table_names(self) -> list[str]:
         # list_tables() may return a paginated listing object; normalise to a name list.

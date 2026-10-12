@@ -10,7 +10,9 @@ repository's chunks for the question:
   ``NonError.wrap``) or as words (``drift checker`` -> ``DriftChecker``), from the symbol table.
 
 Their rankings are merged with weighted **Reciprocal Rank Fusion**, so a chunk ranked highly by
-any channel surfaces without the scores needing a common scale. Each chunk's fused score is then
+any channel surfaces without the scores needing a common scale. While a repository is still being
+embedded, the dense channel ranks the chunks embedded so far, and before the first vector it is
+skipped (the question isn't embedded at all). Each chunk's fused score is then
 scaled by how much its kind (code, docs, config) counts for this question
 (:mod:`glowfin.retrieval.router`).
 
@@ -150,9 +152,17 @@ class HybridRetriever:
         plan = plan or plan_query(query)
         where = "category = 'code'" if code_only else None
         retrieval = self.config.retrieval
-        query_vector = await self._query_vector(query)
+
+        async def dense_search() -> list[IndexChunk]:
+            if not await asyncio.to_thread(self.store.has_vectors):
+                return []
+            vector = await self._query_vector(query)
+            return await asyncio.to_thread(
+                self.store.search, vector, retrieval.top_k_dense, where=where
+            )
+
         dense, keyword = await asyncio.gather(
-            asyncio.to_thread(self.store.search, query_vector, retrieval.top_k_dense, where=where),
+            dense_search(),
             asyncio.to_thread(
                 self.store.search_keywords, list(plan.tokens), retrieval.top_k_bm25, where=where
             ),

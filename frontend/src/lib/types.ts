@@ -17,8 +17,11 @@ export interface Repo {
   /** Browsable URL of the `origin` remote, when it is a web host. */
   web_url?: string | null;
   forge?: "github" | "gitlab" | "bitbucket" | "other" | null;
-  /** Latest indexing event while the repo is being indexed. */
+  /** Latest indexing event while the repo is being indexed (also while a ready repo is still
+   * being embedded). */
   progress?: IndexProgressEvent | null;
+  /** Sections not yet searchable by meaning (embedding unfinished); 0 when complete. */
+  vectors_pending?: number;
 }
 
 export interface AddRepoRequest {
@@ -88,7 +91,9 @@ export type AskEvent =
 // --- Index SSE events --------------------------------------------------------
 
 export interface IndexProgressEvent {
-  stage: string; // "scan" | "parse" | "embed" | "store" | "done" | "error"
+  // "scan" | "parse" | "store" | "ready" (searchable by words and names) | "embed" | "done"
+  // | "error"
+  stage: string;
   message: string;
   current?: number;
   total?: number;

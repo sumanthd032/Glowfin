@@ -14,6 +14,7 @@ import contextlib
 import json
 import math
 import re
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -88,6 +89,8 @@ class AppState:
     index_queues: dict[str, asyncio.Queue[dict[str, Any]]] = field(default_factory=dict)
     # repo id -> latest progress event while it is being indexed (for the repo list).
     index_progress: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # repo id -> (running indexing task, its stop signal); a repo stays ready while embedding.
+    index_jobs: dict[str, tuple[asyncio.Task[None], threading.Event]] = field(default_factory=dict)
     # repo id -> (symbols.db modification time, loaded table); reloaded after a re-index.
     _symbols: dict[str, tuple[float, SymbolTable]] = field(default_factory=dict)
 
@@ -107,6 +110,16 @@ class AppState:
             cached = (stamp, SymbolStore(repo_id, self.data_dir).load())
             self._symbols[repo_id] = cached
         return cached[1]
+
+    async def stop_indexing(self, repo_id: str | None = None, timeout: float = 60.0) -> None:
+        """Ask running indexing jobs (one repo's, or all) to stop and wait for them to end.
+        Embedding stops within seconds; what was stored stays usable."""
+        jobs = [job for rid, job in self.index_jobs.items() if repo_id is None or rid == repo_id]
+        for _task, stop in jobs:
+            stop.set()
+        tasks = {task for task, _stop in jobs if not task.done()}
+        if tasks:
+            await asyncio.wait(tasks, timeout=timeout)
 
     def build_retriever(
         self,

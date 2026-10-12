@@ -2,11 +2,19 @@
 
 :class:`IndexingPipeline` ties the index-time flow together::
 
-    walker -> parser / document splitter -> chunker -> embedder -> chunk store (vectors + text)
+    walker -> parser / document splitter -> chunker -> chunk store (text)  -> embedder -> vectors
                                          \\-> symbol table -> repo map
            -> metadata store (repo, per-file content hashes)
 
 It is the single entry point the CLI (``glowfin index``) and the API (``POST /api/repos``) call.
+
+Indexing runs in two phases. Scanning, parsing and chunking take seconds even on large
+repositories, so the chunks, the symbol table and the repo map are stored first and the repository
+is marked ready: it can be searched by words and names at once (progress stage ``ready``).
+Embedding, the slow part (minutes per thousand chunks on a CPU), follows: the code people ask
+about first, then docs and configuration, then tests, written in batches, so search by meaning
+covers more as it goes. An interrupted run leaves a usable index, and the next run embeds only
+the chunks that still have no vector.
 
 Re-indexing is incremental: every file's content hash is compared with the one stored last time,
 and only new or changed files are parsed, chunked and embedded; the chunks and symbols of changed
@@ -14,29 +22,34 @@ and deleted files are replaced. A full rebuild happens only when the index forma
 model or the chunking settings changed (or when asked for). Embeddings are cached by content, so
 even a rebuild only runs the model on text it hasn't seen.
 
-An optional progress callback (with an estimated time left while embedding) drives the CLI
-progress bar and the SSE endpoint ``GET /api/repos/{id}/index``.
+One repository is indexed by one process at a time (a lock file under the data directory). An
+optional progress callback (with an estimated time left while embedding) drives the CLI progress
+bar and the SSE endpoint ``GET /api/repos/{id}/index``.
 """
 
 from __future__ import annotations
 
 import bisect
 import hashlib
+import itertools
+import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from git import GitError, Repo
 
 from glowfin.config import Config, get_config
-from glowfin.ingestion.chunker import IndexChunk, SemanticChunker
+from glowfin.ingestion.chunker import IndexChunk, SemanticChunker, search_text
 from glowfin.ingestion.documents import TEXT_LANGUAGES, parse_document
 from glowfin.ingestion.embedder import CodeEmbedder
 from glowfin.ingestion.parser import ParsedFile, TreeSitterParser
 from glowfin.ingestion.walker import CODE_LANGUAGES, GitWalker, WalkedFile
 from glowfin.retrieval.repomap import build_repo_map
+from glowfin.retrieval.router import is_test_path
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore, RepoRecord
 from glowfin.storage.paths import embedding_cache_dir, legacy_index_files, repomap_path
@@ -48,13 +61,17 @@ logger = get_logger("storage.pipeline")
 
 # Part of the settings fingerprint: bump when chunk boundaries change for the same settings.
 _CHUNKER_VERSION = 1
+# Chunks embedded between writes to the vector table (and progress saves).
+_VECTOR_BATCH = 256
+_FETCH_BATCH = 500
 
 
 @dataclass
 class IndexProgress:
     """A progress update emitted during indexing."""
 
-    stage: str  # "scan" | "parse" | "embed" | "store" | "done"
+    # "scan" | "parse" | "store" | "ready" (searchable by words and names) | "embed" | "done"
+    stage: str
     message: str = ""
     current: int = 0
     total: int = 0
@@ -78,6 +95,50 @@ class IndexResult:
 
 
 ProgressCallback = Callable[[IndexProgress], None]
+
+
+class IndexBusyError(RuntimeError):
+    """Another indexing run holds the repository (message is user-facing)."""
+
+
+class IndexStoppedError(RuntimeError):
+    """The run was asked to stop (the repository is being removed, or the server is closing)."""
+
+
+@dataclass
+class _RunState:
+    wrote: bool = False  # the stored index was changed
+    published: bool = False  # the new chunks are stored and the repo is marked ready
+
+
+def embed_priority(chunk: IndexChunk) -> int:
+    """Embedding order: the code people ask about, then docs and configuration, then tests."""
+    if is_test_path(chunk.file_path):
+        return 2
+    return 0 if chunk.category == "code" else 1
+
+
+@contextmanager
+def _repo_lock(data_dir: Path, repo_id: str, name: str) -> Iterator[None]:
+    try:
+        import fcntl
+    except ImportError:  # Windows: no advisory locks; runs are not guarded
+        yield
+        return
+    path = data_dir / "locks" / f"{repo_id}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise IndexBusyError(
+                f"{name} is already being indexed (by glowfin serve or another glowfin index). "
+                "Wait for that run to finish."
+            ) from None
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 @dataclass
@@ -130,12 +191,14 @@ class IndexingPipeline:
         on_progress: ProgressCallback | None = None,
         *,
         full: bool = False,
+        stop: threading.Event | None = None,
     ) -> IndexResult:
         """Index ``repo_path``, updating only what changed since the last run.
 
         Indexing a path that is already indexed updates that repo in place (same id, same
         conversations and drift history) instead of registering a duplicate. ``full`` rebuilds
-        everything from scratch.
+        everything from scratch. Setting ``stop`` ends the run at the next progress report with
+        :class:`IndexStoppedError`; what was stored stays usable, as after Ctrl-C.
         """
         root = Path(repo_path).expanduser().resolve()
         if repo_id is None:
@@ -144,16 +207,34 @@ class IndexingPipeline:
         previous = self.metadata.get_repo(repo_id)
         # Indexing again keeps the name the repository already has.
         name = name or (previous.name if previous else None) or root.name
-        progress = on_progress or (lambda _e: None)
+        report = on_progress or (lambda _e: None)
 
-        self.metadata.upsert_repo(repo_id, name, str(root), status="indexing")
-        try:
-            return self._run(root, repo_id, name, progress, full, previous)
-        except Exception as exc:
-            logger.error("Indexing failed for %s: %s", root, exc)
-            logger.debug("Indexing failure detail for %s", root, exc_info=True)
-            self.metadata.update_status(repo_id, "error", error=str(exc))
-            raise
+        def progress(event: IndexProgress) -> None:
+            if stop is not None and stop.is_set() and event.stage != "done":
+                raise IndexStoppedError(f"Indexing {name} was stopped")
+            report(event)
+
+        with _repo_lock(self.data_dir, repo_id, name):
+            self.metadata.upsert_repo(repo_id, name, str(root), status="indexing")
+            run = _RunState()
+            try:
+                return self._run(root, repo_id, name, progress, full, previous, run)
+            except BaseException as exc:
+                if run.published:
+                    # Searchable already: only embedding stopped, and the next run resumes it.
+                    logger.warning("Embedding stopped for %s: %r", root, exc)
+                    raise
+                if isinstance(exc, Exception) and not isinstance(exc, IndexStoppedError):
+                    logger.error("Indexing failed for %s: %s", root, exc)
+                    logger.debug("Indexing failure detail for %s", root, exc_info=True)
+                    self.metadata.update_status(repo_id, "error", error=str(exc))
+                elif previous is not None and previous.status == "ready" and not run.wrote:
+                    self.metadata.update_status(repo_id, "ready")  # stopped before any change
+                else:
+                    self.metadata.update_status(
+                        repo_id, "error", error="Indexing was interrupted. Index it again."
+                    )
+                raise
 
     def parse(self, walked: WalkedFile) -> ParsedFile:
         if walked.language in TEXT_LANGUAGES:
@@ -168,6 +249,7 @@ class IndexingPipeline:
         progress: ProgressCallback,
         full: bool,
         previous: RepoRecord | None,
+        run: _RunState,
     ) -> IndexResult:
         from glowfin.models import embedder_fingerprint
 
@@ -202,22 +284,7 @@ class IndexingPipeline:
         )
         changed = [p for p, f in current.items() if known.get(p) != f.content_hash]
         removed = [p for p in known if p not in current]
-        if not rebuild and not changed and not removed:
-            return self._finish(
-                root,
-                repo_id,
-                name,
-                current,
-                store,
-                progress,
-                False,
-                0,
-                0,
-                0,
-                embedder_id,
-                settings,
-                refresh_map=False,
-            )
+        update = rebuild or bool(changed) or bool(removed)
 
         # 2. Parse and chunk the changed files.
         chunks: list[IndexChunk] = []
@@ -233,97 +300,51 @@ class IndexingPipeline:
             if i % 25 == 0 or i == len(changed):
                 progress(IndexProgress(stage="parse", message=path, current=i, total=len(changed)))
 
-        # 3. Embed (only text the cache hasn't seen reaches the model).
-        progress(IndexProgress(stage="embed", message="Embedding chunks", total=len(chunks)))
-        started = time.monotonic()
-        embedded = 0
+        # 3. Store the text: replace the changed files' rows, drop the removed files' rows.
+        if update:
+            progress(IndexProgress(stage="store", message="Writing the index"))
+            run.wrote = True
+            if rebuild:
+                store.reset()
+                symbol_store.reset()
+                self.metadata.clear_files(repo_id)
+                for legacy in legacy_index_files(self.data_dir, repo_id):
+                    legacy.unlink(missing_ok=True)
+            else:
+                store.delete_files(changed + removed)
+                symbol_store.delete_files(removed)
+                self.metadata.delete_files(repo_id, removed)
+            store.add(chunks)
+            symbol_store.replace_files(symbols)
+            self.metadata.upsert_files(repo_id, file_rows)
 
-        def on_embed(done: int, total: int) -> None:
-            nonlocal embedded
-            embedded = total
-            elapsed = time.monotonic() - started
-            eta = elapsed / done * (total - done) if done else None
-            progress(
-                IndexProgress(
-                    stage="embed",
-                    message=f"Embedding {done}/{total} new chunks",
-                    current=done,
-                    total=total,
-                    eta_seconds=round(eta, 1) if eta is not None else None,
-                )
+        # 4. Searchable by words and names from here on.
+        missing = store.missing_vectors()
+        num_chunks = self._publish(
+            root, repo_id, current, store, embedder_id, settings, len(missing), refresh_map=update
+        )
+        run.published = True
+        progress(
+            IndexProgress(
+                stage="ready",
+                message="Searchable by words and names",
+                current=0,
+                total=len(missing),
             )
-
-        embeddings = self.embedder.embed(chunks, on_progress=on_embed)
-
-        # 4. Store: replace the changed files' rows, drop the removed files' rows.
-        progress(IndexProgress(stage="store", message="Writing the index"))
-        if rebuild:
-            store.reset()
-            symbol_store.reset()
-            self.metadata.clear_files(repo_id)
-            for legacy in legacy_index_files(self.data_dir, repo_id):
-                legacy.unlink(missing_ok=True)
-        else:
-            store.delete_files(changed + removed)
-            symbol_store.delete_files(removed)
-            self.metadata.delete_files(repo_id, removed)
-        store.add(chunks, embeddings)
-        if not rebuild:
-            store.optimize()
-        symbol_store.replace_files(symbols)
-        self.metadata.upsert_files(repo_id, file_rows)
-        return self._finish(
-            root,
-            repo_id,
-            name,
-            current,
-            store,
-            progress,
-            rebuild,
-            len(changed),
-            len(removed),
-            embedded,
-            embedder_id,
-            settings,
-            refresh_map=True,
         )
 
-    def _finish(
-        self,
-        root: Path,
-        repo_id: str,
-        name: str,
-        current: dict[str, _File],
-        store: ChunkStore,
-        progress: ProgressCallback,
-        rebuild: bool,
-        changed: int,
-        removed: int,
-        embedded: int,
-        embedder_id: str,
-        settings: str,
-        *,
-        refresh_map: bool,
-    ) -> IndexResult:
-        map_file = repomap_path(self.data_dir, repo_id)
-        if refresh_map or not map_file.is_file():
-            table = SymbolStore(repo_id, self.data_dir).load()
-            build_repo_map(table, sorted(current)).save(map_file)
-
-        code_languages = {f.walked.language for f in current.values()} & CODE_LANGUAGES
-        languages = sorted(code_languages or {f.walked.language for f in current.values()})
-        num_chunks = store.count()
-        head_sha = self._head_sha(root)
-        self.metadata.update_stats(repo_id, len(current), num_chunks, languages, head_sha)
-        self.metadata.update_status(repo_id, "ready")
-        self.metadata.mark_indexed(repo_id, embedder_id, settings)
+        # 5. Embed what has no vector yet (only text the cache hasn't seen reaches the model).
+        embedded = self._embed(store, repo_id, chunks, missing, progress)
+        if update or embedded:
+            store.optimize()
         progress(IndexProgress(stage="done", message="Indexing complete", total=num_chunks))
+        languages = self._languages(current)
         logger.info(
             "Indexed %s: %d files (%d changed, %d removed), %d chunks, %d embedded%s",
             name,
             len(current),
-            changed,
-            removed,
+            len(changed),
+            len(removed),
             num_chunks,
             embedded,
             " (full rebuild)" if rebuild else "",
@@ -334,12 +355,105 @@ class IndexingPipeline:
             len(current),
             num_chunks,
             languages,
-            head_sha,
-            changed_files=changed,
-            removed_files=removed,
+            self._head_sha(root),
+            changed_files=len(changed),
+            removed_files=len(removed),
             embedded_chunks=embedded,
             full_rebuild=rebuild,
         )
+
+    def _publish(
+        self,
+        root: Path,
+        repo_id: str,
+        current: dict[str, _File],
+        store: ChunkStore,
+        embedder_id: str,
+        settings: str,
+        pending: int,
+        *,
+        refresh_map: bool,
+    ) -> int:
+        """Mark the stored chunks ready to search; returns how many there are."""
+        map_file = repomap_path(self.data_dir, repo_id)
+        if refresh_map or not map_file.is_file():
+            table = SymbolStore(repo_id, self.data_dir).load()
+            build_repo_map(table, sorted(current)).save(map_file)
+        num_chunks = store.count()
+        self.metadata.update_stats(
+            repo_id, len(current), num_chunks, self._languages(current), self._head_sha(root)
+        )
+        self.metadata.set_vectors_pending(repo_id, pending)
+        self.metadata.mark_indexed(repo_id, embedder_id, settings)
+        self.metadata.update_status(repo_id, "ready")
+        return num_chunks
+
+    def _embed(
+        self,
+        store: ChunkStore,
+        repo_id: str,
+        fresh: list[IndexChunk],
+        missing: list[str],
+        progress: ProgressCallback,
+    ) -> int:
+        """Embed the chunks without a vector, most useful first, saving each batch as it is
+        done. Returns how many were embedded."""
+        if not missing:
+            return 0
+        by_id = {c.chunk_id: c for c in fresh}
+        stored = [cid for cid in missing if cid not in by_id]  # left by an interrupted run
+        for i in range(0, len(stored), _FETCH_BATCH):
+            by_id.update((c.chunk_id, c) for c in store.get_by_ids(stored[i : i + _FETCH_BATCH]))
+        todo = [by_id[cid] for cid in missing if cid in by_id]
+        size = {c.chunk_id: len(search_text(c)) for c in todo}
+        # Longest first within a group, so each embedding batch pads little.
+        todo.sort(key=lambda c: (embed_priority(c), -size[c.chunk_id]))
+
+        total = len(todo)
+        total_chars = sum(size.values()) or 1
+        started = time.monotonic()
+
+        def report(done: int, done_chars: int) -> None:
+            # Time grows with the text embedded, not the number of chunks (the long ones come
+            # first), so the estimate goes by characters.
+            elapsed = time.monotonic() - started
+            eta = elapsed / done_chars * (total_chars - done_chars) if done_chars else None
+            progress(
+                IndexProgress(
+                    stage="embed",
+                    message=f"Embedding {done}/{total} sections",
+                    current=done,
+                    total=total,
+                    eta_seconds=round(eta, 1) if eta is not None else None,
+                )
+            )
+
+        report(0, 0)
+        done = done_chars = 0
+        for start in range(0, total, _VECTOR_BATCH):
+            batch = todo[start : start + _VECTOR_BATCH]
+            # The embedder runs a batch longest first; ``prefix[d]`` is the text of its first d.
+            lengths = sorted((size[c.chunk_id] for c in batch), reverse=True)
+            prefix = [0, *itertools.accumulate(lengths)]
+            base, base_chars = done, done_chars
+
+            def on_embed(
+                d: int, _total: int, base: int = base, base_chars: int = base_chars
+            ) -> None:
+                report(base + d, base_chars + prefix[d])
+
+            vectors = self.embedder.embed(batch, on_progress=on_embed)
+            store.add_vectors(batch, vectors)
+            done += len(batch)
+            done_chars += prefix[-1]
+            self.metadata.set_vectors_pending(repo_id, total - done)
+            report(done, done_chars)
+        return total
+
+    @staticmethod
+    def _languages(current: dict[str, _File]) -> list[str]:
+        code_languages = {f.walked.language for f in current.values()} & CODE_LANGUAGES
+        return sorted(code_languages or {f.walked.language for f in current.values()})
 
     @staticmethod
     def _head_sha(root: Path) -> str | None:

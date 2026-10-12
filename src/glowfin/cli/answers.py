@@ -244,6 +244,14 @@ def _check_ready(record: RepoRecord) -> None:
             f"[/red] Index it again with: glowfin index {escape(shlex.quote(record.name))}"
         )
         raise typer.Exit(1)
+    from glowfin.cli.repos import meaning_coverage
+
+    coverage = meaning_coverage(record)
+    if coverage:
+        err.print(
+            f"[dim]Embedding isn't finished: {coverage}, so code described in other words may be "
+            f"missed. Finish with: glowfin index {escape(shlex.quote(record.name))}[/dim]"
+        )
 
 
 async def local_events(

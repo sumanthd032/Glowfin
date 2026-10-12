@@ -123,6 +123,16 @@ All ingestion is managed through `src/glowfin/ingestion/` and driven by
 `storage/pipeline.py`. The pipeline runs in a background task; progress (with an estimated time
 left while embedding) is streamed to the CLI progress bar and to the frontend via SSE.
 
+Indexing runs in two phases. Scanning, parsing and chunking take seconds even on large
+repositories (12,000 chunks in about 25 s), so the chunks, symbol table and repo map are stored
+first and the repository is marked ready: it can be asked about at once, found by words and names.
+Embedding, the slow part on a CPU (several chunks a second), follows in batches: the code people
+ask about first, then docs and configuration, then tests. Search by meaning covers whatever is
+embedded so far, and `vectors_pending` on the repository record says how much is left. Stopping a
+run (Ctrl-C, removing the repository, closing the server) keeps what was stored; the next run
+embeds only the chunks without a vector. One run per repository at a time: a lock file under
+`~/.glowfin/locks/` turns away a second `glowfin index` or server job.
+
 Re-indexing is incremental: each file's content hash is compared with the one stored last time,
 and only new or changed files are parsed, chunked and embedded; the rows of changed and deleted
 files are replaced. A full rebuild happens only when the index format, the embedding model or the
@@ -188,11 +198,13 @@ chunking settings change, or with `glowfin index --full`.
 All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
 
 ### chunks.py: LanceDB
-- One LanceDB table per repo, `chunks`: every chunk field, its category, the embedding, and two
-  search-text columns: `keywords` (header and code as identifier-aware tokens) and `names` (path
-  and symbol names)
-- LanceDB's native full-text index (BM25) covers both columns and updates incrementally; rows not
-  yet folded into the index are still searched
+- Two LanceDB tables per repo. `chunks`: every chunk field, its category, and two search-text
+  columns, `keywords` (header and code as identifier-aware tokens) and `names` (path and symbol
+  names). `vectors`: each chunk's embedding by chunk id, filled after the chunks are searchable
+- LanceDB's native full-text index (BM25) covers both text columns and updates incrementally; rows
+  not yet folded into the index are still searched
+- Dense search runs over `vectors` (whatever is embedded so far) and is skipped while it is
+  empty; indexes from before the split, with the embedding in `chunks`, are still searched
 - Dense search, keyword search and id lookups all accept a filter (drift uses code only)
 
 ### symbols.py: Symbol table (SQLite)

@@ -28,7 +28,9 @@ repo record (`201`).
 
 List all repositories with their status and stats. Besides the stored record, each has
 `web_url` and `forge` (`github`, `gitlab`, `bitbucket` or `other`) when its `origin` remote is
-a web host, and `progress` (the latest indexing event) while it is being indexed.
+a web host, `progress` (the latest indexing event) while an indexing run is going on, also while
+a ready repository is still being embedded, and `vectors_pending`: how many chunks can't be
+searched by meaning yet (0 once embedding is complete).
 
 ### `GET /api/repos/{id}`
 
@@ -36,7 +38,7 @@ Get a single repository record. `404` if unknown.
 
 ### `DELETE /api/repos/{id}`
 
-Remove a repository and its on-disk index (`204`).
+Remove a repository and its on-disk index (`204`). A running indexing job is stopped first.
 
 ### `POST /api/repos/{id}/reindex`
 
@@ -45,12 +47,15 @@ progress with `GET /api/repos/{id}/index`. `409` while it is already being index
 
 ### `GET /api/repos/{id}/index`
 
-SSE stream of indexing progress. Stages run `scan` → `parse` → `embed` → `store` → `done`
-(only changed files are parsed and embedded on a re-index). While embedding, `eta_seconds`
-estimates the time left.
+SSE stream of indexing progress. Stages run `scan` → `parse` → `store` → `ready` → `embed` →
+`done` (only changed files are parsed and embedded on a re-index). At `ready` the repository's
+status is `ready` and it can be asked about, found by words and names; `total` is the number of
+chunks still to embed, the code first, then docs and configuration, then tests. While embedding,
+`eta_seconds` estimates the time left.
 
 ```
-event: progress   data: {"stage": "embed", "message": "Embedding 120/480 new chunks", "current": 120, "total": 480, "eta_seconds": 96.5}
+event: progress   data: {"stage": "ready", "message": "Searchable by words and names", "current": 0, "total": 480}
+event: progress   data: {"stage": "embed", "message": "Embedding 120/480 sections", "current": 120, "total": 480, "eta_seconds": 96.5}
 event: done        data: {"stage": "done", "message": "Indexing complete"}
 ```
 

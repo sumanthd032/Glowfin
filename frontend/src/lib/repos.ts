@@ -2,9 +2,46 @@
 
 import type { Repo } from "./types";
 
-/** "indexing 62%", "scanning", or nothing when the repository is ready. */
+/** How much of a ready repository can be searched by meaning, while that is unfinished.
+ * `running`: embedding is going on now (else it was interrupted and indexing again finishes it). */
+export interface MeaningSearch {
+  percent: number;
+  etaSeconds: number | null;
+  running: boolean;
+}
+
+export function meaningSearch(repo: Repo): MeaningSearch | null {
+  if (repo.status !== "ready" || !repo.num_chunks) return null;
+  const p = repo.progress;
+  const running = p?.stage === "ready" || p?.stage === "embed";
+  // A run's progress counts the sections it embeds; the rest of the repo may be done already.
+  const left =
+    running && p?.total !== undefined && p.current !== undefined
+      ? p.total - p.current
+      : (repo.vectors_pending ?? 0);
+  if (left <= 0) return null;
+  const done = Math.max(repo.num_chunks - left, 0);
+  return {
+    percent: Math.min(99, Math.floor((done / repo.num_chunks) * 100)),
+    etaSeconds: running ? (p?.eta_seconds ?? null) : null,
+    running,
+  };
+}
+
+/** Whether an indexing job is running for the repository (indexing, or still embedding). */
+export function isIndexing(repo: Repo): boolean {
+  return (
+    repo.status === "pending" ||
+    repo.status === "indexing" ||
+    meaningSearch(repo)?.running === true
+  );
+}
+
+/** "indexing 62%", "scanning", "meaning search 40%", or nothing when the repository is ready. */
 export function indexingLabel(repo: Repo): string | null {
   if (repo.status === "error") return "failed";
+  const meaning = meaningSearch(repo);
+  if (meaning?.running) return `meaning search ${meaning.percent}%`;
   if (repo.status !== "indexing" && repo.status !== "pending") return null;
   const p = repo.progress;
   if (p?.total && p.current !== undefined && p.stage === "embed") {
