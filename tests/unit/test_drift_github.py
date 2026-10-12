@@ -8,6 +8,7 @@ from pathlib import Path
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.github import (
     ISSUE_MARKER,
+    count,
     diff_lines,
     fixed,
     issue_body,
@@ -103,3 +104,18 @@ def test_fixed_files_command(tmp_path: Path, capsys: object) -> None:
     assert main(["fixed-files", "--report", str(report)]) == 0
     out = capsys.readouterr().out  # type: ignore[attr-defined]
     assert out.splitlines() == ["README.md", "docs/guide.md"]
+
+
+def test_count_what_the_report_lists_or_what_fails(tmp_path: Path, capsys: object) -> None:
+    from glowfin.drift.reporter import DriftReporter
+
+    dismissed = _finding(5)
+    dismissed.suppressed = True
+    findings = [_finding(2), _finding(3, "medium"), _finding(4, "low"), dismissed]
+    report = tmp_path / "drift.json"
+    report.write_text(json.dumps(DriftReporter(findings).to_json()))
+    assert count(report) == 2  # the report lists medium and above
+    assert count(report, "high") == 1
+    assert count(report, "low") == 3
+    assert main(["count", "--report", str(report), "--level", "medium"]) == 0
+    assert capsys.readouterr().out == "2\n"  # type: ignore[attr-defined]

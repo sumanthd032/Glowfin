@@ -365,7 +365,8 @@ jobs:
   GitHub Actions to create and approve pull requests** is on in the repository's (or the
   organisation's) Actions settings.
 - `issue: "true"` keeps one issue titled *Documentation drift* with the latest report: opened
-  when drift is found, updated on every run, closed when none is left.
+  when the report lists a problem (at `min-confidence` or above), updated on every run, closed
+  when none is left.
 
 To roll this out across an organisation, put the workflow in a repository's
 `.github/workflows/` (or in the organisation's `.github` repository as a workflow template), and
@@ -390,8 +391,10 @@ set `[drift]` options per repository in its `.glowfin.toml`.
 | `version` | | Glowfin version to install; empty uses the action's own version. |
 | `python-version` | `3.12` | Python to run Glowfin with. |
 
-The action's outputs are `problems` (the number of findings at `fail-on` confidence or above)
-and the paths of the `markdown`, `json` and `sarif` reports.
+The action's outputs are `problems` (the number of findings at `fail-on` confidence or above,
+which decides whether the check fails), `listed` (the number the report lists, at
+`min-confidence` or above, which decides whether the comment and the issue are opened) and the
+paths of the `markdown`, `json` and `sarif` reports.
 
 ## Suppressing findings
 

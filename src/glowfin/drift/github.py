@@ -10,7 +10,8 @@ GitHub's runners provide:
 * ``issue``: one issue that holds the latest report, opened when drift is found, updated on
   every run, and closed when none is left;
 * ``pr-body`` and ``fixed-files``: the description of the pull request that carries the fixes
-  ``glowfin drift --fix`` made, and the files it changed.
+  ``glowfin drift --fix`` made, and the files it changed;
+* ``count``: how many problems a report lists, or how many are at a gate's confidence.
 
 The parts that decide what to post are plain functions, tested without GitHub.
 """
@@ -167,6 +168,15 @@ def _load(report: Path) -> list[DriftFinding]:
     return [DriftFinding.from_dict(f) for f in data.get("findings", [])]
 
 
+def count(report: Path, level: str | None = None) -> int:
+    """How many problems a JSON report has at ``level`` or above, or (no level) how many it
+    lists: those at its own ``min_confidence``, dismissed ones left out."""
+    from glowfin.drift.reporter import DriftReporter
+
+    found = DriftReporter.from_json(json.loads(report.read_text(encoding="utf-8")))
+    return len(found.failing(level) if level else found.problems)
+
+
 def suggest(report: Path, repo: str, pr: int, sha: str, level: str) -> int:
     findings = _load(report)
     if not any(f.fix for f in findings):
@@ -199,7 +209,8 @@ def suggest(report: Path, repo: str, pr: int, sha: str, level: str) -> int:
 
 
 def issue(markdown: Path, repo: str, problems: int, run_url: str) -> str:
-    """Open, update or close the tracking issue; returns what was done."""
+    """Open, update or close the tracking issue (``problems``: how many the report lists);
+    returns what was done."""
     query = f'repo:{repo} is:issue is:open in:title "{ISSUE_TITLE}"'
     found = _gh("search/issues", "-X", "GET", "-f", f"q={query}") or {}
     current = next(
@@ -251,9 +262,19 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fixed-files", help="the files the fixes changed, one per line")
     f.add_argument("--report", type=Path, required=True)
     f.add_argument("--level", default="high", choices=["high", "medium"])
+    c = sub.add_parser("count", help="how many problems a report lists")
+    c.add_argument("--report", type=Path, required=True)
+    c.add_argument(
+        "--level",
+        choices=["high", "medium", "low"],
+        help="count those at this confidence or above (default: what the report lists)",
+    )
     args = parser.parse_args(argv)
     if args.command == "pr-body":
         print(pr_body(_load(args.report), args.level, args.run_url))
+        return 0
+    if args.command == "count":
+        print(count(args.report, args.level))
         return 0
     if args.command == "fixed-files":
         for name in sorted({f.doc_file for f in fixed(_load(args.report), args.level)}):
@@ -261,8 +282,8 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         if args.command == "suggest":
-            count = suggest(args.report, args.repo, args.pr, args.sha, args.level)
-            print(f"Suggested {count} change(s).")
+            made = suggest(args.report, args.repo, args.pr, args.sha, args.level)
+            print(f"Suggested {made} change(s).")
         else:
             print(
                 f"Tracking issue: {issue(args.markdown, args.repo, args.problems, args.run_url)}."
