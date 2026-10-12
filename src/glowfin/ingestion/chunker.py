@@ -7,11 +7,14 @@ the syntax tree, then merge small siblings):
 * a definition that fits the token budget becomes one chunk, nested definitions included;
 * a definition that doesn't is opened up: its header (signature, docstring, attributes) and each
   nested definition are chunked separately, recursively;
-* code between definitions (imports, constants, module docstrings) becomes chunks of its own;
+* code between definitions (imports, constants, module docstrings) becomes chunks of its own,
+  named after the constants and variables it declares;
 * neighbouring small pieces in the same scope are merged up to the budget, so a run of one-line
   helpers or constants is one meaningful chunk instead of several fragments;
-* a single definition that is still too big (a long function) is cut into consecutive windows on
-  lines where brackets are balanced, without overlap.
+* a single definition that is still too big (a long function) is cut into consecutive windows,
+  without overlap, each ending at the shallowest statement boundary in the back half of the
+  window (never leaving a sliver such as a doc comment on its own); every window after the first
+  carries the definition's signature and the first sentence of its doc comment in its header.
 
 Every line of a file lands in exactly one chunk, so no code is embedded twice and an excerpt never
 repeats lines another excerpt already shows.
@@ -102,9 +105,31 @@ def chunk_header(chunk: IndexChunk) -> str:
         where = chunk.symbol_name or chunk.file_path.rsplit("/", 1)[-1]
     part = f", part {chunk.part + 1} of {chunk.part_total}" if chunk.part_total > 1 else ""
     header = f"{chunk.file_path}: {where} ({chunk.symbol_type}{part})"
-    if chunk.part > 0 and chunk.signature:
-        header += f"\n{chunk.signature}"  # a later window of a long definition lacks its start
+    if chunk.part > 0:  # a later window of a long definition lacks its start
+        if chunk.signature:
+            header += f"\n{chunk.signature}"
+        summary = doc_summary(chunk.docstring)
+        if summary:
+            header += f"\n{summary}"
     return header
+
+
+_COMMENT_MARK_RE = re.compile(r"^\s*(?:/{2,3}!?|#+|--|\*+/?|/\*+\*?|\"{3}|'{3})\s?")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s")
+_SUMMARY_CHARS = 200
+
+
+def doc_summary(docstring: str) -> str:
+    """The first sentence of a doc comment or docstring, without comment markers."""
+    text = " ".join(
+        stripped
+        for line in docstring.splitlines()
+        if (stripped := _COMMENT_MARK_RE.sub("", line).strip()) and not stripped.startswith("@")
+    )
+    first = _SENTENCE_END_RE.split(text, maxsplit=1)[0].strip()
+    if len(first) > _SUMMARY_CHARS:
+        first = first[:_SUMMARY_CHARS].rsplit(" ", 1)[0] + " ..."
+    return first
 
 
 def search_text(chunk: IndexChunk) -> str:
@@ -219,11 +244,15 @@ class SemanticChunker:
         )
 
 
+def _shown(names: list[str]) -> str:
+    return ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")
+
+
 def _combine(a: _Piece, b: _Piece, tokens: int) -> _Piece:
     names = a.names + [n for n in b.names if n not in a.names]
     named = [p for p in (a, b) if p.name]
     if len(names) > 1:
-        shown = ", ".join(names[:4]) + (", ..." if len(names) > 4 else "")
+        shown = _shown(names)
         kinds = {p.kind for p in named}
         first = named[0]
         return _Piece(
@@ -268,9 +297,19 @@ class _PieceBuilder:
         self.lines = parsed.lines
         self.line_tokens = line_tokens
         self.prefix = prefix
+        self.module_names = sorted(parsed.module_names)
+        self.depth = self._depths()
 
     def tokens(self, start: int, end: int) -> int:
         return self.prefix[end] - self.prefix[start - 1]
+
+    def names_in(self, start: int, end: int) -> list[str]:
+        """Top-level constants and variables declared on lines ``start..end``."""
+        found: list[str] = []
+        for line, name in self.module_names:
+            if start <= line <= end and name not in found:
+                found.append(name)
+        return found
 
     def pieces(
         self, definitions: list[Definition], start: int, end: int, owner: Definition | None
@@ -322,7 +361,12 @@ class _PieceBuilder:
         if self.tokens(start, end) > self.chunker.max_tokens:
             return self.windows(start, end, owner)
         if owner is None:
-            return [_Piece(start, end, self.tokens(start, end), scope="")]
+            names = self.names_in(start, end)
+            return [
+                _Piece(
+                    start, end, self.tokens(start, end), name=_shown(names), scope="", names=names
+                )
+            ]
         return [
             _Piece(
                 start,
@@ -339,9 +383,9 @@ class _PieceBuilder:
         ]
 
     def windows(self, start: int, end: int, owner: Definition | None) -> list[_Piece]:
-        """Consecutive windows over ``start..end``, ending where brackets are balanced."""
+        """Consecutive windows over ``start..end``, each ending at the shallowest statement
+        boundary (bracket depth) in the back half of the window, the latest on a tie."""
         max_tokens = self.chunker.max_tokens
-        safe = self._safe_boundaries(start, end)
         spans: list[tuple[int, int]] = []
         s = start
         while s <= end:
@@ -351,11 +395,11 @@ class _PieceBuilder:
                 running += self.line_tokens[e]
                 e += 1
             if e < end:
-                snapped = e
-                while snapped > s and not safe[snapped - start + 1]:
-                    snapped -= 1
-                if snapped > s:
-                    e = snapped
+                half = max_tokens // 2
+                candidates = [line for line in range(s, e + 1) if self.tokens(s, line) >= half] or [
+                    e
+                ]
+                e = min(reversed(candidates), key=lambda line: self.depth[line])
             spans.append((s, e))
             next_s = e + 1
             if self.chunker.overlap_tokens and e < end:
@@ -375,18 +419,29 @@ class _PieceBuilder:
                 piece.name, piece.kind = owner.name, owner.kind
                 piece.signature, piece.docstring = owner.signature, owner.docstring
                 piece.parent, piece.names = owner.parent, [owner.name]
+            else:
+                piece.names = self.names_in(a, b)
+                piece.name = _shown(piece.names)
             out.append(piece)
         return out
 
-    def _safe_boundaries(self, start: int, end: int) -> list[bool]:
-        """``safe[i]`` is True when bracket depth is balanced after line ``start + i - 1``."""
-        safe = [True]
-        depth = 0
-        for line in self.lines[start - 1 : end]:
+    def _depths(self) -> list[int]:
+        """``depth[n]``: bracket depth after line ``n`` (1-based), indentation as a tie-break
+        for languages without brackets. Lower is a better place to end a window."""
+        depth = [0]
+        level = 0
+        for line in self.lines:
             for ch in line:
                 if ch in _OPENERS:
-                    depth += 1
+                    level += 1
                 elif ch in _CLOSERS:
-                    depth = max(0, depth - 1)
-            safe.append(depth == 0)
-        return safe
+                    level = max(0, level - 1)
+            depth.append(level)
+        # Within one bracket depth, a line followed by a less indented one (a block's end) or
+        # a blank line closes a statement: weight depth so those win ties.
+        out = [0]
+        for n in range(1, len(self.lines) + 1):
+            following = self.lines[n] if n < len(self.lines) else ""
+            indent = len(following) - len(following.lstrip()) if following.strip() else 0
+            out.append(depth[n] * 1000 + min(indent, 999))
+        return out

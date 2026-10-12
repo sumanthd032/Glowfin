@@ -168,15 +168,18 @@ chunking settings change, or with `glowfin index --full`.
 ### chunker.py: Syntax-tree chunker
 - Follows the cAST recipe: a definition that fits the budget (`max_chunk_tokens`, default 512)
   is one chunk; a bigger one is opened up into its header and its nested definitions,
-  recursively; code between definitions forms chunks of its own
+  recursively; code between definitions forms chunks of its own, named after the constants and
+  variables it declares (so a search for `DEFAULT_TIMEOUT` finds the chunk that sets it)
 - Neighbouring small pieces in the same scope are merged up to the budget, so runs of one-line
   helpers or constants become one meaningful chunk
-- A single definition that is still too big is cut into consecutive windows on lines where
-  brackets are balanced, without overlap (`chunk_overlap_tokens`, default 0)
+- A single definition that is still too big is cut into consecutive windows, without overlap
+  (`chunk_overlap_tokens`, default 0). Each window ends at the shallowest statement boundary
+  (bracket depth) in its back half, so a window never ends mid-expression or leaves a doc
+  comment stranded on its own
 - Every line lands in exactly one chunk: no code is embedded twice
 - Each chunk gets a one-line **context header** (path, enclosing definition, kind; for later
-  windows of a long definition, its signature too) that is embedded, keyword-indexed and shown to
-  the reranker with the code
+  windows of a long definition, its signature and the first sentence of its doc comment too)
+  that is embedded, keyword-indexed and shown to the reranker with the code
 
 ### embedder.py: Dense embedder
 - Runs the 8-bit export of `jinaai/jina-embeddings-v2-base-code` on ONNX Runtime

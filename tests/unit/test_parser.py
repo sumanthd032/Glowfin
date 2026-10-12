@@ -166,3 +166,22 @@ def test_unknown_language_has_no_definitions(parser: TreeSitterParser) -> None:
     parsed = parser.parse_file("a.zig", "const x = 1;\n", "zig")
     assert parsed.definitions == []
     assert parsed.lines == ["const x = 1;"]
+
+
+def test_top_level_constants_and_variables_are_named() -> None:
+    parser = TreeSitterParser()
+
+    def names(path: str, source: str, language: str) -> list[tuple[int, str]]:
+        return parser.parse_file(path, source, language).module_names
+
+    go = 'package x\nvar (\n\tA = 1\n\tB, C int\n)\nconst D = "x"\nfunc F() { var local = 1 }\n'
+    assert names("a.go", go, "go") == [(3, "A"), (4, "B"), (4, "C"), (6, "D")]
+    py = "X = 1\nY: int = 2\na, b = 1, 2\ndef f():\n    q = 1\n"
+    assert names("a.py", py, "python") == [(1, "X"), (2, "Y"), (3, "a"), (3, "b")]
+    ts = "export const A = 1;\nlet b = 2, c = 3;\nfunction g() { const inner = 1; }\n"
+    assert names("a.ts", ts, "typescript") == [(1, "A"), (2, "b"), (2, "c")]
+    assert names("a.rs", 'const A: u32 = 1;\nstatic B: &str = "x";\n', "rust") == [
+        (1, "A"),
+        (2, "B"),
+    ]
+    assert names("a.c", "#define MAX 10\n#define SQ(x) ((x)*(x))\n", "c") == [(1, "MAX"), (2, "SQ")]

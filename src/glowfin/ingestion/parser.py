@@ -233,6 +233,9 @@ class ParsedFile:
     definitions: list[Definition] = field(default_factory=list)
     references: list[Reference] = field(default_factory=list)
     imports: list[Import] = field(default_factory=list)
+    # Names declared at the top level outside any definition (constants, variables, macros), as
+    # (line, name): they name the module code that holds them.
+    module_names: list[tuple[int, str]] = field(default_factory=list)
     # Index the lines between definitions too (module code, text before the first heading).
     # Off for notebooks, where those lines are cell outputs and JSON metadata.
     index_gaps: bool = True
@@ -299,8 +302,65 @@ class _Extractor:
     def run(self, root: Node) -> ParsedFile:
         definitions = self._collect(root, parent=None)
         return ParsedFile(
-            self.path, self.language, self.lines, definitions, self.references, self.imports
+            self.path,
+            self.language,
+            self.lines,
+            definitions,
+            self.references,
+            self.imports,
+            module_names=self._module_names(root),
         )
+
+    def _module_names(self, root: Node) -> list[tuple[int, str]]:
+        """Constants, variables and macros declared at the top level, with their lines."""
+        names: list[tuple[int, str]] = []
+        for node in root.named_children:
+            if node.type == "export_statement":  # JS/TS: export const X = ...
+                node = node.child_by_field_name("declaration") or node
+            for name_node in self._declared(node):
+                names.append((name_node.start_point[0] + 1, self._text(name_node)))
+        return names
+
+    def _declared(self, node: Node) -> list[Node]:
+        """The identifier nodes a top-level declaration ``node`` binds (none for other nodes)."""
+        grammar, kind = self.grammar, node.type
+        if grammar == "go" and kind in {"var_declaration", "const_declaration"}:
+            specs = [
+                spec
+                for child in node.named_children
+                for spec in ([child] if child.type.endswith("_spec") else child.named_children)
+                if spec.type.endswith("_spec")
+            ]
+            return [n for spec in specs for n in spec.children_by_field_name("name")]
+        if grammar == "python" and kind == "expression_statement" and node.named_children:
+            assignment = node.named_children[0]
+            if assignment.type != "assignment":
+                return []
+            left = assignment.child_by_field_name("left")
+            if left is None:
+                return []
+            if left.type == "identifier":
+                return [left]
+            return [n for n in left.named_children if n.type == "identifier"]
+        if grammar in {"javascript", "typescript", "tsx"} and kind in {
+            "lexical_declaration",
+            "variable_declaration",
+        }:
+            declared = []
+            for declarator in node.named_children:
+                if declarator.type != "variable_declarator":
+                    continue
+                name = declarator.child_by_field_name("name")
+                if name is not None and name.type == "identifier":
+                    declared.append(name)
+            return declared
+        if grammar == "rust" and kind in {"const_item", "static_item"}:
+            name = node.child_by_field_name("name")
+            return [name] if name is not None else []
+        if grammar in {"c", "cpp"} and kind in {"preproc_def", "preproc_function_def"}:
+            name = node.child_by_field_name("name")
+            return [name] if name is not None else []
+        return []
 
     # --- traversal ------------------------------------------------------------------------
 

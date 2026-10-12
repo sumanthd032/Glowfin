@@ -60,7 +60,7 @@ from glowfin.utils.logger import get_logger
 logger = get_logger("storage.pipeline")
 
 # Part of the settings fingerprint: bump when chunk boundaries change for the same settings.
-_CHUNKER_VERSION = 1
+_CHUNKER_VERSION = 2
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500

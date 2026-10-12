@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
-from glowfin.ingestion.chunker import SemanticChunker, chunk_header, count_tokens, search_text
+from glowfin.ingestion.chunker import (
+    SemanticChunker,
+    chunk_header,
+    count_tokens,
+    doc_summary,
+    search_text,
+)
 from glowfin.ingestion.documents import parse_document
 from glowfin.ingestion.parser import TreeSitterParser
 
 
-def _chunks(source: str, **kwargs: int) -> list:
-    parsed = TreeSitterParser().parse_file("pkg/mod.py", source, "python")
+def _chunks(source: str, language: str = "python", **kwargs: int) -> list:
+    path = {"python": "pkg/mod.py", "go": "a.go"}[language]
+    parsed = TreeSitterParser().parse_file(path, source, language)
     return SemanticChunker(**kwargs).chunk_file(parsed)
 
 
@@ -126,3 +133,56 @@ def test_overlap_must_be_smaller_than_max() -> None:
 
     with pytest.raises(ValueError):
         SemanticChunker(max_tokens=10, overlap_tokens=10)
+
+
+GO_LONG = """package q
+
+// PostingsFor assembles one postings list for the matchers. It is used by every querier.
+// The result is not sorted by series.
+func PostingsFor(ms []string) []int {
+{body}
+}
+"""
+
+
+def test_a_window_never_holds_just_the_doc_comment() -> None:
+    body = "\n".join(
+        f"\tif len(ms) > {i} {{\n\t\tout = append(out, lookup(ms[{i}], {i}))\n\t}}"
+        for i in range(60)
+    )
+    chunks = _chunks(GO_LONG.replace("{body}", body), "go", max_tokens=200)
+    first, second = chunks[0], chunks[1]
+    assert first.start_line == 3 and "func PostingsFor" in first.body
+    assert first.token_count >= 100  # at least half the budget
+    for chunk in chunks[:-1]:
+        assert chunk.body.rstrip().endswith("}")  # cut after a whole statement
+    header = chunk_header(second)
+    assert "func PostingsFor(ms []string) []int" in header
+    assert header.endswith("PostingsFor assembles one postings list for the matchers.")
+
+
+def test_python_windows_end_where_a_statement_does() -> None:
+    body = "\n".join(f"    if x > {i}:\n        y += {i}\n        z.append(y)" for i in range(80))
+    chunks = _chunks(f"def f(x):\n    y = 0\n    z = []\n{body}\n    return z\n", max_tokens=150)
+    assert len(chunks) > 2
+    for chunk in chunks[:-1]:
+        assert chunk.body.rstrip().endswith("z.append(y)")
+
+
+def test_module_code_is_named_after_what_it_declares() -> None:
+    source = (
+        "package config\n\nvar (\n\tDefaultGlobalConfig = GlobalConfig{\n"
+        "\t\tScrapeInterval: 60,\n\t}\n\tDefaultQueueConfig = QueueConfig{MaxShards: 50}\n)\n"
+    )
+    (chunk,) = _chunks(source, "go")
+    assert chunk.symbol_name == "DefaultGlobalConfig, DefaultQueueConfig"
+    assert chunk_header(chunk).startswith("a.go: DefaultGlobalConfig, DefaultQueueConfig (module")
+
+
+def test_doc_summary_is_the_first_sentence_without_markers() -> None:
+    assert doc_summary("// Load reads the file. It may fail.\n// More.") == "Load reads the file."
+    assert doc_summary('"""Return the user.\n\n    Longer text."""') == "Return the user."
+    assert doc_summary("/**\n * Parses flags.\n * @param x the input\n */") == "Parses flags."
+    assert doc_summary("# Retry with backoff") == "Retry with backoff"
+    assert doc_summary("") == ""
+    assert len(doc_summary("// " + "word " * 100)) <= 204
