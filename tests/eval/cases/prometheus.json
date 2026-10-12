@@ -1,0 +1,155 @@
+{
+ "name": "prometheus",
+ "source": {
+  "git": "https://github.com/prometheus/prometheus.git",
+  "commit": "bdb168c3de14375b3293c580026ac7ee0e5a0bce"
+ },
+ "cases": [
+  {
+   "query": "How does rate() extrapolate the increase of a counter to the edges of the time range, and how are counter resets handled?",
+   "type": "how",
+   "targets": [{"file": "promql/functions.go", "symbol": "extrapolatedRate"}]
+  },
+  {
+   "query": "What happens to a series when its scrape target disappears, so that queries stop returning it right away?",
+   "type": "how",
+   "targets": [{"file": "scrape/scrape.go", "symbol": "scrapeLoop.endOfRunStaleness"}]
+  },
+  {
+   "query": "How does one scrape happen end to end: fetching the target, appending the samples and reporting the up and scrape_duration_seconds series?",
+   "type": "how",
+   "targets": [{"file": "scrape/scrape.go", "symbol": "scrapeLoop.scrapeAndReport"}]
+  },
+  {
+   "query": "How are relabeling rules applied to a target's label set, and what do the keep and drop actions do?",
+   "type": "how",
+   "targets": [
+    {"file": "model/relabel/relabel.go", "symbol": "relabel"},
+    {"file": "model/relabel/relabel.go", "symbol": "ProcessBuilder"}
+   ]
+  },
+  {
+   "query": "How are float sample values compressed in a chunk, the Gorilla-style XOR of the previous value?",
+   "type": "how",
+   "targets": [
+    {"file": "tsdb/chunkenc/xor.go", "symbol": "xorWrite"},
+    {"file": "tsdb/chunkenc/xor.go", "symbol": "xorAppender.writeVDelta"}
+   ]
+  },
+  {
+   "query": "Which blocks get deleted when the database is over its time or size retention limit?",
+   "type": "how",
+   "targets": [
+    {"file": "tsdb/db.go", "symbol": "BeyondTimeRetention"},
+    {"file": "tsdb/db.go", "symbol": "BeyondSizeRetention"}
+   ]
+  },
+  {
+   "query": "How does the database decide when to compact the in-memory head into a persistent block on disk?",
+   "type": "how",
+   "targets": [{"file": "tsdb/db.go", "symbol": "DB.Compact"}]
+  },
+  {
+   "query": "How is the write-ahead log replayed into the head block when the server starts after a crash?",
+   "type": "how",
+   "targets": [{"file": "tsdb/head_wal.go", "symbol": "Head.loadWAL"}]
+  },
+  {
+   "query": "When is a sample rejected as out of order or out of bounds when it is appended to an in-memory series?",
+   "type": "how",
+   "targets": [{"file": "tsdb/head_append.go", "symbol": "memSeries.appendable"}]
+  },
+  {
+   "query": "How are label matchers turned into the list of series ids that match them, using the inverted index?",
+   "type": "how",
+   "targets": [{"file": "tsdb/querier.go", "symbol": "PostingsForMatchers"}]
+  },
+  {
+   "query": "How does remote write decide how many parallel shards to send samples with?",
+   "type": "how",
+   "targets": [
+    {"file": "storage/remote/queue_manager.go", "symbol": "QueueManager.calculateDesiredShards"},
+    {"file": "storage/remote/queue_manager.go", "symbol": "QueueManager.shouldReshard"}
+   ]
+  },
+  {
+   "query": "How does remote write retry a failed request, and with what backoff?",
+   "type": "how",
+   "targets": [{"file": "storage/remote/queue_manager.go", "symbol": "QueueManager.sendWriteRequestWithBackoff"}]
+  },
+  {
+   "query": "How does an alerting rule move an alert from pending to firing once its for duration has passed?",
+   "type": "how",
+   "targets": [{"file": "rules/alerting.go", "symbol": "AlertingRule.Eval"}]
+  },
+  {
+   "query": "How often is a firing alert sent again to Alertmanager?",
+   "type": "how",
+   "targets": [
+    {"file": "rules/alerting.go", "symbol": "Alert.needsSending"},
+    {"file": "rules/alerting.go", "symbol": "AlertingRule.sendAlerts"}
+   ]
+  },
+  {
+   "query": "How is a quantile estimated from classic histogram buckets in histogram_quantile?",
+   "type": "how",
+   "targets": [{"file": "promql/quantile.go", "symbol": "BucketQuantile"}]
+  },
+  {
+   "query": "Where is the configuration file reloaded and applied to all the components when the server gets SIGHUP?",
+   "type": "where",
+   "targets": [{"file": "cmd/prometheus/main.go", "symbol": "reloadConfig"}]
+  },
+  {
+   "query": "Where is the HTTP handler for the /federate endpoint?",
+   "type": "where",
+   "targets": [{"file": "web/federate.go", "symbol": "Handler.federation"}]
+  },
+  {
+   "query": "Where does the HTTP API evaluate an instant query?",
+   "type": "where",
+   "targets": [{"file": "web/api/v1/api.go", "symbol": "API.query"}]
+  },
+  {
+   "query": "Where does the query engine fetch the series a query selects from storage before evaluating it?",
+   "type": "where",
+   "targets": [{"file": "promql/engine.go", "symbol": "Engine.populateSeries"}]
+  },
+  {
+   "query": "What does PostingsForMatchers do?",
+   "type": "identifier",
+   "targets": [{"file": "tsdb/querier.go", "symbol": "PostingsForMatchers"}]
+  },
+  {
+   "query": "How does NewFastRegexMatcher avoid running the regular expression for common patterns?",
+   "type": "identifier",
+   "targets": [
+    {"file": "model/labels/regexp.go", "symbol": "NewFastRegexMatcher"},
+    {"file": "model/labels/regexp.go", "symbol": "optimizeConcatRegex"}
+   ]
+  },
+  {
+   "query": "What are the default scrape interval, scrape timeout and rule evaluation interval?",
+   "type": "config",
+   "targets": [{"file": "config/config.go", "lines": [174, 186]}]
+  },
+  {
+   "query": "What are the default remote write queue settings: shards, batch size and backoff?",
+   "type": "config",
+   "targets": [{"file": "config/config.go", "lines": [237, 252]}]
+  },
+  {
+   "query": "How long does Prometheus keep data by default?",
+   "type": "config",
+   "targets": [
+    {"file": "cmd/prometheus/main.go", "lines": [144, 145]},
+    {"file": "cmd/prometheus/main.go", "lines": [543, 543]}
+   ]
+  },
+  {
+   "query": "How do I build Prometheus from source?",
+   "type": "docs",
+   "targets": [{"file": "README.md", "lines": [65, 112]}]
+  }
+ ]
+}
