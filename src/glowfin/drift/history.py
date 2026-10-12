@@ -176,9 +176,22 @@ _SITE_RE = re.compile(
 )
 
 
+# Spell-checker word lists hold every word the docs use, not names the code defines.
+_WORDLIST_RE = re.compile(
+    r"(^|/)(\.github/actions/spelling/|\.?cspell[^/]*\.(json|ya?ml)$|\.?codespell[^/]*$|"
+    r"_?typos\.toml$|\.?(spelling_)?word[-_]?list[^/]*\.txt$|[^/]*\.dic$|"
+    r"\.?spelling[^/]*\.txt$|\.?words\.txt$)"
+)
+
+
 def _evidence(path: str) -> bool:
     """Whether ``path`` can show that a name was part of the code."""
-    return not is_doc_path(path) and not _vendored(path) and not _SITE_RE.search(path)
+    return (
+        not is_doc_path(path)
+        and not _vendored(path)
+        and not _SITE_RE.search(path)
+        and not _WORDLIST_RE.search(path)
+    )
 
 
 class History:

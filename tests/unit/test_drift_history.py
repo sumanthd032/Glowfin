@@ -43,3 +43,26 @@ def test_dashed_words_are_split_but_not_joined() -> None:
     words = words_of(b"--resource-name-next")
     assert key("resource-name-next") in words and key("resource") in words
     assert key("resource-name") not in words
+
+
+@pytest.mark.parametrize(
+    ("path", "counts"),
+    [
+        ("src/app.py", True),
+        ("Makefile", True),
+        (".github/workflows/ci.yml", True),
+        (".github/actions/spelling/expect.txt", False),
+        ("cspell.json", False),
+        (".cspell.yaml", False),
+        (".codespellrc", False),
+        ("_typos.toml", False),
+        ("docs/wordlist.txt", False),
+        ("project-words.dic", False),
+        ("vendor/lib/x.go", False),
+        ("website/src/page.js", False),
+    ],
+)
+def test_what_counts_as_evidence_a_name_was_in_the_code(path: str, counts: bool) -> None:
+    from glowfin.drift.history import _evidence
+
+    assert _evidence(path) is counts
