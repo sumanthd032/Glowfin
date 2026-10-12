@@ -159,6 +159,14 @@ Set `max_retries` (default 4) to retry. The `--batch-size` flag defaults to `32`
     ]
 
 
+def test_numbers_with_grouped_thousands(repo: Path) -> None:
+    doc = "Requests use `port_number` (default 8,080), then `--batch-size`, defaults to 3,200, …\n"
+    assert sorted(_verdicts(repo, doc)) == [
+        ("batch-size", "3,200", False, "32"),
+        ("port_number", "8,080", True, "8080"),
+    ]
+
+
 def test_prose_needs_the_default_next_to_the_name(repo: Path) -> None:
     doc = "Each request consumes `max_retries` units of this quota (default 1 when omitted).\n"
     assert _verdicts(repo, doc) == []

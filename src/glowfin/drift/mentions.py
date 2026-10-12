@@ -163,10 +163,27 @@ def historical(statement: Statement) -> bool:
     )
 
 
+def _replaced(statement: Statement) -> set[str] | None:
+    """For "use `new` instead of `old`": the spans after "instead of", which name the old thing
+    on purpose (the others are still claims about the code). ``None`` when the statement is
+    about the past as a whole."""
+    if statement.context and _HISTORICAL_HEADING_RE.search(statement.context.split("|")[0]):
+        return None
+    triggers = [m.group(0).lower() for m in _HISTORICAL_RE.finditer(statement.text)]
+    if not triggers or any(t != "instead of" for t in triggers):
+        return None
+    after = statement.text[statement.text.lower().index("instead of") :]
+    return {span.strip() for span in re.findall(r"`([^`]+)`", after)}
+
+
 def mentions(statement: Statement, project: Project) -> list[Mention]:
     """The checkable mentions in one statement (see the module docstring)."""
+    replaced: set[str] = set()
     if historical(statement):
-        return []
+        exempt = _replaced(statement)
+        if exempt is None:
+            return []
+        replaced = exempt
     found: list[Mention] = []
     if statement.block is not None:
         if statement.block in _SHELL_BLOCKS:
@@ -176,7 +193,7 @@ def mentions(statement: Statement, project: Project) -> list[Mention]:
     named = _programs_named(statement.text, project)
     for span in statement.code_spans:
         span = span.strip()
-        if not span or span in external:
+        if not span or span in external or span in replaced:
             continue
         if " " in span:
             found += _command(statement, span, project, in_block=False)

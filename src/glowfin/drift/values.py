@@ -74,7 +74,9 @@ _SCOPE_STOPWORDS = frozenset(
 )
 _STOP_GAP = r"(?!(?:when|if|which|that|and|or|but|unless|while|because|is|are|was)\b)"
 _KEY = r"`(?P<key>-{0,2}[A-Za-z_][\w.-]*)`"
-_VALUE = r"(?:`(?P<code>[^`]+)`|(?P<bare>-?\d[\w.]*%?|true|false|none|null|nil)\b)"
+# A bare number may group its thousands: "(default 3,000)" is 3000, not 3.
+_BARE_NUMBER = r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!,?\d)|-?\d[\w.]*%?"
+_VALUE = rf"(?:`(?P<code>[^`]+)`|(?P<bare>{_BARE_NUMBER}|true|false|none|null|nil)\b)"
 _GAP = rf"(?:\s+{_STOP_GAP}[\w-]+){{0,2}}"
 _PROSE = [
     re.compile(_KEY + _GAP + r"\s+defaults?\s+to\s+" + _VALUE, re.I),
@@ -195,7 +197,11 @@ def _usable(claim: ValueClaim) -> bool:
     value = claim.value
     if not value or len(value) > 120 or re.search(r"[<>{}$]|\.\.\.|\s", value.strip()):
         return False
-    return "," not in value or value.startswith(("[", "("))
+    return (
+        "," not in value
+        or value.startswith(("[", "("))
+        or bool(re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", value))  # 3,000
+    )
 
 
 def _table_claims(statement: Statement) -> list[ValueClaim]:

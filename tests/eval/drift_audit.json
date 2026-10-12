@@ -51,6 +51,10 @@
     "note": "curl UINT_SETS.md: uint_tbl renamed uint32_tbl",
     "verdict": "real"
   },
+  "4f13134904619960": {
+    "note": "gson UserGuide:538 recommends JsonPrintFormatter (removed in 2010) instead of JsonCompactFormatter",
+    "verdict": "real"
+  },
   "5e14c2d7f8f0171e": {
     "note": "gson UserGuide: JsonFormatter classes removed in 2010",
     "verdict": "real"

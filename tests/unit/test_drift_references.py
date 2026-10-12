@@ -169,6 +169,11 @@ def test_placeholders_links_and_other_tools_are_left_alone(workspace: Workspace)
 def test_historical_statements_are_not_drift(workspace: Workspace) -> None:
     assert _stale(workspace, "`old_helper()` was removed in 2.0; use `new_helper()`.") == []
     assert _stale(workspace, "The deprecated `--verbose` flag is gone.") == []
+    # What a sentence says to use instead is still a claim about the code.
+    assert _stale(workspace, "Use `new_helper()` instead of `old_helper()`.") == []
+    assert _stale(workspace, "Call `old_helper()` instead of `other()`.") == [
+        ("identifier", "old_helper()", "new_helper()", "high")
+    ]
 
 
 def test_versioned_docs_are_at_most_medium(workspace: Workspace) -> None:
