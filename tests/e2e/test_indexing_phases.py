@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import asdict
 from pathlib import Path
 
@@ -221,6 +222,10 @@ def test_the_cli_stops_cleanly_and_resumes(tmp_path: Path, monkeypatch: pytest.M
     assert "Finish with: glowfin index jobs" in printed
     listed = CliRunner().invoke(cli.app, ["list"])
     assert "meaning" in listed.output
+    checked = CliRunner().invoke(cli.app, ["doctor", "--offline", "--json"])
+    assert any(
+        "embedding isn't finished" in check["message"] for check in json.loads(checked.stdout)
+    )
 
     _use(state, RecordingEncoder())
     resumed = CliRunner().invoke(cli.app, ["index", "jobs"])

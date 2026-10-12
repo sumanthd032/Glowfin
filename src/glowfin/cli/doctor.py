@@ -240,6 +240,7 @@ def _check_data(config: Config) -> Check:
 
 
 def _check_repos(config: Config) -> list[Check]:
+    from glowfin.cli.repos import meaning_coverage
     from glowfin.storage.health import index_problem
 
     repos = _common.metadata_store().list_repos()
@@ -288,6 +289,17 @@ def _check_repos(config: Config) -> list[Check]:
                     f"{repo.name} is marked as being indexed. If nothing is indexing it, the last "
                     "run was interrupted.",
                     f"glowfin index {repo.id[:8]}",
+                )
+            )
+        elif coverage := meaning_coverage(repo):
+            checks.append(
+                Check(
+                    area,
+                    "info",
+                    f"{repo.name}: embedding isn't finished; {coverage}. It is being embedded "
+                    "now if glowfin serve or another glowfin index runs on it.",
+                    "glowfin doctor --fix",
+                    _reindex(repo.source, full=False),
                 )
             )
     if not checks:
@@ -379,7 +391,9 @@ def _print(checks: list[Check]) -> None:
 
 def doctor(
     fix: bool = typer.Option(
-        False, "--fix", help="Download missing models and rebuild out-of-date indexes."
+        False,
+        "--fix",
+        help="Download missing models, rebuild out-of-date indexes and finish embedding.",
     ),
     offline: bool = typer.Option(
         False, "--offline", help="Skip the online checks (the API key and a running server)."
