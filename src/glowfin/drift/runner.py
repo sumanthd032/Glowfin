@@ -39,7 +39,13 @@ from glowfin.drift.judge import Item, StatementJudge
 from glowfin.drift.project import Project
 from glowfin.drift.references import check_references
 from glowfin.drift.statements import Statement, read_statements
-from glowfin.drift.values import ValueIndex, check_values, value_claims
+from glowfin.drift.values import (
+    ValueIndex,
+    ValueVerdict,
+    check_values,
+    served_port_claims,
+    value_claims,
+)
 from glowfin.generation.prompt import ContextExcerpt, select_context
 from glowfin.generation.redact import redact_excerpts
 from glowfin.utils.logger import get_logger
@@ -174,6 +180,20 @@ async def detect_drift(
     return finish(run)
 
 
+def _value_reason(verdict: ValueVerdict, shown: str) -> str:
+    claim, code = verdict.claim, verdict.evidence.value
+    if claim.form == "url":  # "`tool serve` ... http://localhost:8000"
+        if verdict.supported:
+            return f"`{claim.command}` listens on port `{code}` unless given `--port`."
+        return (
+            f"The docs show `{claim.command}` at port `{claim.value}`; without `--port` it "
+            f"listens on `{code}`."
+        )
+    if verdict.supported:
+        return f"`{shown}` defaults to `{code}` in the code."
+    return f"The docs say `{shown}` defaults to `{claim.value}`; the code sets `{code}`."
+
+
 async def check_statements(
     state: Any,
     repo: RepoRecord,
@@ -232,7 +252,7 @@ async def check_statements(
         )
     report("values", len(findings), len(statements))
     current = [s for s in statements if roles.get(s.doc_file, DocRole.CURRENT) == DocRole.CURRENT]
-    claims = value_claims(current)
+    claims = value_claims(current) + served_port_claims(current, workspace.project)
     index = await asyncio.to_thread(ValueIndex.build, root, workspace.tree, claims)
     for verdict in check_values(claims, index):
         s = verdict.claim.statement
@@ -251,12 +271,7 @@ async def check_statements(
                 code_end=evidence.line,
                 code_symbol=evidence.owner or None,
                 code_excerpt=evidence.text,
-                reason=(
-                    f"The docs say `{shown}` defaults to `{verdict.claim.value}`; the code sets "
-                    f"`{evidence.value}`."
-                    if not verdict.supported
-                    else f"`{shown}` defaults to `{evidence.value}` in the code."
-                ),
+                reason=_value_reason(verdict, shown),
                 kind="value",
                 suggestion=None if verdict.supported else evidence.value,
                 subject=verdict.claim.key,

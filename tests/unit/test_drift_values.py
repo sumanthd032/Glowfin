@@ -338,3 +338,52 @@ impl Default for BuildConfig {
 def test_a_definition_bullet_default_belongs_to_its_term(repo: Path) -> None:
     doc = "- `IMAGE_TAG`: tag for the `max_retries` image (default: `latest`)\n"
     assert _verdicts(repo, doc) == [("IMAGE_TAG", "latest", True, "latest")]
+
+
+SERVE_CLI = """\
+import typer
+
+app = typer.Typer()
+
+
+@app.command()
+def serve(port: int = typer.Option(8000, "--port", "-p")) -> None:
+    \"\"\"Start the dashboard.\"\"\"
+
+
+@app.command()
+def proxy(port: int = typer.Option(9000, "--port")) -> None:
+    \"\"\"Forward requests.\"\"\"
+"""
+
+
+def test_a_served_url_is_the_commands_port_default(tmp_path: Path) -> None:
+    from glowfin.drift.project import Project
+    from glowfin.drift.values import served_port_claims
+
+    files = {
+        "pyproject.toml": '[project]\nname = "jobs"\n\n[project.scripts]\njobs = "jobs.cli:app"\n',
+        "jobs/cli.py": SERVE_CLI,
+    }
+    for rel, text in files.items():
+        (tmp_path / rel).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / rel).write_text(text)
+    tree = Tree.of(list(files))
+    project = Project.read(tmp_path, tree)
+    doc = (
+        "Run `jobs serve` and open http://localhost:8000 in a browser.\n\n"
+        "Run `jobs serve`, then open http://localhost:8080.\n\n"
+        "Run `jobs serve --port 8080` and open http://localhost:8080.\n\n"
+        "Run `jobs status` and open http://localhost:3000.\n\n"
+        "Start Grafana and open http://localhost:3000.\n"
+    )
+    claims = served_port_claims(read_statements("README.md", doc), project)
+    assert [(c.command, c.value) for c in claims] == [
+        ("serve", "8000"), ("serve", "8080"), ("status", "3000")
+    ]  # fmt: skip
+    verdicts = check_values(claims, ValueIndex.build(tmp_path, tree, claims))
+    # `status` has no --port of its own, and the project has two: nothing to compare with.
+    assert [(v.claim.value, v.supported, v.evidence.value, v.confidence) for v in verdicts] == [
+        ("8000", True, "8000", "high"),
+        ("8080", False, "8000", "high"),
+    ]

@@ -12,7 +12,9 @@ strict on purpose: silence is better than a false alarm.
   ``30``)", "``key``, default 30", "the default ``key`` is 30", "``key`` is ``30`` by default";
 * a definition list item ("- ``KEY``: what it is (default: ``30``)"), where the default belongs
   to the term being defined, not to other names in the line;
-* in a TOML, INI or YAML example, a ``key = value`` line whose comment says it is the default.
+* in a TOML, INI or YAML example, a ``key = value`` line whose comment says it is the default;
+* a local URL next to one of the project's commands ("``tool serve`` ... http://localhost:8000")
+  with no port given: that command's ``--port`` default (:func:`served_port_claims`).
 
 **What counts as the code's default.** Only bindings that can't be an unrelated assignment:
 
@@ -55,6 +57,7 @@ from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from glowfin.drift.docset import Tree
+    from glowfin.drift.project import Project
     from glowfin.drift.statements import Statement
 
 logger = get_logger("drift.values")
@@ -135,8 +138,9 @@ class ValueClaim:
     statement: Statement
     key: str  # as written, without leading dashes ("max_retries", "image.tag", "PORT")
     value: str  # as written, unquoted
-    form: str  # "table" | "prose" | "config"
+    form: str  # "table" | "prose" | "config" | "url"
     flag: bool = False  # written as --flag
+    command: str = ""  # for "url": the subcommand that serves it ("serve")
 
     @property
     def name(self) -> str:
@@ -188,6 +192,36 @@ def value_claims(statements: list[Statement]) -> list[ValueClaim]:
         elif statement.block in _CONFIG_BLOCKS:
             claims += _config_claims(statement)
     return [c for c in claims if _usable(c)]
+
+
+# "Run `tool serve`, then open http://localhost:8000": the port the command listens on unless
+# told otherwise, i.e. its --port flag's default.
+_LOCAL_URL_RE = re.compile(r"\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):(\d{2,5})\b")
+_PORT_GIVEN_RE = re.compile(
+    r"--port\b|(?<![\w-])-p\s*\d|--(?:bind|addr|address|listen|http-port|web\.listen-address)\b|"
+    r"\bPORT\s*=|\b\d{2,5}:\d{2,5}\b",
+    re.IGNORECASE,
+)
+
+
+def served_port_claims(statements: list[Statement], project: Project) -> list[ValueClaim]:
+    """``tool serve`` with a local URL in the same line or sentence and no port given: a
+    claim that ``serve``'s ``--port`` defaults to the URL's port."""
+    from glowfin.drift.mentions import mentions
+
+    claims: list[ValueClaim] = []
+    for statement in statements:
+        ports = set(_LOCAL_URL_RE.findall(statement.text))
+        if len(ports) != 1 or _PORT_GIVEN_RE.search(statement.text):
+            continue
+        commands = {
+            m.lookup
+            for m in mentions(statement, project)
+            if m.kind == "subcommand" and m.program and project.owns(m.program.split()[0])
+        }
+        if len(commands) == 1:
+            claims.append(ValueClaim(statement, "port", ports.pop(), "url", True, commands.pop()))
+    return claims
 
 
 def _usable(claim: ValueClaim) -> bool:
@@ -506,6 +540,12 @@ class ValueIndex:
             near = [b for b in pool if b.file.startswith(f"{project}/")]
             foreign = bool(pool) and not near
             pool = near or pool
+        if claim.form == "url":
+            # Only the serving command's own --port, or the project's one and only --port.
+            owned = [b for b in pool if b.owner and _words(claim.command) & _words(b.owner)]
+            if owned:
+                return owned, True, foreign
+            return (pool if len(pool) == 1 else []), False, foreign
         heading = claim.statement.context.split("columns:", 1)[0]
         words = _words(heading)
         if kind == "path":
@@ -1175,6 +1215,8 @@ def check_values(claims: list[ValueClaim], index: ValueIndex) -> list[ValueVerdi
         # A plain name the docs don't write as a flag, matched only by a flag: weaker.
         loose = claim.kind == "name" and kinds == {"flag"} and not pinned
         strong = "param" not in kinds and (pinned or len(files) == 1) and not loose
+        if claim.form == "url" and not pinned:
+            strong = False  # the URL may be another service's; only the command's own is sure
         verdicts.append(
             ValueVerdict(claim, False, first, "high" if strong else "medium", len(pool))
         )

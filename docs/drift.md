@@ -88,7 +88,10 @@ Glowfin pairs names with documented defaults in:
   "`timeout` (default: `30`)", "`timeout` is `30` by default";
 - definition lists, where a default belongs to the term being defined, not to other names in the
   line ("- `E2E_REPOSERVER_PORT`: port for `argocd-reposerver` (default: `8081`)");
-- settings in TOML, INI and YAML examples whose comment says they are the default.
+- settings in TOML, INI and YAML examples whose comment says they are the default;
+- a local address next to one of the project's commands ("run `tool serve`, then open
+  http://localhost:8000"), which documents that command's `--port` default. It is compared with
+  that command's own `--port` (or the project's only one), and skipped when the line gives a port.
 
 It compares each one with what the code sets, reading only definitions that can't be an unrelated
 assignment:
