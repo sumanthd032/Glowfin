@@ -30,6 +30,7 @@ other names ignore case, which errs on the side of "still exists".
 from __future__ import annotations
 
 import difflib
+import functools
 import re
 import subprocess
 import threading
@@ -160,6 +161,9 @@ class Removal:
     renamed_to: str | None = None
 
 
+# Whether a file (path, decoded lines) defines a name: see History.definition_removals.
+Defines = Callable[[str, str, list[str]], bool]
+
 # How much of the code before a removal is read to tell a definition from a use.
 _EVIDENCE_FILES = 150
 _EVIDENCE_LINES = 300
@@ -184,6 +188,7 @@ _WORDLIST_RE = re.compile(
 )
 
 
+@functools.lru_cache(maxsize=262_144)  # asked for every file of every revision read
 def _evidence(path: str) -> bool:
     """Whether ``path`` can show that a name was part of the code."""
     return (
@@ -321,24 +326,43 @@ class History:
         if not keys or not self.is_git:
             return []
         args = [a for k in sorted(keys) for a in ("-e", _word(k).decode("utf-8", "replace"))]
-        listed = self._git("grep", "-l", "-I", "-i", "-w", "-F", "--untracked", *args)
+        # git finds the candidate lines (path NUL number NUL text); the exact match is ours.
+        listed = self._run("grep", "-n", "-z", "-I", "-i", "-w", "-F", "--untracked", *args)
         matchers = [_matcher(k) for k in keys]
+        hits: dict[str, list[tuple[int, bytes]]] = {}
+        count = 0
+        for record in listed.split(b"\n"):
+            parts = record.split(b"\0", 2)
+            if len(parts) != 3 or not parts[1].isdigit():
+                continue
+            rel = parts[0].decode("utf-8", "replace")
+            if is_doc_path(rel) or not any(match(parts[2]) for match in matchers):
+                continue
+            hits.setdefault(rel, []).append((int(parts[1]), parts[2]))
+            count += 1
+            if count >= limit:
+                break
         out: list[tuple[str, int, str, list[str]]] = []
-        for rel in listed.splitlines():
-            if not rel or is_doc_path(rel):
-                continue
-            try:
-                data = (self.root / rel).read_bytes()
-            except OSError:
-                continue
-            lines = data.decode("utf-8", "replace").splitlines()
-            for number, line in enumerate(data.splitlines(), start=1):
-                if any(match(line) for match in matchers):
-                    before = lines[max(0, number - 1 - context) : number - 1]
-                    out.append((rel, number, lines[number - 1], before))
-                    if len(out) >= limit:
-                        return out
+        for rel, found in hits.items():
+            lines: list[str] = []
+            if context:
+                try:
+                    lines = (self.root / rel).read_bytes().decode("utf-8", "replace").split("\n")
+                except OSError:
+                    continue
+            for number, raw in found:
+                text = raw.decode("utf-8", "replace").rstrip("\r")
+                before = [b.rstrip("\r") for b in lines[max(0, number - 1 - context) : number - 1]]
+                out.append((rel, number, text, before))
         return out
+
+    def expect(self, names: Iterable[str]) -> None:
+        """Get ready to look for all of ``names`` in history, so that the searches for any of
+        them (:meth:`removals`, :meth:`definition_removals`) read each file once."""
+        wanted = frozenset(key(n) for n in names if n)
+        if not wanted <= self._wanted:
+            self._blob_words.clear()
+            self._wanted = wanted | self._wanted
 
     def published(self, sha: str) -> bool:
         """Whether a commit is on the remote's branch (so a link to it on the forge works),
@@ -423,7 +447,7 @@ class History:
 
     def _words_at(self, rev: str, wanted: frozenset[bytes]) -> set[bytes]:
         """Which of ``wanted`` are words in the project's own non-documentation files at ``rev``."""
-        if wanted != self._wanted:
+        if not wanted <= self._wanted:  # words cached for another search: read again
             self._blob_words.clear()
             self._wanted = wanted
         files = [(path, sha) for path, sha in self.tree(rev).items() if sha and _evidence(path)]
@@ -434,12 +458,12 @@ class History:
             if b"\0" in data[:8000]:
                 self._blob_words[sha] = _EMPTY
                 continue
-            hits = words_of(data, manifest=sha in manifests) & wanted
+            hits = words_of(data, manifest=sha in manifests) & self._wanted
             self._blob_words[sha] = frozenset(hits) if hits else _EMPTY
         found: set[bytes] = set()
         for sha in blobs:
             found |= self._blob_words.get(sha, _EMPTY)
-        return found
+        return found & wanted
 
     def _paths_at(self, rev: str) -> set[str]:
         files = self.tree(rev)
@@ -507,6 +531,117 @@ class History:
             renamed = self._rename(lineage[b], lineage[b - 1], first) if b > 0 else None
             for name in by_key[k]:
                 out[name] = Removal(name, commit, before, renamed)
+        return out
+
+    def definition_removals(self, names: Iterable[str], defines: Defines) -> dict[str, Removal]:
+        """For each of ``names`` that nothing in the working tree defines any more, though the
+        word may remain: the commit after which nothing did.
+
+        ``defines(name, path, lines)`` says whether one of the project's own files (its decoded
+        lines) defines ``name``; it is only asked about files that have the word. This is
+        :meth:`removals` with definitions in place of words, for a command whose function was
+        renamed while its name stays in help texts, or an environment variable the code
+        stopped reading while a Dockerfile still sets it. Names defined now, or never, are
+        left out."""
+        unique = list(dict.fromkeys(names))
+        if not self.is_git or not unique:
+            return {}
+        unique = [n for n in unique if n not in self._defined_now(unique, defines)]
+        if not unique:
+            return {}
+        keys = {n: key(n) for n in unique}
+        wanted = frozenset(keys.values())
+        verdicts: dict[tuple[str, str, str], bool] = {}  # (name, path, blob) -> defines
+
+        def defined_at(rev: str, group: set[str]) -> set[str]:
+            self._words_at(rev, wanted)
+            asks: dict[str, list[tuple[str, str]]] = {}  # blob -> [(name, path)]
+            found: set[str] = set()
+            for path, sha in self.tree(rev).items():
+                words = self._blob_words.get(sha, _EMPTY) if sha and _evidence(path) else _EMPTY
+                for name in group:
+                    if keys[name] not in words:
+                        continue
+                    verdict = verdicts.get((name, path, sha))
+                    if verdict is None:
+                        asks.setdefault(sha, []).append((name, path))
+                    elif verdict:
+                        found.add(name)
+            for sha, data in self._cat_blobs(list(asks)):
+                lines = data.decode("utf-8", "replace").splitlines()
+                for name, path in asks[sha]:
+                    verdicts[(name, path, sha)] = verdict = defines(name, path, lines)
+                    if verdict:
+                        found.add(name)
+            return found
+
+        lineage = self.first_parent()
+        last_seen: dict[str, int] = {}
+        newer_absent: dict[str, int] = {}
+        remaining = set(unique)
+        previous = -1
+        for offset in self.samples():
+            if not remaining:
+                break
+            present = defined_at(lineage[offset], remaining)
+            for n in present:
+                last_seen[n], newer_absent[n] = offset, previous
+            remaining -= present
+            previous = offset
+        boundary: dict[str, int] = {}
+
+        def search(group: set[str], absent: int, present: int) -> None:
+            if not group:
+                return
+            if present - absent <= 1:
+                for n in group:
+                    boundary[n] = present
+                return
+            mid = (absent + present) // 2
+            here = defined_at(lineage[mid], group)
+            search(here, absent, mid)
+            search(group - here, mid, present)
+
+        groups: dict[tuple[int, int], set[str]] = {}
+        for n, offset in last_seen.items():
+            groups.setdefault((newer_absent[n], offset), set()).add(n)
+        for (gone_at, seen_at), group in groups.items():
+            if gone_at < 0:
+                for n in group:
+                    boundary[n] = 0
+            else:
+                search(group, gone_at, seen_at)
+
+        commits = self._commits({lineage[b - 1] for b in boundary.values() if b > 0})
+        out: dict[str, Removal] = {}
+        for n, b in boundary.items():
+            self._words_at(lineage[b], wanted)  # the evidence below reads the cached words
+            out[n] = Removal(
+                n,
+                commits.get(lineage[b - 1]) if b > 0 else None,
+                self._lines_with(lineage[b], n, limit=_EVIDENCE_LINES),
+                self._rename(lineage[b], lineage[b - 1], n) if b > 0 else None,
+            )
+        return out
+
+    def _defined_now(self, names: list[str], defines: Defines) -> set[str]:
+        """Which of ``names`` the working tree's own files define."""
+        out: set[str] = set()
+        for name in names:
+            k = key(name)
+            listed = self._git(
+                "grep", "-l", "-I", "-i", "-w", "-F", "--untracked", "-e", _word(k).decode()
+            )
+            for rel in listed.splitlines():
+                if not rel or not _evidence(rel):
+                    continue
+                try:
+                    data = (self.root / rel).read_bytes()
+                except OSError:
+                    continue
+                if defines(name, rel, data.decode("utf-8", "replace").splitlines()):
+                    out.add(name)
+                    break
         return out
 
     def path_removals(self, paths: Iterable[str]) -> dict[str, Removal]:

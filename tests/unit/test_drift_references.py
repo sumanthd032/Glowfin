@@ -253,3 +253,96 @@ def test_a_flag_derived_from_a_field_still_exists(respelled: Workspace) -> None:
 def test_camel_case_names_are_not_their_lower_case_package(respelled: Workspace) -> None:
     ((kind, name, suggestion, _),) = _stale(respelled, "Register it with `TypeAdapters`.")
     assert (kind, name, suggestion) == ("identifier", "TypeAdapters", "Adapters")
+
+
+@pytest.fixture(scope="module")
+def lingering(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
+    """A typer app whose second commit renamed the `serve` command's function and the
+    variable `JOBS_DATA_DIR`, while help texts, a Dockerfile and compose keep both words; and
+    moved `JOBS_LIMIT_MAX_JOBS` from an explicit read to a prefixed settings field."""
+    root = tmp_path_factory.mktemp("lingering")
+    files = {
+        "pyproject.toml": '[project]\nname = "jobs"\n\n[project.scripts]\njobs = "jobs.cli:app"\n',
+        "jobs/__init__.py": "",
+        "jobs/cli.py": (
+            '"""The `jobs` command: ``serve`` starts the dashboard."""\n\nimport typer\n\n'
+            "app = typer.Typer()\n\n\n@app.command()\ndef serve(port: int = 8000) -> None:\n"
+            '    """Serve the dashboard."""\n\n\n@app.command()\ndef worker() -> None:\n'
+            '    """Start a worker."""\n'
+        ),
+        "jobs/web.py": 'def serve_static(path):\n    """Serve a static file."""\n',
+        "jobs/config.py": (
+            "import os\n\nfrom pydantic import AliasChoices, Field\n"
+            "from pydantic_settings import BaseSettings\n\n\nclass Settings(BaseSettings):\n"
+            "    data_dir: str = Field(\n        default='~/.jobs',\n"
+            '        validation_alias=AliasChoices("JOBS_DATA_DIR", "data_dir"),\n    )\n'
+            '    queue: str = Field("default", validation_alias=AliasChoices("JOBS_QUEUE"))\n\n\n'
+            'MAX_JOBS = int(os.environ.get("JOBS_LIMIT_MAX_JOBS", "4"))\n'
+        ),
+        "Dockerfile": (
+            "FROM python:3.12\nENV JOBS_DATA_DIR=/data \\\n    JOBS_LIMIT_MAX_JOBS=8\n"
+            'CMD ["jobs", "serve"]\n'
+        ),
+        "compose.yaml": "services:\n  jobs:\n    environment:\n      - JOBS_DATA_DIR=/data\n",
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "First version")
+    cli = root / "jobs/cli.py"
+    cli.write_text(cli.read_text().replace("def serve(", "def server("))
+    config = root / "jobs/config.py"
+    config.write_text(
+        config.read_text()
+        .replace('"JOBS_DATA_DIR"', '"JOBS_HOME"')
+        .replace(
+            'MAX_JOBS = int(os.environ.get("JOBS_LIMIT_MAX_JOBS", "4"))\n',
+            "class Limits(BaseSettings):\n    model_config = {'env_prefix': 'JOBS_LIMIT_'}\n"
+            "    max_jobs: int = 4\n",
+        )
+    )
+    _git(root, "commit", "-qam", "Rename the server command and the data folder variable")
+    return Workspace.open(root)
+
+
+def test_a_renamed_command_is_stale_though_its_name_stays_in_help_texts(
+    lingering: Workspace,
+) -> None:
+    assert _stale(lingering, "Start it with `jobs serve`.") == [
+        ("subcommand", "jobs serve", "server", "medium")
+    ]
+    assert _stale(lingering, "Start one with `jobs worker`.") == []
+
+
+def test_a_variable_no_longer_read_is_stale_though_the_dockerfile_sets_it(
+    lingering: Workspace,
+) -> None:
+    statements = read_statements("README.md", "Set `JOBS_DATA_DIR` to move the data.\n")
+    (found,) = check_references(
+        statements, lingering.project, lingering.history, lingering.tree, {}
+    )
+    assert (found.kind, found.name, found.suggestion, found.confidence) == (
+        "env", "JOBS_DATA_DIR", "JOBS_HOME", "medium"
+    )  # fmt: skip
+    assert found.evidence.read_from_env
+    assert found.evidence.before[0][0] == "jobs/config.py"  # the old read, not the Dockerfile
+    assert "no longer reads" in found.reason
+
+
+def test_variables_still_read_or_derived_from_a_prefix_are_fine(lingering: Workspace) -> None:
+    assert _stale(lingering, "Set `JOBS_QUEUE` to pick a queue.") == []
+    # `JOBS_LIMIT_` + the `max_jobs` field: pydantic-settings still reads it.
+    assert _stale(lingering, "Set `JOBS_LIMIT_MAX_JOBS` to run more at once.") == []
+
+
+def test_history_finds_when_a_definition_went(lingering: Workspace) -> None:
+    def defines(name: str, path: str, lines: list[str]) -> bool:
+        return any(line.startswith(f"def {name}(") for line in lines)
+
+    gone = lingering.history.definition_removals(["serve", "worker", "never"], defines)
+    assert set(gone) == {"serve"}
+    assert gone["serve"].commit is not None
+    assert gone["serve"].commit.subject.startswith("Rename the server command")
+    assert gone["serve"].renamed_to == "server"

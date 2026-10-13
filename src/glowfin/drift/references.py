@@ -17,16 +17,22 @@ reports one only with evidence (:mod:`glowfin.drift.history`):
 
 Names that never existed here (placeholders, other tools' flags, other projects' APIs) have no
 history and are never reported.
+
+A command or a prefixed environment variable of the project's own can also go stale while its
+word stays (in help texts, in a Dockerfile that still sets it): those are reported, at medium
+confidence, when an earlier commit definitely defined it and nothing today possibly does (see
+"definitions gone while the word stays" below).
 """
 
 from __future__ import annotations
 
 import posixpath
 import re
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
-from glowfin.drift.docset import DocRole
+from glowfin.drift.docset import DocRole, is_doc_path
 from glowfin.drift.mentions import Mention, mentions
 
 if TYPE_CHECKING:
@@ -40,7 +46,8 @@ CONFIDENCE_ORDER: dict[str, int] = {"low": 0, "medium": 1, "high": 2}
 
 _ENV_READ_RE = re.compile(
     r"getenv|LookupEnv|environ|env::var|env!|process\.env|ENV\[|ENV\.fetch|System\.getenv|"
-    r"envvar|env_var|EnvVar|envVar|os\.Getenv|envconfig|\benv\b|Env\(|getEnv|import\.meta\.env",
+    r"envvar|env_var|EnvVar|envVar|os\.Getenv|envconfig|\benv\b|Env\(|getEnv|import\.meta\.env|"
+    r"AliasChoices|validation_alias",
     re.IGNORECASE,
 )
 _DEF_KEYWORDS = (
@@ -163,15 +170,29 @@ def check_references(
             absent.append(m)
             respelled.add(m)
 
-    removed = history.removals({m.lookup for m in absent if m.kind != "path"})
+    lingering = _lingering(found, set(absent), project, history)
+    kinds: dict[str, set[str]] = {}
+    for m in lingering:
+        kinds.setdefault(m.lookup, set()).add(m.kind)
+    gone = {m.lookup for m in absent if m.kind != "path"}
+    history.expect(gone | set(kinds))  # one pass over history's files for both searches
+    removed = history.removals(gone)
     removed_paths = history.path_removals({p for ps in path_candidates.values() for p in ps})
+    undefined = history.definition_removals(kinds, _defines(kinds))
 
     out: list[StaleReference] = []
     seen: set[tuple[str, int, str]] = set()
-    for m in absent:
+    for m in absent + lingering:
         removal: Removal | None
         suggestion: str | None
-        if m.kind == "path":
+        if m in lingering:
+            # The word stays (help texts, a Dockerfile that still sets the variable), but
+            # nothing defines it since this commit.
+            removal = undefined.get(m.lookup)
+            if removal is None:
+                continue
+            defined, suggestion = True, _suggestion(m, removal.renamed_to)
+        elif m.kind == "path":
             removal = next(
                 (removed_paths[p] for p in path_candidates[m] if p in removed_paths), None
             )
@@ -207,6 +228,8 @@ def check_references(
             # The literal went away without a visible rename: perhaps now derived from the
             # variable (``#[arg(long)] resource_name``), so a person should look.
             confidence = "medium"
+        if m in lingering and confidence == "high":
+            confidence = "medium"  # the word is still there: a person should look
         commit = removal.commit
         out.append(
             StaleReference(
@@ -219,7 +242,7 @@ def check_references(
                     commit.sha if commit else None,
                     commit.date if commit else None,
                     commit.subject if commit else None,
-                    tuple(_shown_lines(m, removal.before)),
+                    tuple(_shown_lines(m, removal.before, m in lingering)),
                     defined,
                     m.kind == "env" and _env_read(m, removal.before),
                     bool(commit and history.published(commit.sha)),
@@ -510,6 +533,308 @@ def _env_read(m: Mention, before: list[tuple[str, int, str]]) -> bool:
     )
 
 
+# --- definitions gone while the word stays ---------------------------------------------------
+#
+# A command whose function was renamed keeps its name in help texts and docstrings; an
+# environment variable the code stopped reading is still set by the Dockerfile, the compose file
+# and CI. The word check above can't see either. Here the evidence is asymmetric on purpose:
+# the history must show a *definite* definition (a command registration, an environment read
+# in the project's source), and today's code must show *nothing that could be one*, read
+# generously (any string literal, any declaration named after it, any read form at all).
+
+_CODE_FILE_RE = re.compile(
+    r"\.(py|pyi|go|js|jsx|mjs|cjs|ts|tsx|mts|cts|rs|c|h|cc|cpp|cxx|hpp|hh|hxx|java|rb|rake|"
+    r"php|cs|kt|kts|swift|sh|bash|zsh|scala|ex|exs|lua|pl|ps1)$"
+)
+_SHELL_FILE_RE = re.compile(r"\.(sh|bash|zsh)$")
+_COMMENT_RE = re.compile(r"^\s*(?:#(?!\s*(?:if|ifdef|ifndef|elif|define|undef)\b)|//|/\*|\*|--|;)")
+_COMMAND_DIRS = frozenset({"cmd", "cmds", "command", "commands", "cli", "subcommands", "bin"})
+# The most lines of today's code read for one name; a word used more than this is too common
+# to tell, and counts as still defined.
+_LINGER_LINES = 2000
+
+
+def _lingering(
+    found: list[Mention], absent: set[Mention], project: Project, history: History
+) -> list[Mention]:
+    """Commands of the project's programs and its own (prefixed) environment variables that
+    are still words in the code, yet that nothing today could be defining."""
+    candidates = [
+        m
+        for m in found
+        if m not in absent
+        and (
+            (m.kind == "subcommand" and m.program and project.owns(m.program.split()[0]))
+            or (m.kind == "env" and m.lookup.split("_", 1)[0] in project.prefixes)
+        )
+    ]
+    if not candidates:
+        return []
+    stems: set[str] | None = None
+    env_sources: tuple[set[str], set[str]] | None = None
+    decided: dict[tuple[str, str, str | None], bool] = {}  # a name is often mentioned often
+    out = []
+    for m in candidates:
+        seen = (m.kind, m.lookup, m.program)
+        if seen not in decided:
+            lines = history.lines_now(_variants(m), context=3, limit=_LINGER_LINES)
+            if len(lines) >= _LINGER_LINES:
+                decided[seen] = False
+            elif m.kind == "subcommand":
+                if stems is None:
+                    stems = _command_file_stems(history.files_now())
+                decided[seen] = not _command_maybe_defined(m, lines, stems)
+            else:
+                if env_sources is None:
+                    env_sources = _env_prefixes(history)
+                decided[seen] = not (
+                    _env_maybe_read(m, lines) or _derived_env(m, history, *env_sources)
+                )
+        if decided[seen]:
+            out.append(m)
+    return out
+
+
+def _parts(identifier: str) -> list[str]:
+    """``newServeCmd`` -> new, serve, cmd; ``run_server`` -> run, server."""
+    spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])", "_", identifier)
+    return [p for p in re.split(r"[_\-]+", spaced.lower()) if p]
+
+
+# Words around a command's name in what defines it: newServeCmd, cmd_serve, ServeOptions.
+_COMMAND_AFFIXES = frozenset(
+    "new cmd command commands sub subcommand run do exec execute handle handler main action "
+    "opts options args arguments flags config impl fn func cli app".split()
+)
+
+
+def _named_for_command(identifier: str, wanted: list[str]) -> bool:
+    """``newServeCmd``, ``serve``, ``ServeOptions`` for ``serve``; not ``serve_static``."""
+    parts = _parts(identifier)
+    for i in range(len(parts) - len(wanted) + 1):
+        if parts[i : i + len(wanted)] == wanted:
+            rest = parts[:i] + parts[i + len(wanted) :]
+            if all(p in _COMMAND_AFFIXES for p in rest):
+                return True
+    return False
+
+
+def _command_file_stems(files: list[str]) -> set[str]:
+    """Command names that files in a commands folder stand for (``cmd/serve.go``,
+    ``commands/run_server.py``, ``cmd/serve/main.go``)."""
+    out = set()
+    for path in files:
+        if not _CODE_FILE_RE.search(path) or _is_test_path(path):
+            continue
+        parts = path.lower().split("/")
+        for i, folder in enumerate(parts[:-1]):
+            if folder in _COMMAND_DIRS:
+                name = parts[i + 1].rsplit(".", 1)[0] if i + 2 == len(parts) else parts[i + 1]
+                name = re.sub(r"^(?:cmd|command)[_-]|[_-](?:cmd|command)$", "", name)
+                out.add("_".join(_parts(name)))
+    return out
+
+
+def _command_maybe_defined(
+    m: Mention, lines: list[tuple[str, int, str, list[str]]], stems: set[str]
+) -> bool:
+    """Whether anything in today's code could define the command: a string literal of its name
+    (outside a command line that runs it), a declaration named after it (``def serve``,
+    ``newServeCmd``, a ``Serve`` enum variant), a shell ``case`` label, or a file in a commands
+    folder."""
+    wanted = _parts(m.lookup)
+    if "_".join(wanted) in stems:
+        return True
+    pascal = "".join(p.title() for p in wanted)
+    program = (m.program or "").split()[-1]
+    # "serve", or a usage line ("serve [flags]"); not prose ("""Serve the built SPA).
+    literal = re.compile(
+        r"(?<![\"'\w])[\"'](?:"
+        + "|".join(re.escape(v) for v in _variants(m))
+        + r")(?:[\"']|\s+[\[<])"
+    )
+    declared = re.compile(rf"\b(?:{_DEF_KEYWORDS})\s+(?:\([^)]*\)\s*)?\*?([A-Za-z_]\w*)")
+    for path, _, text, _ in lines:
+        if _is_test_path(path) or _COMMENT_RE.match(text):
+            continue
+        if program and re.search(rf"(?<![\w-]){re.escape(program)}(?![\w-])", text):
+            continue  # a command line that runs it ("glowfin serve" in a script)
+        if literal.search(text):
+            return True
+        if any(_named_for_command(d, wanted) for d in declared.findall(text)):
+            return True
+        if re.match(rf"^\s*{pascal}\s*(?:[,({{]|\s+\w+\s+`|$)", text):
+            return True  # an enum variant (clap, argh) or a kong command field
+        if _SHELL_FILE_RE.search(path) and re.match(
+            rf"^\s*[\"']?{re.escape(m.lookup)}[\"']?(?:\s*\|[^)]*)?\)", text
+        ):
+            return True
+    return False
+
+
+# How a file *sets* a variable for something else to read: .env files, Dockerfiles, compose,
+# CI and Kubernetes manifests, Makefiles, shell exports. None of them is the project reading it.
+def _env_setting(name: str) -> re.Pattern[str]:
+    n = re.escape(name)
+    return re.compile(
+        rf"^\s*(?:export\s+|ENV\s+|ARG\s+|-\s+|set\s+|setenv\s+|readonly\s+|declare\s+-x\s+)?"
+        rf"[\"']?{n}[\"']?\s*(?:[:?+]?=|:(?![:\w])|\s+\S)|\bENV\s+{n}\b|"
+        rf"(?:^|\s)(?:-e|--env|--build-arg)[\s=][\"']?{n}=|^\s*-?\s*name:\s*[\"']?{n}[\"']?\s*$"
+    )
+
+
+def _env_maybe_read(m: Mention, lines: list[tuple[str, int, str, list[str]]]) -> bool:
+    """Whether anything in today's code could read the variable: any line with its name that
+    isn't a comment or a setting (``ENV NAME=``, ``NAME: value``, ``export NAME=``), and in
+    tests only an actual read."""
+    setting = _env_setting(m.lookup)
+    for path, _, text, _ in lines:
+        if _COMMENT_RE.match(text):
+            continue
+        if _is_test_path(path):
+            if _ENV_READ_RE.search(text):
+                return True
+            continue
+        if not setting.search(text):
+            return True
+    return False
+
+
+# Settings libraries that derive variable names from a prefix and a field or key: pydantic's
+# BaseSettings (env_prefix), viper (SetEnvPrefix + AutomaticEnv), click (auto_envvar_prefix),
+# envconfig, clap's #[arg(env)].
+_ENV_PREFIX_WORDS = (
+    "env_prefix",
+    "SetEnvPrefix",
+    "EnvPrefix",
+    "envPrefix",
+    "auto_envvar_prefix",
+    "ENV_PREFIX",
+    "envvar_prefix",
+)
+
+
+def _env_prefixes(history: History) -> tuple[set[str], set[str]]:
+    """The variable prefixes the code declares (``""`` always) and the settings libraries that
+    derive names without one."""
+    prefixes = {""}
+    for _, _, text, _ in history.lines_now(_ENV_PREFIX_WORDS, context=0):
+        for literal in re.findall(r"[\"']([A-Za-z][A-Za-z0-9_]*)[\"']", text):
+            if literal not in _ENV_PREFIX_WORDS:  # {'env_prefix': 'JOBS_'}: the value
+                prefixes.add(literal.upper().rstrip("_") + "_")
+    return prefixes, history.present_now(["BaseSettings", "AutomaticEnv", "envconfig"])
+
+
+def _derived_env(m: Mention, history: History, prefixes: set[str], mechanisms: set[str]) -> bool:
+    """Whether the variable may be derived from a declared prefix and the name of a field or
+    key that still exists (``GLOWFIN_`` + ``data_dir``), so it is read without being spelled."""
+    if len(prefixes) == 1 and not mechanisms:
+        return False
+    for prefix in prefixes:
+        if not m.lookup.startswith(prefix) or m.lookup == prefix:
+            continue
+        if prefix == "" and not mechanisms:
+            continue
+        if _field_exists(m.lookup[len(prefix) :].lower(), m.lookup, history):
+            return True
+    return False
+
+
+def _field_exists(field_name: str, env: str, history: History) -> bool:
+    """Whether the code has a field or key spelled ``data_dir`` (or ``data-dir``,
+    ``data.dir``, ``dataDir``) in lower case, apart from the variable's own name."""
+    parts = [p for p in field_name.split("_") if p]
+    camel = parts[0] + "".join(p.title() for p in parts[1:])
+    spelled = re.compile(
+        r"(?<![\w.-])(?:"
+        + "[_.-]".join(map(re.escape, parts))
+        + "|"
+        + re.escape(camel)
+        + r")(?![\w-])"
+    )
+    for path, _, text, _ in history.lines_now(["_".join(parts), camel], context=0):
+        if is_doc_path(path) or _is_test_path(path) or env in text:
+            continue
+        if spelled.search(text):
+            return True
+    return False
+
+
+def _defines(kinds: dict[str, set[str]]) -> Callable[[str, str, list[str]], bool]:
+    """The strict test for :meth:`History.definition_removals`: whether a file of the project's
+    source (not its tests) registers the command or reads the variable."""
+
+    def defines(name: str, path: str, lines: list[str]) -> bool:
+        if _is_test_path(path) or not _CODE_FILE_RE.search(path):
+            return False
+        for kind in kinds.get(name, ()):
+            if kind == "subcommand" and _registers_command(name, path, lines):
+                return True
+            if kind == "env" and _reads_env(name, path, lines):
+                return True
+        return False
+
+    return defines
+
+
+_COMMAND_DECORATOR_RE = re.compile(r"^\s*@[\w.]*\b(?:command|group)\b", re.IGNORECASE)
+
+
+def _registers_command(name: str, path: str, lines: list[str]) -> bool:
+    """A command registration: ``add_parser("serve")``, ``.command("serve")`` (click, typer,
+    commander, kingpin), ``Command::new("serve")`` (clap), ``Use: "serve"`` (cobra),
+    ``Name: "serve"`` in a ``cli.Command`` (urfave), ``#[command(name = "serve")]``, a shell
+    ``case`` label, or a function decorated as a command (``@app.command()`` ``def serve``)."""
+    n = re.escape(name)
+    q = r"[\"'`]"
+    registration = re.compile(
+        rf"\b(?:add_parser|add_command|AddCommand)\s*\(\s*{q}{n}{q}|"
+        rf"[.@]\w*command\s*\(\s*(?:name\s*=\s*)?{q}{n}{q}|"
+        rf"\b(?:Command|App|SubCommand)::(?:new|with_name)\s*\(\s*\"{n}\"|"
+        rf"#\[(?:command|clap|structopt)\s*\([^\]]*\bname\s*=\s*\"{n}\"|"
+        rf"\bUse:\s*{q}{n}(?:{q}|\s)|"
+        rf"\bcommand\s*:\s*{q}{n}(?:{q}|\s)",
+        re.IGNORECASE,
+    )
+    snake = re.escape(name.replace("-", "_"))
+    function = re.compile(rf"^\s*(?:async\s+)?def\s+{snake}\s*\(")
+    shell = _SHELL_FILE_RE.search(path)
+    for i, line in enumerate(lines):
+        if name.lower() not in line.lower():
+            continue
+        if registration.search(line):
+            return True
+        if re.search(rf"\bName:\s*{q}{n}{q}", line) and any(
+            "Command{" in above for above in lines[max(0, i - 3) : i + 1]
+        ):
+            return True
+        if function.match(line) and any(
+            _COMMAND_DECORATOR_RE.match(above) for above in lines[max(0, i - 6) : i]
+        ):
+            return True
+        if shell and re.match(rf"^\s*[\"']?{n}[\"']?(?:\s*\|[^)]*)?\)", line):
+            return True
+    return False
+
+
+def _reads_env(name: str, path: str, lines: list[str]) -> bool:
+    """An environment read of exactly ``name`` in source code: the quoted name with a read on
+    the line or just above (``os.environ.get(\\n    "NAME"``), or ``$NAME`` in a shell script."""
+    n = re.escape(name)
+    quoted = re.compile(rf"[\"'`]{n}[\"'`]")
+    shell = _SHELL_FILE_RE.search(path)
+    for i, line in enumerate(lines):
+        if name not in line or _COMMENT_RE.match(line):
+            continue
+        if shell and re.search(rf"\$\{{?{n}\b", line):
+            return True
+        if quoted.search(line) and any(
+            _ENV_READ_RE.search(above) for above in lines[max(0, i - 2) : i + 1]
+        ):
+            return True
+    return False
+
+
 _TEST_PATH_RE = re.compile(
     r"(^|/)(tests?|testing|testdata|test-data|e2e|integration|fixtures?|spec|__tests__|mocks?)/|"
     r"(_test\.go|_test\.py|\.test\.[jt]sx?|\.spec\.[jt]sx?|_spec\.rb|Test\.java)$|(^|/)test_[^/]+\.py$"
@@ -575,10 +900,26 @@ def _confidence(
     return level
 
 
-def _shown_lines(m: Mention, before: list[tuple[str, int, str]]) -> list[tuple[str, int, str]]:
-    """Up to three lines to show as "where it was", definitions first."""
+def _shown_lines(
+    m: Mention, before: list[tuple[str, int, str]], lingering: bool = False
+) -> list[tuple[str, int, str]]:
+    """Up to three lines to show as "where it was", definitions first (for a name that is
+    still a word, the source line that defined it before anything that only sets or runs it)."""
     if m.kind in {"path"}:
         return []
     patterns = _definition_patterns(m)
-    ranked = sorted(before, key=lambda b: not any(p.search(b[2]) for p in patterns))
+    snake = re.escape(m.lookup.replace("-", "_"))
+
+    def rank(line: tuple[str, int, str]) -> int:
+        path, _, text = line
+        matched = any(p.search(text) for p in patterns)
+        if lingering and _CODE_FILE_RE.search(path) and not _is_test_path(path):
+            if _registers_command(m.lookup, path, [text]) or _reads_env(m.lookup, path, [text]):
+                return 0
+            if re.search(rf"\b(?:def|func|fn|function)\s+{snake}\b", text):
+                return 0
+            return 1 if matched else 2
+        return 1 if matched else 2
+
+    ranked = sorted(before, key=rank)
     return [(path, line, text.strip()[:200]) for path, line, text in ranked[:3]]

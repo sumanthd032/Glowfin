@@ -60,6 +60,25 @@ Matching respects how names are written:
   (`--resource-name` removed while `resourceName` stays), unless the code derives the flag from
   that variable (clap or structopt `#[arg(long)]` fields, typer parameters, kong tags).
 
+Some names outlive what defined them. A command's function is renamed while its old name stays in
+help texts. The code stops reading an environment variable while the Dockerfile, the compose
+file and CI still set it. For the project's own commands and its own prefixed environment
+variables, Glowfin also reports a name that is still a word but that nothing defines any more.
+The evidence is deliberately lopsided:
+
+- **Then:** an earlier commit must show a definite definition in the project's source. That
+  means a command registration (`add_parser("serve")`, `.command("serve")`, `Use: "serve"`,
+  `Command::new("serve")`, an `@app.command()` function) or an environment read of the exact
+  name (`os.environ.get("NAME")`, `AliasChoices("NAME")`, `$NAME` in a shell script).
+- **Now:** nothing in today's code may look even possibly like a definition. That rules out any
+  string literal of the command's name, any declaration named after it (`newServeCmd`,
+  `ServeOptions`), a file in a `cmd/` or `commands/` folder, and any line with the variable that
+  doesn't merely set it (`ENV NAME=`, `NAME: value`, `export NAME=`).
+- **Derived:** a variable that a settings library may build from a declared prefix and a field
+  that still exists (`env_prefix="APP_"` and `data_dir`) counts as still read.
+
+These findings are `medium` at most, since the word is still there and a person should look.
+
 ### Values
 
 Glowfin pairs names with documented defaults in:
