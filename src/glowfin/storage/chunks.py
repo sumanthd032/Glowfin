@@ -232,6 +232,20 @@ class ChunkStore:
         by_id = {row["chunk_id"]: self._row_to_chunk(row) for row in rows}
         return [by_id[cid] for cid in ids if cid in by_id]
 
+    def file_chunks(self, path: str, limit: int = 400) -> list[IndexChunk]:
+        """Every chunk of one file, in line order (at most ``limit``)."""
+        table = self._table()
+        if table is None:
+            return []
+        rows = (
+            table.search()
+            .where(f"file_path = {_quote(path)}")
+            .select([*_CHUNK_FIELDS])
+            .limit(limit)
+            .to_list()
+        )
+        return [self._row_to_chunk(r) for r in sorted(rows, key=lambda r: r["start_line"])]
+
     def first_chunks(self, paths: list[str]) -> list[IndexChunk]:
         """The opening chunk of each file (module docstring, title section), in ``paths`` order."""
         table = self._table()

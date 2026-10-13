@@ -156,3 +156,28 @@ def test_a_sentence_starting_on_a_new_line_has_that_line() -> None:
         (2, "Second one starts here and goes on."),
         (3, "Third."),
     ]
+
+
+def test_nested_list_items_know_the_item_they_belong_to() -> None:
+    doc = """# Scorer
+
+- Returns `{"score": float, "verdict": str}`
+  - high: >= 0.75
+  - low: >= 0.25
+
+    Explained further here.
+- Loads the model
+1. Step one
+   1. Its first part
+
+A paragraph after the list.
+"""
+    parents = {s.text: s.parent for s in read_statements("a.md", doc)}
+    returns = 'Returns `{"score": float, "verdict": str}`'
+    assert parents[returns] == ""
+    assert parents["high: >= 0.75"] == returns
+    assert parents["low: >= 0.25"] == returns
+    assert parents["Explained further here."] == "low: >= 0.25"
+    assert parents["Loads the model"] == ""
+    assert parents["Its first part"] == "Step one"
+    assert parents["A paragraph after the list."] == ""

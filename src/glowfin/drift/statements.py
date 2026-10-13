@@ -35,6 +35,7 @@ _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?
 _CODE_SPAN_RE = re.compile(r"``(.+?)``|`([^`\n]+)`")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\"])")
 _IGNORE = "glowfin-ignore"
+_PARENT_CHARS = 200
 _GENERATED_MARK_RE = re.compile(
     r"<!--\s*(begin|start|end|stop)\b[^>]*\b(?:auto-?)?generated\b|"
     r"<!--\s*(?:auto-?)?generated\b[^>]*\b(begin|start|end|stop)\b",
@@ -135,6 +136,9 @@ class Statement:
     code_spans: tuple[str, ...] = ()
     block: str | None = None  # language of the fenced block it came from ("" if unnamed)
     columns: tuple[str, ...] = field(default=(), compare=False)  # table cells, for table rows
+    # The list item a nested item belongs to: "high: >= 0.75" means little without the
+    # "Returns {score, verdict}" above it.
+    parent: str = field(default="", compare=False)
 
     @property
     def in_code_block(self) -> bool:
@@ -159,6 +163,8 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
     ignore_next = False
     paragraph: list[tuple[int, str]] = []
     table_header: tuple[str, ...] = ()
+    items: list[tuple[int, str]] = []  # the open list items: (indent, first line)
+    parent = ""
 
     def context() -> str:
         return " > ".join(title for _, title in headings)
@@ -166,7 +172,7 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
     def flush() -> None:
         nonlocal paragraph
         if paragraph:
-            statements.extend(_sentences(doc_file, paragraph, context()))
+            statements.extend(_sentences(doc_file, paragraph, context(), parent))
         paragraph = []
 
     rst_titles, rst_rules = _rst_headings(lines) if doc_file.endswith(".rst") else ({}, set())
@@ -295,14 +301,14 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
             flush()
             level, title = rst_titles[number]
             headings = [h for h in headings if h[0] < level] + [(level, _plain(title))]
-            table_header = ()
+            table_header, items, parent = (), [], ""
             continue
         heading = _ATX_RE.match(line)
         if heading:
             flush()
             level = len(heading.group(1))
             headings = [h for h in headings if h[0] < level] + [(level, _plain(heading.group(2)))]
-            table_header = ()
+            table_header, items, parent = (), [], ""
             continue
         stripped = line.strip()
         if stripped.startswith("|"):
@@ -330,10 +336,21 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
         if not stripped or _SKIP_LINE_RE.match(stripped) or stripped.startswith("<!--"):
             flush()
             continue
+        indent = len(line) - len(line.lstrip())
         if _LIST_RE.match(line):
             flush()
-            paragraph = [(number, _LIST_RE.sub("", line).strip())]
+            while items and items[-1][0] >= indent:
+                items.pop()
+            parent = items[-1][1][:_PARENT_CHARS] if items else ""
+            item = _LIST_RE.sub("", line).strip()
+            items.append((indent, item))
+            paragraph = [(number, item)]
             continue
+        if not paragraph:  # a paragraph starts: inside the last list item only if indented
+            if indent and items:
+                parent = items[-1][1][:_PARENT_CHARS]
+            else:
+                items, parent = [], ""
         paragraph.append((number, stripped))
     flush()
     return [s for s in statements if s.text.strip(" -*|")]
@@ -367,7 +384,9 @@ def _rst_headings(lines: list[str]) -> tuple[dict[int, tuple[int, str]], set[int
     return titles, rules
 
 
-def _sentences(doc_file: str, paragraph: list[tuple[int, str]], where: str) -> list[Statement]:
+def _sentences(
+    doc_file: str, paragraph: list[tuple[int, str]], where: str, parent: str = ""
+) -> list[Statement]:
     """Split a paragraph into sentences, each starting on the line it begins on."""
     text = ""
     starts: list[tuple[int, int]] = []  # (character offset, line number)
@@ -382,7 +401,7 @@ def _sentences(doc_file: str, paragraph: list[tuple[int, str]], where: str) -> l
             continue
         begin = text.find(sentence, offset)
         first = next((n for off, n in reversed(starts) if off <= begin), paragraph[0][0])
-        out.append(Statement(doc_file, first, sentence, where, code_spans(piece)))
+        out.append(Statement(doc_file, first, sentence, where, code_spans(piece), parent=parent))
         offset = begin + len(sentence)
     return out
 

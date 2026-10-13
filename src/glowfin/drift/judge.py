@@ -86,9 +86,16 @@ class Item:
     def key(self) -> str:
         evidence = "\n".join(sorted(f"{e.file_path}\n{e.text}" for e in self.excerpts))
         s = self.statement
+        parent = f"\n{s.parent}" if s.parent else ""
         return DiskCache.make_key(
-            f"{JUDGE_VERSION}\n{s.doc_file}\n{s.context}\n{s.text}\n{evidence}"
+            f"{JUDGE_VERSION}\n{s.doc_file}\n{s.context}{parent}\n{s.text}\n{evidence}"
         )
+
+
+def _where(s: Statement) -> str:
+    """Where a statement stands: its headings and, for a nested list item, the item above."""
+    where = f", under {s.context!r}" if s.context else ""
+    return where + (f", in the list item {s.parent!r}" if s.parent else "")
 
 
 class StatementJudge:
@@ -165,8 +172,7 @@ class StatementJudge:
                 if excerpt not in excerpts:
                     excerpts.append(excerpt)
         statements = "\n".join(
-            f"S{n}. ({item.statement.doc_file}:{item.statement.line}"
-            f"{', under ' + repr(item.statement.context) if item.statement.context else ''}) "
+            f"S{n}. ({item.statement.doc_file}:{item.statement.line}{_where(item.statement)}) "
             f"{item.statement.text}"
             for n, (_, item) in enumerate(batch, start=1)
         )
@@ -200,8 +206,7 @@ class StatementJudge:
         shown = [e for e in excerpts if e.file_path == judged.file] or excerpts[:1]
         s = judged.statement
         user = (
-            f"Statement (from {s.doc_file}:{s.line}"
-            f"{', under ' + repr(s.context) if s.context else ''}): {s.text}\n\n"
+            f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n"
             "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in shown[:3])
         )
         self.calls += 1

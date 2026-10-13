@@ -409,10 +409,20 @@ async def _evidence(
 ) -> list[ContextExcerpt]:
     """The code a statement is about: definitions of the names it mentions, then what search
     and the reranker find most related (code only: docs can't be their own evidence)."""
-    query = f"{statement.context}: {statement.text}" if statement.context else statement.text
+    query = ": ".join(t for t in (statement.context, statement.parent, statement.text) if t)
     retriever = state.build_retriever(repo.id)
     candidates = await retriever.retrieve(query, top_k=20, code_only=True)
     chunks = []
+    # A section headed by a file ("### scorer.py: Grounding scorer") is about that file: its
+    # best-matching chunks come first, whatever else search finds.
+    section = _heading_file(state, repo, statement.context)
+    if section is not None:
+        in_file = await asyncio.to_thread(retriever.store.file_chunks, section)
+        if in_file:
+            scored = await asyncio.to_thread(
+                state.reranker.rerank_with_scores, query, in_file, _SECTION_CHUNKS
+            )
+            chunks += [c for c, _ in scored]
     if symbols is not None:
         ids = [
             d.chunk_id
@@ -430,6 +440,31 @@ async def _evidence(
         chunks += [c for c, score in scored if score >= threshold]
     unique = list({c.chunk_id: c for c in chunks}.values())[: _EVIDENCE_CHUNKS + 2]
     return select_context(unique, max_tokens=_EVIDENCE_TOKENS, max_lines=40) if unique else []
+
+
+_SECTION_CHUNKS = 2
+_FILE_NAME_RE = re.compile(
+    r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.(?:py|go|rs|ts|tsx|js|jsx|mjs|java|kt|rb|php|cs|c|h|cc|"
+    r"cpp|hpp|swift|scala|sh))(?![\w/-])"
+)
+
+
+def _heading_file(state: Any, repo: RepoRecord, context: str) -> str | None:
+    """The one indexed source file the nearest heading that names a file is about, if any."""
+    headings = context.split("columns:", 1)[0].split(" > ")
+    for heading in reversed(headings):
+        names = set(_FILE_NAME_RE.findall(heading))
+        if not names:
+            continue
+        if len(names) != 1:
+            return None
+        name: str = names.pop().lstrip("./")
+        files: list[str] = [r.path for r in state.metadata.list_files(repo.id)]
+        if name in files:
+            return name
+        matches = [f for f in files if f.endswith("/" + name)]
+        return matches[0] if len(matches) == 1 else None
+    return None
 
 
 def _shown(

@@ -122,7 +122,10 @@ What the first two checks can't settle goes to an LLM, set up for precision:
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;
 - each statement is shown with the definitions of the names it mentions and the code most related
-  to it, and several statements share one call;
+  to it, and several statements share one call. Under a heading that names one source file
+  ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement come first,
+  since a sentence like "returns the score" there means that file's function, and a nested list
+  item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict");
 - an "incorrect" verdict must cite the lines that show it, and a second, narrower call confirms
   it before it is reported;
 - verdicts are cached by statement, evidence and model, so an unchanged run makes no LLM calls,

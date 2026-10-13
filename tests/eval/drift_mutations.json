@@ -12,6 +12,11 @@
    "file": "docs/ARCHITECTURE.md",
    "line": 103,
    "why": "The walker yields WalkedFile dataclasses, not tuples."
+  },
+  {
+   "file": "docs/ARCHITECTURE.md",
+   "line": 243,
+   "why": "The scorer returns a GroundingResult (score, verdict, sentence_scores), not a dict; below_threshold is added by api/engine.py when it builds the grounding event."
   }
  ],
  "sets": [
