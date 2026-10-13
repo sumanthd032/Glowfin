@@ -6,7 +6,8 @@ statements cost nothing), and the report keeps the findings the change is respon
 
 * in a documentation file the change edited;
 * pointing at code the change edited;
-* a stale reference whose name the change removed from the code.
+* a stale reference whose name the change removed from the code;
+* a broken link whose target (a file, or the page whose heading went) the change touched.
 """
 
 from __future__ import annotations
@@ -34,6 +35,9 @@ class Change:
             return True
         if finding.code_file and finding.code_file in self.files:
             return True
+        target = (finding.evidence or {}).get("target")
+        if target and target in self.files:
+            return True
         return bool(
             finding.kind == "reference" and finding.subject and finding.subject in self.removed
         )
@@ -51,7 +55,9 @@ def changes_since(root: str | Path, ref: str) -> Change:
         return result.stdout
 
     base = git("merge-base", ref, "HEAD").strip() or ref
-    files = set(git("diff", "--name-only", base).split())
+    # Without rename detection a moved file is listed under both names, so a link to its old
+    # name counts as touched.
+    files = set(git("diff", "--name-only", "--no-renames", base).split())
     files |= set(git("ls-files", "--others", "--exclude-standard").split())
     removed = "\n".join(
         line[1:]

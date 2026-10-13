@@ -10,12 +10,13 @@ a confidence level, and the default report and CI gate only use what the evidenc
 
 ## What it checks
 
-Three checks run in order, each only on what the previous ones left open.
+Four checks run in order; the statements check only takes what the others left open.
 
 | Check | Finds | Needs |
 |---|---|---|
 | **Names** | Functions, classes, commands, `--flags`, environment variables, Make targets, package scripts and files that the docs mention and that the code removed | Nothing: no LLM, no models, no index |
 | **Values** | Documented defaults that differ from what the code sets | Nothing: no LLM, no models, no index |
+| **Links** | Links to pages and files a commit moved or deleted, and to headings it renamed or removed | Nothing: no LLM, no models, no index |
 | **Statements** | Other concrete statements (numbers, names, quoted strings) that the code contradicts | An LLM and an index |
 
 ### Names
@@ -115,9 +116,37 @@ A value is reported as contradicted only when the code agrees with itself on one
 code's value isn't an "unset" placeholder (`None`, `""`, `0`: the real default is then computed
 elsewhere), and a one-word name like `timeout` is pinned down by a heading or a dotted path.
 
+### Links
+
+Links between pages break when a page moves or a heading is reworded. Following every link
+through the repository is not enough to tell: a documentation site's routes (`/docs/concepts/`,
+`../basics/`), pages generated at build time and build outputs are never in git, so a naive link
+check flags hundreds of links that work. In the 16 repositories of the benchmark below, 1,296
+of 7,420 relative links lead nowhere in the checkout, and 8 are broken. Glowfin reports a link
+only when history vouches for it:
+
+- **a file or folder**: the target existed at an earlier commit and a commit deleted or moved it,
+  and no ignore file covers it now (a reference page that is generated now). When git recorded
+  the move, the report shows the new place and `--fix` rewrites the link. A folder split into
+  several gets no suggestion;
+- **a heading** (`api.md#client-options`): the page is there, none of its headings or explicit
+  anchors gives that id, and an earlier version of the page had a heading that did. The report
+  names the commit that renamed or removed it; when the commit put one heading in its place (or
+  one clearly closest to the old wording) that is still there, the new anchor is suggested, in
+  the same style as the old one.
+
+Anchors are computed the way GitHub, Docusaurus, Hugo and VitePress do, and the way MkDocs does
+(runs of dashes collapsed). Explicit ids count too: `{#id}`, `[](){#id}`, `<a name="...">` and
+`id="..."`. Inside a documentation site (a folder with `mkdocs.yml`, `book.toml`, a Hugo,
+Jekyll, Docusaurus, VitePress, Astro or Sphinx configuration), only links that name a file are
+followed (`../guide/setup.md`, or `index.html` for mdBook's `index.md`): the rest are routes.
+
+Broken files are high confidence. Broken headings are medium: an anchor can also come from
+something Glowfin doesn't read (a theme, a shortcode), so a person should look.
+
 ### Statements
 
-What the first two checks can't settle goes to an LLM, set up for precision:
+What the first three checks can't settle goes to an LLM, set up for precision:
 
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;

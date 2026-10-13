@@ -737,6 +737,7 @@ def _drift_llm(state: AppState) -> BaseLLMClient:
 _DRIFT_STAGES = {
     "references": "Checking the names, commands and files the docs mention",
     "values": "Comparing documented values with the code",
+    "links": "Following the links between pages",
     "claims": "Checking the remaining statements with the LLM",
     "done": "Writing the report",
 }

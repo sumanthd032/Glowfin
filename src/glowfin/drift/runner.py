@@ -36,6 +36,7 @@ from glowfin.drift.findings import DriftFinding
 from glowfin.drift.fixes import attach_fixes
 from glowfin.drift.history import History
 from glowfin.drift.judge import Item, StatementJudge
+from glowfin.drift.links import BrokenLink, check_links
 from glowfin.drift.project import Project
 from glowfin.drift.references import check_references
 from glowfin.drift.statements import Statement, read_statements
@@ -169,6 +170,7 @@ async def detect_drift(
         state,
         repo,
         statements,
+        docs=[(d.path, text) for d, text in docs],
         llm=llm,
         cache=cache,
         max_llm_statements=max_llm_statements,
@@ -178,6 +180,37 @@ async def detect_drift(
         on_findings=(lambda partial: on_findings(finish(partial))) if on_findings else None,
     )
     return finish(run)
+
+
+def _link_finding(
+    broken: BrokenLink, workspace: Workspace, roles: dict[str, DocRole]
+) -> DriftFinding:
+    link, commit = broken.link, broken.commit
+    return DriftFinding(
+        claim=link.text,
+        doc_file=link.doc_file,
+        doc_line=link.line,
+        status="stale",
+        score=1.0,
+        reason=broken.reason,
+        kind="reference",
+        suggestion=broken.suggestion,
+        subject=link.target,
+        confidence=broken.confidence,
+        evidence={
+            "mention": "link" if broken.kind == "file" else "anchor",
+            "target": link.path,
+            "anchor": link.anchor or None,
+            "moved_to": broken.moved_to,
+            "heading": broken.heading or None,
+            "new_heading": broken.new_heading or None,
+            "commit": commit.sha if commit else None,
+            "date": commit.date if commit else None,
+            "subject": commit.subject if commit else None,
+            "published": bool(commit and workspace.history.published(commit.sha)),
+        },
+        doc_role=roles.get(link.doc_file, DocRole.CURRENT).value,
+    )
 
 
 def _value_reason(verdict: ValueVerdict, shown: str) -> str:
@@ -207,8 +240,10 @@ async def check_statements(
     llm_filter: Callable[[Statement], bool] | None = None,
     workspace: Workspace | None = None,
     on_findings: Callable[[DriftRun], None] | None = None,
+    docs: list[tuple[str, str]] | None = None,
 ) -> DriftRun:
-    """Run the three checks on ``statements`` (from docs, or a single statement to fact-check)."""
+    """Run the checks on ``statements`` (from docs, or a single statement to fact-check), and
+    on the links of ``docs`` (path, text) when given."""
     report = progress or (lambda _stage, _done, _total: None)
     root = Path(repo.source)
     report("references", 0, len(statements))
@@ -284,6 +319,11 @@ async def check_statements(
                 doc_role=DocRole.CURRENT.value,
             )
         )
+
+    if docs:
+        report("links", len(findings), len(statements))
+        broken = await asyncio.to_thread(check_links, docs, workspace.tree, workspace.history, root)
+        findings += [_link_finding(b, workspace, roles) for b in broken]
 
     await asyncio.to_thread(attach_fixes, findings, root, workspace.exists)
 

@@ -124,8 +124,29 @@ function bareName(finding: DriftFindingModel): string {
 
 /** The reason without the commit details the evidence card beside it already shows. */
 function headline(reason: string): string {
-  const cut = reason.search(/; it was removed in /);
+  let cut = reason.search(/; it was removed in /);
+  if (cut < 0)
+    cut = reason.search(/ in (?:[0-9a-f]{9} \(\d{4}-|uncommitted changes\.$)/);
   return cut > 0 ? `${reason.slice(0, cut)}.` : reason;
+}
+
+/** What the evidence card says when no lines of the old code are shown. */
+function goneNote(finding: DriftFindingModel, evidence: DriftEvidence): string {
+  if (evidence.mention === "anchor") {
+    const page = evidence.target ? `of ${evidence.target}` : "of the page";
+    if (evidence.heading && evidence.new_heading) {
+      return `The heading “${evidence.heading}” ${page} is now “${evidence.new_heading}”.`;
+    }
+    return evidence.heading
+      ? `The heading “${evidence.heading}” isn't ${page} any more.`
+      : "The heading the link pointed at isn't on the page any more.";
+  }
+  if (evidence.mention === "link" && evidence.moved_to) {
+    return `It is at ${evidence.moved_to} now; the commit above moved it.`;
+  }
+  return finding.suggestion
+    ? "The file isn't in the repository any more; the commit above moved it."
+    : "The file isn't in the repository any more.";
 }
 
 function formatDate(iso: string | null | undefined): string | null {
@@ -215,10 +236,8 @@ function RemovalFigure({
           </ul>
         </div>
       ) : (
-        <p className="px-3 py-2.5 text-[13px] leading-relaxed text-text-secondary">
-          {finding.suggestion
-            ? "The file isn't in the repository any more; the commit above moved it."
-            : "The file isn't in the repository any more."}
+        <p className="px-3 py-2.5 text-[13px] leading-relaxed text-text-secondary [overflow-wrap:anywhere]">
+          {goneNote(finding, evidence)}
         </p>
       )}
       {evidence.defined === false && (

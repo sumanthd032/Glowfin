@@ -11,6 +11,10 @@
     "note": "pydantic mypy doc: list_of_ints is an example field",
     "verdict": "false"
   },
+  "064fee275c44fcea": {
+    "note": "argo-cd helm.md: same renamed heading, second link",
+    "verdict": "real"
+  },
   "09af8f2ed232567d": {
     "note": "jekyll assets: sass_dir (converter option)",
     "verdict": "false"
@@ -47,6 +51,10 @@
     "note": "mdBook CONTRIBUTING: highlighting.goml GUI test removed (#2828)",
     "verdict": "real"
   },
+  "3fa0c5200d6a57a0": {
+    "note": "cluster-api release-lead handbook: CONTRIBUTING 'Backporting a patch' removed in c936b57ce ('Backporting a pull request' already existed)",
+    "verdict": "real"
+  },
   "4c311cc9e766c186": {
     "note": "curl UINT_SETS.md: uint_tbl renamed uint32_tbl",
     "verdict": "real"
@@ -57,6 +65,14 @@
   },
   "5e14c2d7f8f0171e": {
     "note": "gson UserGuide: JsonFormatter classes removed in 2010",
+    "verdict": "real"
+  },
+  "67dbe1d28e6dc0a5": {
+    "note": "argo-cd helm.md: same renamed heading, third link",
+    "verdict": "real"
+  },
+  "6ca6bc9b38db4c90": {
+    "note": "kueue testing.md: same-page 'Legacy: interactive attach mode' section removed in 91a1c872f",
     "verdict": "real"
   },
   "71dfbea02ee25024": {
@@ -95,6 +111,10 @@
     "note": "cluster-api overview.md: feature/ moved to pkg/features/",
     "verdict": "real"
   },
+  "9718b996513b22d3": {
+    "note": "argo-cd helm.md: heading renamed to 'Helm value files from external Git or OCI repository' in 14aba1237",
+    "verdict": "real"
+  },
   "9a5d48d94535dc29": {
     "note": "curl LLIST.md: Curl_llist_remove renamed Curl_node_remove",
     "verdict": "real"
@@ -106,6 +126,10 @@
   "9f41a8aa75c171e3": {
     "note": "The kubelet's own config type (upstream Kubernetes); cluster-api only referred to it.",
     "verdict": "false"
+  },
+  "a16097c66a655c9f": {
+    "note": "cluster-api release-lead handbook: CONTRIBUTING 'Versioning' section removed in c936b57ce",
+    "verdict": "real"
   },
   "ac51e254c9c07e85": {
     "note": "cluster-api ClusterClass doc: AWSMachineTemplate is the AWS provider's type",
@@ -143,12 +167,20 @@
     "note": "cluster-api AGENTS.md: .golangci.yml moved to hack/config/golangci.yml (dc666fe5d)",
     "verdict": "real"
   },
+  "e26356e15bedaa7a": {
+    "note": "uv crates/README: crates/uv-python split into five crates in 00e49e7e7",
+    "verdict": "real"
+  },
   "e3b3a8713f688f2d": {
     "note": "cluster-api testing.md: scripts/ci-e2e.sh deleted with scripts/",
     "verdict": "real"
   },
   "e7af5e9f240dc4d0": {
     "note": "prometheus web/ui README: npm/package-lock.json replaced by pnpm",
+    "verdict": "real"
+  },
+  "e922ad3fbb1aa00a": {
+    "note": "cluster-api exp/README: CONTRIBUTING 'Experiments' section removed in 283ecb0c2",
     "verdict": "real"
   },
   "ebe30285bb2ce748": {

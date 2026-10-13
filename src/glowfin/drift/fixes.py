@@ -7,6 +7,8 @@ A finding gets a fix only when the edit is unambiguous and checked against the c
   isn't fixed to its middle spelling). The old name is replaced where the docs write it as code:
   inside backticks in prose, anywhere on a line of an example block;
 * **a moved file**: git's rename record gives the new path, which must exist now;
+* **a broken link** to a moved file or a renamed heading: the link target is rewritten to the
+  file's new place (which must exist now) or to the new heading's anchor;
 * **a changed default** (``value`` findings): the documented value is replaced with the code's,
   but only when it appears once in the statement (in a table, once in the *Default* cell) and
   both values have the same form (two numbers, two booleans, two durations, two words), so a
@@ -121,6 +123,27 @@ def _reference_fix(
     return edits
 
 
+def _link_fix(
+    finding: DriftFinding, lines: list[str], exists: Callable[[str, bool], bool]
+) -> list[LineEdit]:
+    evidence = finding.evidence or {}
+    old, new = finding.subject or "", finding.suggestion or ""
+    if not old or not new or old == new or not 0 < finding.doc_line <= len(lines):
+        return []
+    moved = evidence.get("moved_to")
+    if evidence.get("mention") == "link" and not (moved and exists(str(moved), True)):
+        return []
+    # The target where link syntax holds it: "](old)", "]: old", href="old", src='old'.
+    pattern = re.compile(
+        r"(\]\(\s*<?|^\s{0,3}\[[^\]]+\]:\s*<?|\b(?:href|src)\s*=\s*[\"'])"
+        + re.escape(old)
+        + r"(?=[>)\s\"']|$)"
+    )
+    line = lines[finding.doc_line - 1]
+    after = pattern.sub(lambda m: m.group(1) + new, line)
+    return [LineEdit(finding.doc_line, line, after)] if after != line else []
+
+
 def _value_fix(finding: DriftFinding, lines: list[str], statement: Statement) -> list[LineEdit]:
     documented = str((finding.evidence or {}).get("documented") or "")
     code = finding.suggestion or ""
@@ -185,6 +208,12 @@ def attach_fixes(
         lines = text.splitlines()
         statements = {(s.line, s.text): s for s in read_statements(doc, text)}
         for f in group:
+            if (f.evidence or {}).get("mention") in ("link", "anchor"):
+                edits = _link_fix(f, lines, exists)
+                if edits:
+                    f.fix = [asdict(e) for e in edits]
+                    count += 1
+                continue
             statement = statements.get((f.doc_line, f.claim))
             if statement is None:
                 continue

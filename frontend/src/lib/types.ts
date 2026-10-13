@@ -162,6 +162,14 @@ export interface DriftEvidence {
   /** Value checks: what kind of binding sets the default, and how many places do. */
   binding?: string;
   sites?: number;
+  /** What the docs wrote: "path", "env", ... and for broken links "link" or "anchor". */
+  mention?: string;
+  /** Broken links: the repository path the link leads to, where the file went, and the
+   * heading that gave the anchor (with the one that replaced it). */
+  target?: string | null;
+  moved_to?: string | null;
+  heading?: string | null;
+  new_heading?: string | null;
 }
 
 export interface DriftReport {
@@ -187,7 +195,7 @@ export interface DriftReport {
 
 /** Progress while a drift check runs (`progress` events of the drift stream). */
 export interface DriftProgressEvent {
-  stage: "references" | "values" | "claims" | "done" | string;
+  stage: "references" | "values" | "links" | "claims" | "done" | string;
   message: string;
   current: number;
   total: number;

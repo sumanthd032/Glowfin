@@ -690,6 +690,45 @@ class History:
             out[p] = removal
         return out
 
+    def versions(self, path: str, limit: int = 300) -> list[tuple[str, str]]:
+        """``(commit, blob)`` for the first-parent commits that changed ``path``, newest first
+        (at most ``limit``); the blob is ``""`` where the commit deleted the file."""
+        if not self.is_git:
+            return []
+        out = self._git(
+            "log",
+            "--first-parent",
+            "--diff-merges=first-parent",
+            "--no-renames",
+            "--raw",
+            "--no-abbrev",
+            f"-n{limit}",
+            "--format=%x00%H",
+            "--",
+            path,
+        )
+        found: list[tuple[str, str]] = []
+        for record in out.split("\0"):
+            lines = record.strip().splitlines()
+            if not lines:
+                continue
+            blob = ""
+            for line in lines[1:]:
+                # :100644 100644 <old> <new> M\t<path>
+                meta, _, changed = line.partition("\t")
+                parts = meta.split()
+                if changed == path and len(parts) >= 5:
+                    blob = "" if parts[4].startswith("D") else parts[3]
+            found.append((lines[0].strip(), blob))
+        return found
+
+    def blobs(self, shas: Iterable[str]) -> dict[str, bytes]:
+        """The contents of ``shas`` (blob ids)."""
+        return dict(self._cat_blobs([s for s in dict.fromkeys(shas) if s]))
+
+    def commit(self, sha: str) -> Commit | None:
+        return self._commits({sha}).get(sha)
+
     # --- details of a removal ----------------------------------------------------------------
 
     def _commits(self, shas: set[str]) -> dict[str, Commit]:
@@ -795,14 +834,22 @@ class History:
         return originals.get(plain, plain.decode("utf-8", "replace"))
 
     def _path_rename(self, old: str, new: str, path: str) -> str | None:
+        """Where the commit moved ``path``: a file's new name, or a folder's when every file
+        it moved out of the folder went to the same new folder (not a folder split in two)."""
         out = self._git("diff", "-M", "--name-status", "--diff-filter=R", old, new)
+        folders: set[str] = set()
         for line in out.splitlines():
             parts = line.split("\t")
-            if len(parts) == 3 and (parts[1] == path or parts[1].startswith(path + "/")):
-                if parts[1] == path:
-                    return parts[2]
-                return parts[2][: len(parts[2]) - len(parts[1]) + len(path)]
-        return None
+            if len(parts) != 3:
+                continue
+            if parts[1] == path:
+                return parts[2]
+            if parts[1].startswith(path + "/"):
+                inside = parts[1][len(path) :]
+                if not parts[2].endswith(inside):
+                    return None  # renamed inside the folder too: no one new place
+                folders.add(parts[2][: len(parts[2]) - len(inside)])
+        return folders.pop() if len(folders) == 1 else None
 
 
 _TOKEN_RE = re.compile(rb"[A-Za-z_][A-Za-z0-9_]*(?:-[A-Za-z0-9_]+)*")
