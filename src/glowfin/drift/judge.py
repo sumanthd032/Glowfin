@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 1
+JUDGE_VERSION = 3
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -57,7 +57,9 @@ Reply with a JSON array only, one object per statement, verdict first:
 _CONFIRM_SYSTEM = """\
 A documentation statement was flagged as wrong about the code. Check it carefully and \
 independently. Answer "wrong": true only if the code clearly says something different from the \
-statement; if the code agrees, or doesn't settle it, answer false.
+statement, so that a reader following the documentation would do or expect something the \
+code doesn't. If the code agrees, doesn't settle it, or the difference is only loose wording \
+(say "about a minute" for a 60-second timeout), answer false.
 Reply with JSON only: {"wrong": true | false, "reason": "one short sentence"}"""
 
 
