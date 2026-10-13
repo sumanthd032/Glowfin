@@ -474,8 +474,8 @@ Gemini 3.5 Flash-Lite:
 | Run | LLM tokens |
 |---|---|
 | `--no-llm` | 0 |
-| First full run | about 43,000 (15 calls) |
-| After editing a few files | 3,600 to 10,400 |
+| First full run | about 40,000 |
+| After editing a few files | 3,800 to 16,700 |
 | Unchanged | 0 |
 
 `[drift] max_llm_statements` (default 60) caps how many statements one run sends to the LLM.
@@ -489,27 +489,31 @@ Three benchmarks measure the checks. All of them are in `tests/eval/`.
 **Real repositories, no changes** (`drift_realworld.py`). The checks that need no LLM run on 16
 well-known projects in Go, Python, Rust, Java, Ruby, JavaScript and C: kueue, cluster-api,
 argo-cd, prometheus, cobra, fastapi, pydantic, flask, requests, uv, ripgrep, mdBook, vite,
-jekyll, gson and curl. Together they have 2,517 documentation files and 166,842 statements. Every
+jekyll, gson and curl. Together they have 2,517 documentation files and 159,730 statements. Every
 finding was checked by hand (`drift_audit.json`):
 
 | Confidence | Findings | Real drift | Precision |
 |---|---|---|---|
-| High (fails CI) | 11 | 11 | 1.00 |
-| Medium (listed) | 2 | 2 | 1.00 |
-| Low (counted, hidden) | 26 | 7 | 0.27 |
+| High (fails CI) | 13 | 13 | 1.00 |
+| Medium (listed) | 9 | 9 | 1.00 |
+| Low (counted, hidden) | 25 | 7 | 0.28 |
 
-So the default report on these 16 projects lists 13 problems, all of them real: functions,
-files, flags and settings the docs still name after the code removed them, some for years. No
-repository takes more than 23 seconds.
+So the default report on these 16 projects lists 22 problems, all of them real: functions,
+files, flags and settings the docs still name after the code removed them, some for years, and
+links to sections and folders that were renamed, removed or split. No repository takes more than
+26 seconds.
 
-**Planted renames** (`drift_planted.py`). In a copy of each of the same projects, about eight names the
+**Planted changes** (`drift_planted.py`). In a copy of each of the same projects, six names the
 docs mention (functions, types, flags, environment variables, files) are renamed in the code and
-committed. Of 127 renames, 126 are reported at medium confidence or above (99%), 99% on the right
-line, 98% with the right new name suggested, and the renames add no other findings. The one miss
-is reported at low confidence.
+committed, and a few documented defaults are changed. All 96 renames are reported at medium
+confidence or above, on the right lines, with the right new name suggested; 8 of the 9 changed
+defaults are reported; and the changes add no other findings. A third kind renames only the
+definition of a command or variable while its word stays in help texts, tests, scripts and
+Dockerfiles: 6 of 43 are reported. The rest are left alone on purpose, since something in the
+code could still define them (a file in a commands folder, a test that sets the variable).
 
 **Planted errors with an LLM** (`drift_eval.py`). Nine errors are planted in copies of Glowfin's
 own docs (changed defaults, renamed environment variables, functions and commands, a deleted
-script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite all
-three checks together find eight of the nine with no false alarms, and also flag the two lines of
-that copy's docs that were already wrong (checked by hand).
+script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite the
+checks together find all nine with no false alarms, and also flag lines of that copy's docs that
+were already wrong (checked by hand): one to three of the three, depending on the run.

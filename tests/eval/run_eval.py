@@ -198,6 +198,8 @@ def build_eval_state(work_dir: Path, args: argparse.Namespace) -> Any:
         config.retrieval.precise_reranker = args.precise_reranker
     if args.precise_top:
         config.retrieval.precise_rerank_top = args.precise_top
+    if args.graph_hops is not None:
+        config.retrieval.graph_expansion_hops = args.graph_hops
     if args.context_tokens:
         config.retrieval.max_context_tokens = args.context_tokens
     return build_state(config, scorer=GroundingScorer(model=_NoNLI()), llm_factory=_no_llm)
@@ -337,6 +339,7 @@ async def main(argv: list[str]) -> int:
     parser.add_argument("--precise-reranker", help="override [retrieval] precise_reranker")
     parser.add_argument("--precise-top", type=int, help="override precise_rerank_top")
     parser.add_argument("--context-tokens", type=int, help="override max_context_tokens")
+    parser.add_argument("--graph-hops", type=int, help="override graph_expansion_hops")
     parser.add_argument("--compare", nargs=2, type=Path, metavar=("BEFORE", "AFTER"))
     parser.add_argument(
         "--patch",
