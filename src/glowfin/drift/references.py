@@ -685,9 +685,20 @@ def _env_setting(name: str) -> re.Pattern[str]:
 
 def _env_maybe_read(m: Mention, lines: list[tuple[str, int, str, list[str]]]) -> bool:
     """Whether anything in today's code could read the variable: any line with its name that
-    isn't a comment or a setting (``ENV NAME=``, ``NAME: value``, ``export NAME=``), and in
-    tests only an actual read."""
-    setting = _env_setting(m.lookup)
+    isn't a comment, a setting (``ENV NAME=``, ``NAME: value``, ``export NAME=``) or prose in a
+    string (a help text: ``"port to listen on. Env: NAME"``), and in tests only an actual read.
+
+    A constant named like the variable that holds another name now (``const NAME = "NAME_V2"``)
+    means the code reads that other name wherever it uses the constant."""
+    name = m.lookup
+    setting = _env_setting(name)
+    rebound = re.compile(
+        rf"(?<![\w.]){re.escape(name)}\s*(?::[^=\n]+)?=\s*[\"']([A-Z][A-Z0-9_]*)[\"']"
+    )
+    renamed = any(
+        (hit := rebound.search(text)) is not None and hit.group(1) != name
+        for _, _, text, _ in lines
+    )
     for path, _, text, _ in lines:
         if _COMMENT_RE.match(text):
             continue
@@ -695,9 +706,50 @@ def _env_maybe_read(m: Mention, lines: list[tuple[str, int, str, list[str]]]) ->
             if _ENV_READ_RE.search(text):
                 return True
             continue
-        if not setting.search(text):
+        if setting.search(text) or (renamed and rebound.search(text)):
+            continue
+        if not _prose_or_constant(name, text, renamed):
             return True
     return False
+
+
+def _prose_or_constant(name: str, text: str, renamed: bool) -> bool:
+    """Whether every use of ``name`` on the line is inside a longer string (prose, not the
+    name a program reads) or, when ``renamed``, the constant that holds another name now."""
+    if re.search(rf"[$%][{{(]?{re.escape(name)}\b", text):
+        return False  # $NAME, ${NAME}, $(NAME), %NAME%: expanded, so read
+    spans = _strings(text)
+    for hit in re.finditer(rf"(?<![\w-]){re.escape(name)}(?![\w-])", text):
+        inside = next((s for s in spans if s[0] <= hit.start() and hit.end() <= s[1]), None)
+        if inside is None:
+            if not renamed:
+                return False  # an identifier: perhaps a constant holding the name
+            continue
+        literal = text[inside[0] : inside[1]]
+        if literal.strip() == name or not re.search(r"\s", literal):
+            return False  # "NAME" itself, or a key such as "NAME=" or "prefix.NAME"
+    return True
+
+
+def _strings(text: str) -> list[tuple[int, int]]:
+    """The spans (inside the quotes) of the string literals on a line."""
+    spans: list[tuple[int, int]] = []
+    quote: str | None = None
+    start = 0
+    i = 0
+    while i < len(text):
+        c = text[i]
+        if quote is not None:
+            if c == "\\":
+                i += 2
+                continue
+            if c == quote:
+                spans.append((start, i))
+                quote = None
+        elif c in "\"'`":
+            quote, start = c, i + 1
+        i += 1
+    return spans
 
 
 # Settings libraries that derive variable names from a prefix and a field or key: pydantic's
@@ -819,14 +871,19 @@ def _registers_command(name: str, path: str, lines: list[str]) -> bool:
 
 def _reads_env(name: str, path: str, lines: list[str]) -> bool:
     """An environment read of exactly ``name`` in source code: the quoted name with a read on
-    the line or just above (``os.environ.get(\\n    "NAME"``), or ``$NAME`` in a shell script."""
+    the line or just above (``os.environ.get(\\n    "NAME"``), ``$NAME`` in a shell script, or
+    a constant that names the variable (``pub const NAME: &str = "NAME";``), which the code
+    reads through."""
     n = re.escape(name)
     quoted = re.compile(rf"[\"'`]{n}[\"'`]")
+    named = re.compile(rf"(?<![\w.]){n}\s*(?::[^=\n]+)?=\s*[\"']{n}[\"']")
     shell = _SHELL_FILE_RE.search(path)
     for i, line in enumerate(lines):
         if name not in line or _COMMENT_RE.match(line):
             continue
         if shell and re.search(rf"\$\{{?{n}\b", line):
+            return True
+        if named.search(line):
             return True
         if quoted.search(line) and any(
             _ENV_READ_RE.search(above) for above in lines[max(0, i - 2) : i + 1]

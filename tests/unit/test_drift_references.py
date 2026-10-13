@@ -346,3 +346,49 @@ def test_history_finds_when_a_definition_went(lingering: Workspace) -> None:
     assert gone["serve"].commit is not None
     assert gone["serve"].commit.subject.startswith("Rename the server command")
     assert gone["serve"].renamed_to == "server"
+
+
+@pytest.fixture(scope="module")
+def env_names(tmp_path_factory: pytest.TempPathFactory) -> Workspace:
+    """A program that renamed two variables: one whose help text still names the old one, and
+    one read through a constant that now holds the new name; a third is unchanged."""
+    root = tmp_path_factory.mktemp("env_names")
+    files = {
+        "pyproject.toml": (
+            '[project]\nname = "jobs"\n\n[project.scripts]\njobs = "jobs.server:main"\n'
+        ),
+        "jobs/__init__.py": "",
+        "jobs/env.py": 'JOBS_TOKEN = "JOBS_TOKEN"\nJOBS_SECRET = "JOBS_SECRET"\n',
+        "jobs/server.py": (
+            "import os\n\nimport typer\n\nfrom jobs import env\n\n\n"
+            'def main(port: int = typer.Option(8000, help="Port to listen on. Env: JOBS_PORT")):\n'
+            '    port = int(os.environ.get("JOBS_PORT", port))\n'
+            "    token = os.environ.get(env.JOBS_TOKEN)\n"
+            "    secret = os.environ.get(env.JOBS_SECRET)\n"
+        ),
+    }
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    _git(root, "init", "-q", ".")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "First version")
+    server = root / "jobs/server.py"
+    server.write_text(server.read_text().replace('get("JOBS_PORT"', 'get("JOBS_LISTEN_PORT"'))
+    names = root / "jobs/env.py"
+    names.write_text(names.read_text().replace('= "JOBS_TOKEN"', '= "JOBS_API_TOKEN"'))
+    _git(root, "commit", "-qam", "Rename the port and token variables")
+    return Workspace.open(root)
+
+
+def test_a_variable_named_only_in_a_help_text_is_no_longer_read(env_names: Workspace) -> None:
+    assert _stale(env_names, "Set `JOBS_PORT` to change the port.") == [
+        ("env", "JOBS_PORT", "JOBS_LISTEN_PORT", "medium")
+    ]
+
+
+def test_a_constant_holding_another_name_reads_that_name(env_names: Workspace) -> None:
+    assert _stale(env_names, "Set `JOBS_TOKEN` to authenticate.") == [
+        ("env", "JOBS_TOKEN", "JOBS_API_TOKEN", "medium")
+    ]
+    assert _stale(env_names, "Set `JOBS_SECRET` to sign cookies.") == []
