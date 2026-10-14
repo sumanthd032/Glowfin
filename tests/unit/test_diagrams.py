@@ -132,3 +132,48 @@ def test_module_map_limits_and_folders(table: SymbolTable) -> None:
     assert any("2 most central of" in note for note in small.notes)
     with pytest.raises(DiagramError, match="under lib/"):
         module_map(table, [], prefix="lib")
+
+
+JAVA = {
+    "src/Gson.java": (
+        "class Gson {\n"
+        "  String toJson(Object src) {\n"
+        "    return toJson(src, src.getClass());\n"
+        "  }\n"
+        "  String toJson(Object src, Class<?> type) {\n"
+        "    return newWriter().write(src);\n"
+        "  }\n"
+        "  Writer newWriter() {\n"
+        "    return new Writer();\n"
+        "  }\n"
+        "}\n"
+    ),
+    "src/Writer.java": "class Writer {\n  String write(Object o) {\n    return o.toString();\n  }\n}\n",
+    "src/TypeAdapter.java": (
+        "class TypeAdapter {\n  String toJson(Object src) {\n    return src.toString();\n  }\n}\n"
+    ),
+    "src/App.java": "class App {\n  void run(Gson gson) {\n    gson.toJson(this);\n  }\n}\n",
+}
+
+
+def test_overloads_are_drawn_as_one_definition(tmp_path: Path) -> None:
+    parser, chunker = TreeSitterParser(), SemanticChunker(merge_tokens=0, min_tokens=1)
+    store = SymbolStore("repo", tmp_path)
+    facts = []
+    for path, source in JAVA.items():
+        parsed = parser.parse_file(path, source, "java")
+        facts.append(file_symbols(parsed, chunker.chunk_file(parsed)))
+    store.replace_files(facts)
+    java = store.load()
+
+    focus = find_definition(java, "Gson#toJson")
+    assert (focus.file, focus.start) == ("src/Gson.java", 2)  # the first overload
+    assert find_definition(java, "Gson::toJson") == focus
+    drawing = call_flow(java, focus)
+    names = {n.name: n for n in drawing.nodes}
+    assert names["App.run"].role == "caller"  # `gson.toJson(this)`
+    assert "Gson.newWriter" in names  # called from the second overload
+    assert "Writer.write" in names
+    assert "TypeAdapter.toJson" not in names
+    assert any("2 overloads" in note for note in drawing.notes)
+    assert not any("Nothing in the index calls it" in note for note in drawing.notes)

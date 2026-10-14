@@ -43,6 +43,7 @@ _TEST_PATH_RE = re.compile(
     r"(^|/)[\w.-]*[-_](tests?|testing|e2e)/|(^|/)test_[^/]*$|"
     r"_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$"
 )
+_TEST_MODULES = frozenset({"test", "tests"})
 _ABOUT_TESTS_RE = re.compile(r"\b(tests?|testing|test suite|specs?|fixtures?|mock\w*)\b", re.I)
 _BACKTICK_RE = re.compile(r"`([^`\s]{2,80})`")
 _WORD_RE = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$#][\w$]*)*(?:\(\))?")
@@ -100,6 +101,12 @@ class QueryPlan:
 def is_test_path(path: str) -> bool:
     """Whether ``path`` holds tests, fixtures or test data rather than the code itself."""
     return bool(_TEST_PATH_RE.search(path))
+
+
+def in_test_module(qualified_name: str) -> bool:
+    """Whether a definition sits in a test module inside a code file: Rust's `mod tests`
+    (`tests.panic_in_parallel`)."""
+    return any(part in _TEST_MODULES for part in qualified_name.split(".")[:-1])
 
 
 def identifiers_in(question: str) -> list[str]:

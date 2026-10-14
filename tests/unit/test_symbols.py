@@ -64,10 +64,11 @@ def test_calls_resolve_through_imports_and_the_same_file(tmp_path: Path) -> None
     assert table.resolve(_ref(table, "web/api.ts", "fetchJson")).file == "web/http.ts"  # type: ignore[arg-type,union-attr]
 
 
-def test_ambiguous_method_names_stay_unresolved(tmp_path: Path) -> None:
+def test_a_name_defined_twice_resolves_on_an_object_named_after_its_type(tmp_path: Path) -> None:
     table = _table(tmp_path)
-    # `get` is defined twice (Store.get and util.get); `store.get` can't be told apart by name.
-    assert table.resolve(_ref(table, "pkg/service.py", "get")) is None  # type: ignore[arg-type]
+    # `get` is defined twice (Store.get and util.get); `store = Store()` names its type.
+    target = table.resolve(_ref(table, "pkg/service.py", "get"))  # type: ignore[arg-type]
+    assert target is not None and target.qualified_name == "Store.get"
 
 
 def test_calls_never_resolve_into_another_language(tmp_path: Path) -> None:
@@ -196,7 +197,7 @@ def test_calls_on_the_methods_own_receiver_follow_its_type() -> None:
             call("tsdb/db.go", "reload", "db", 45),  # inside DB.Compact, defined in this file
             call("tsdb/db.go", "Close", "db", 50),  # DB.Close lives in another file of the package
             call("tsdb/db.go", "Close", "h", 55),  # some other object
-            call("tsdb/db.go", "Compact", "db", 100),  # outside any method: a local variable
+            call("tsdb/db.go", "Compact", "c", 100),  # outside any method: some variable
             call("app.py", "dumps", "self", 7),  # inside JSONProvider.response
             call("app.py", "dumps", "super", 12),  # the base class's, not this one's
         ],
@@ -210,6 +211,51 @@ def test_calls_on_the_methods_own_receiver_follow_its_type() -> None:
         None,
         None,
         "app.py:JSONProvider.dumps",
+        None,
+    ]
+
+
+def test_overloads_objects_named_after_their_type_and_types_reached_through_a_path() -> None:
+    gson = "src/main/java/com/ex/Gson.java"
+    adapter = "src/main/java/com/ex/TypeAdapter.java"
+    test = "src/test/java/com/ex/GsonTest.java"
+    errors, searcher = "crates/regex/src/error.rs", "crates/searcher/src/searcher/mod.rs"
+    table = SymbolTable(
+        [
+            DefRow(gson, "toJson", "Gson", "method", 10, 12, None),
+            DefRow(gson, "toJson", "Gson", "method", 14, 16, None),  # an overload
+            DefRow(adapter, "toJson", "TypeAdapter", "method", 5, 7, None),
+            DefRow(adapter, "toJson", "TypeAdapter", "method", 9, 11, None),
+            DefRow(errors, "new", "Error", "method", 3, 5, None),
+            DefRow(searcher, "new", "Encoding", "method", 3, 5, None),
+            DefRow("flask/app.py", "url_for", "Flask", "method", 1, 3, None),
+            DefRow("flask/helpers.py", "url_for", "", "function", 1, 3, None),
+            DefRow("testdata/containers.json", "Command", "", "config", 9, 9, None),
+        ],
+        [
+            RefRow(gson, None, "toJson", "", 11),  # one overload calling another
+            RefRow(test, None, "toJson", "gson", 5),
+            RefRow(test, None, "toJson", "typeAdapter", 6),
+            RefRow(test, None, "toJson", "adapter", 7),  # not exactly a type's name
+            RefRow("crates/core/flags/defs.rs", None, "new", "grep.searcher.Encoding", 3),
+            RefRow("crates/core/search.rs", None, "new", "io.Error", 3),  # the standard library
+            RefRow("tests/test_basic.py", None, "url_for", "flask", 3),  # the module's function
+            RefRow("cmd/main.go", None, "Command", "app", 5),  # a JSON key is never called
+        ],
+        [("tests/test_basic.py", "flask", "flask", "")],
+    )
+    calls = [
+        (f"{t.file}:{t.qualified_name}:{t.start}" if (t := table.resolve(r)) else None)
+        for r in table.refs
+    ]
+    assert calls == [
+        f"{gson}:Gson.toJson:10",
+        f"{gson}:Gson.toJson:10",
+        f"{adapter}:TypeAdapter.toJson:5",
+        None,
+        f"{searcher}:Encoding.new:3",
+        None,
+        None,
         None,
     ]
 

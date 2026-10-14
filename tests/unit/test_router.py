@@ -96,3 +96,13 @@ def test_tests_count_less_unless_the_question_is_about_tests() -> None:
     assert behaviour.weight(chunk("tests/test_retry.py")) < behaviour.weight(chunk("src/retry.py"))
     about_tests = plan_query("how do the retry tests fake the clock")
     assert about_tests.weight(chunk("tests/test_retry.py")) == 1.0
+
+
+def test_inline_test_modules() -> None:
+    from glowfin.retrieval.router import in_test_module
+
+    assert in_test_module("tests.panic_in_parallel")
+    assert in_test_module("walk.test.helper")
+    assert not in_test_module("tests")  # the module itself is not code to tour
+    assert not in_test_module("WalkBuilder.build_parallel")
+    assert not in_test_module("Runner.tests")  # a method named `tests`

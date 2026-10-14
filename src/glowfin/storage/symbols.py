@@ -329,7 +329,14 @@ class SymbolTable:
 
     def resolve(self, ref: RefRow) -> DefRow | None:
         """The definition a call site refers to, or ``None`` when it can't be told apart."""
-        candidates = _same_language(self.by_name.get(ref.name, []), ref.file)
+        target = self._resolve(ref)
+        if target is not None and _language_family(target.file) is None:
+            if _language_family(ref.file) is not None:
+                return None  # code never calls a config key or a docs heading
+        return target
+
+    def _resolve(self, ref: RefRow) -> DefRow | None:
+        candidates = first_overloads(_same_language(self.by_name.get(ref.name, []), ref.file))
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
@@ -349,6 +356,12 @@ class SymbolTable:
                 found = [d for d in candidates if d.file in files]
                 if len(found) == 1:
                     return found[0]
+            # An object named after its type: `gson.fromJson()` on a Gson, `db.head.Compact()`
+            # on a Head, when exactly one type fits (not `flask.url_for()`: a module).
+            if len(candidates) > 1 and root not in imported:
+                typed = [d for d in candidates if d.parent and _object_of_type(ref.qualifier, d)]
+                if len(typed) == 1 and _language_family(typed[0].file) is not None:
+                    return typed[0]
             # A method called on some object: only follow a name defined exactly once, never
             # from a literal (`"1".repeat(3)`), and a standard-type method name only when the
             # object is named after the class.
@@ -616,12 +629,69 @@ def _named_after(qualifier: str, parent: str) -> bool:
     return any(owner in word or (len(word) >= 3 and word == tail) for word in words)
 
 
+_OBJECT_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _object_of_type(qualifier: str, d: DefRow) -> bool:
+    """Whether the object a method is called on (the last name in ``qualifier``) is named
+    exactly after the type that defines ``d``: `gson` for Gson, `db.head` for Head,
+    `jsonWriter` for JsonWriter, `GlobSetBuilder::new`. A shared last word is not enough
+    (`listener` is not a pipeListener), and calls on a call's result (`get().run()`) and
+    one-letter names never are."""
+    *path, last = qualifier.split(".")
+    if not _OBJECT_NAME_RE.fullmatch(last) or last in _SELF_NAMES:
+        return False
+    word = last.strip("_").lower()
+    if len(word) < 2 or word != d.parent.rsplit(".", 1)[-1].lower():
+        return False
+    if path and last[:1].isupper():
+        # A type reached through a path: `JsonReader.JsonStringBuilder` must be that nested
+        # type, and `searcher::Encoding` must live in a `searcher` module (`io::Error` is the
+        # standard library's, not this repository's `Error`).
+        before = path[-1]
+        if before[:1].isupper():
+            return d.parent.endswith(f"{before}.{last}")
+        segments = {posixpath.splitext(part)[0] for part in d.file.split("/")}
+        return before in segments
+    return True
+
+
 def _language_family(path: str) -> str | None:
     return _LANGUAGE_FAMILIES.get(posixpath.splitext(path)[1].lower())
 
 
+def first_overloads(defs: list[DefRow]) -> list[DefRow]:
+    """``defs`` with overloads counted once: a name defined several times on one type of one
+    file (Java's `toJson(Object)` and `toJson(Object, Type)`, a Python property's getter and
+    setter) is one definition, the first. A call reaches one of them, and which one is a type
+    question the symbol table can't answer."""
+    first: dict[tuple[str, str, str, str], DefRow] = {}
+    for d in defs:
+        key = (d.file, d.parent, d.name, d.kind)
+        if key not in first or d.start < first[key].start:
+            first[key] = d
+    return list(first.values()) if len(first) < len(defs) else defs
+
+
+def overloads_of(defs: list[DefRow], d: DefRow) -> list[DefRow]:
+    """Every overload of ``d`` among ``defs`` (``d`` itself included), in source order."""
+    return sorted(
+        (
+            o
+            for o in defs
+            if (o.file, o.parent, o.name, o.kind) == (d.file, d.parent, d.name, d.kind)
+        ),
+        key=lambda o: o.start,
+    )
+
+
 def _same_language(candidates: list[DefRow], from_file: str) -> list[DefRow]:
-    """The candidates a call in ``from_file`` can reach: same language family (or not code)."""
+    """The candidates a call in ``from_file`` can reach: same language family (or not code).
+
+    Definitions that aren't code (a key in a JSON fixture, a docs heading) are kept so that they
+    still count when deciding whether a name is defined only once: a name that is also a config
+    key is too common to follow on an unknown object. :meth:`SymbolTable.resolve` never returns
+    them."""
     family = _language_family(from_file)
     if family is None:
         return candidates

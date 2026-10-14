@@ -22,8 +22,8 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from glowfin.retrieval.router import is_test_path
-from glowfin.storage.symbols import DefRow, RefRow, SymbolTable
+from glowfin.retrieval.router import in_test_module, is_test_path
+from glowfin.storage.symbols import DefRow, RefRow, SymbolTable, first_overloads, overloads_of
 
 # Definitions that aren't code: Markdown sections, config keys, build targets, notebook cells.
 NON_CODE_KINDS = frozenset(
@@ -143,8 +143,9 @@ class Diagram:
 def find_definition(table: SymbolTable, target: str) -> DefRow:
     """The definition ``target`` names: ``FILE:LINE`` (the innermost one there) or a name.
 
-    A name may be qualified (``Store.get``). Exact names win over case/underscore-insensitive
-    matches, and code over tests; a name still defined in several places raises
+    A name may be qualified (``Store.get``, ``GlobSet::new``, ``Gson#toJson``). Exact names win
+    over case/underscore-insensitive matches, and code over tests; overloads count as one
+    definition (the first); a name still defined in several places raises
     :class:`AmbiguousTargetError` listing them.
     """
     target = target.strip().strip("`").removesuffix("()")
@@ -158,12 +159,13 @@ def find_definition(table: SymbolTable, target: str) -> DefRow:
         if not enclosing:
             raise DiagramError(f"No function, class or method is defined at {file}:{line}.")
         return min(enclosing, key=lambda d: d.end - d.start)
+    target = target.replace("::", ".").replace("#", ".").replace("->", ".")
     found = [d for d in table.lookup(target) if _is_code(d)]
     if not found:
         raise DiagramError(f"No function, class or method named {target!r} in the index.")
     exact = [d for d in found if target in (d.name, d.qualified_name)] or found
     preferred = [d for d in exact if not is_test_path(d.file)] or exact
-    unique = list({(d.file, d.start): d for d in preferred}.values())
+    unique = first_overloads(list({(d.file, d.start): d for d in preferred}.values()))
     if len(unique) == 1:
         return unique[0]
     raise AmbiguousTargetError(target, sorted(unique, key=lambda d: (d.file, d.start)))
@@ -186,18 +188,23 @@ class CallIndex:
         around = [d for d in self.table.defs_in(file) if d.start <= line <= d.end and _is_code(d)]
         return min(around, key=lambda d: d.end - d.start) if around else None
 
+    def overloads(self, unit: DefRow) -> list[DefRow]:
+        """``unit`` and its overloads, which are drawn as one definition (the first)."""
+        return overloads_of(self.table.defs_in(unit.file), unit) or [unit]
+
     def callees(self, unit: DefRow) -> Counter[DefRow]:
-        """What ``unit`` calls (outside itself), with how many call sites."""
+        """What ``unit`` (with its overloads) calls outside itself, with how many call sites."""
+        bodies = self.overloads(unit)
         counts: Counter[DefRow] = Counter()
         for ref in self.refs_by_file.get(unit.file, ()):
-            if not unit.start <= ref.line <= unit.end:
+            if not any(body.start <= ref.line <= body.end for body in bodies):
                 continue
             target = self.table.resolve(ref)
             if target is None:
-                if len(self.table.by_name.get(ref.name, ())) > 1:
+                if len(first_overloads(self.table.by_name.get(ref.name, []))) > 1:
                     self.ambiguous[ref.name] += 1
                 continue
-            if not _is_code(target) or _inside(target, unit):
+            if not _is_code(target) or any(_inside(target, body) for body in bodies):
                 continue
             counts[target] += 1
         return counts
@@ -205,23 +212,26 @@ class CallIndex:
     def callers(
         self, unit: DefRow
     ) -> tuple[Counter[tuple[str, int]], dict[tuple[str, int], Node], int]:
-        """Who calls ``unit``: call-site counts per caller, the caller nodes, and test callers."""
+        """Who calls ``unit`` (or one of its overloads): call-site counts per caller, the caller
+        nodes, and test callers."""
         counts: Counter[tuple[str, int]] = Counter()
         found: dict[tuple[str, int], Node] = {}
         tests = 0
+        bodies = self.overloads(unit)
+        first = (bodies[0].file, bodies[0].start)
         refs = self.table.refs_by_name.get(unit.name, [])
         if len(refs) > _MAX_CALLER_REFS:
             return counts, found, tests
         for ref in refs:
-            if ref.file == unit.file and unit.start <= ref.line <= unit.end:
-                continue  # recursion or a call inside its own body
+            if ref.file == unit.file and any(b.start <= ref.line <= b.end for b in bodies):
+                continue  # recursion, or one overload calling another
             target = self.table.resolve(ref)
-            if target is None or (target.file, target.start) != (unit.file, unit.start):
-                continue
-            if is_test_path(ref.file):
-                tests += 1
+            if target is None or (target.file, target.start) != first:
                 continue
             caller = self.enclosing(ref.file, ref.line)
+            if is_test_path(ref.file) or (caller and in_test_module(caller.qualified_name)):
+                tests += 1
+                continue
             if caller is not None:
                 key = (caller.file, caller.start)
                 found.setdefault(key, _def_node("", caller, "caller"))
@@ -261,6 +271,12 @@ def call_flow(
     edges: Counter[tuple[str, str]] = Counter()
     notes: list[str] = []
     truncated = False
+    overloads = calls.overloads(focus)
+    focus = overloads[0]
+    if len(overloads) > 1:
+        notes.append(
+            f"{focus.qualified_name} has {len(overloads)} overloads; they are drawn as one."
+        )
 
     def add(key: tuple[str, int], node: Node) -> Node:
         if key not in nodes:
