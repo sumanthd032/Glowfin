@@ -126,7 +126,11 @@ def _load_embedder(name: str, dimension: int) -> OnnxEmbedder:
     logger.info("Loading embedding model %s", spec.name)
     tokenizer = load_tokenizer(files, spec.max_length)
     return OnnxEmbedder(
-        create_session(files[spec.onnx_file]), tokenizer, dimension, pooling=spec.pooling
+        create_session(files[spec.onnx_file]),
+        tokenizer,
+        dimension,
+        pooling=spec.pooling,
+        query_prefix=spec.query_prefix,
     )
 
 

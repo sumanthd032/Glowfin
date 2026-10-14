@@ -146,8 +146,10 @@ class CodeEmbedder:
         return np.vstack([v for v in vectors if v is not None]).astype(np.float32)
 
     def embed_query(self, query: str) -> np.ndarray:
-        """Embed a single query string into a ``(dimension,)`` float32 vector."""
-        row: np.ndarray = self._encode([query])[0]
+        """Embed a single query string into a ``(dimension,)`` float32 vector (with the
+        prefix the model wants before queries, if any)."""
+        prefix = str(getattr(self.model, "query_prefix", "") or "")
+        row: np.ndarray = self._encode([prefix + query])[0]
         return np.asarray(row, dtype=np.float32)
 
     def _encode(self, texts: list[str]) -> np.ndarray:

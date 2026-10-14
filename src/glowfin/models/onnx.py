@@ -105,11 +105,21 @@ class OnnxEmbedder(_OnnxModel):
     """
 
     def __init__(
-        self, session: _Session, tokenizer: Tokenizer, dimension: int, pooling: str = "mean"
+        self,
+        session: _Session,
+        tokenizer: Tokenizer,
+        dimension: int,
+        pooling: str = "mean",
+        query_prefix: str = "",
     ) -> None:
         super().__init__(session, tokenizer)
-        self.dimension = dimension
+        # The graph says how wide its vectors are; ``dimension`` is only the fallback.
+        outputs = session.get_outputs() if hasattr(session, "get_outputs") else []
+        shape = getattr(outputs[0], "shape", None) if outputs else None
+        width = shape[-1] if shape else None
+        self.dimension = width if isinstance(width, int) and width > 0 else dimension
         self.pooling = pooling
+        self.query_prefix = query_prefix  # what the model wants before a search query
 
     def encode(
         self,
@@ -127,7 +137,7 @@ class OnnxEmbedder(_OnnxModel):
         if not sentences:
             return np.empty((0, self.dimension), dtype=np.float32)
         order = sorted(range(len(sentences)), key=lambda i: -len(sentences[i]))
-        result = np.empty((len(sentences), self.dimension), dtype=np.float32)
+        result: np.ndarray | None = None
         for start in range(0, len(order), batch_size):
             batch = order[start : start + batch_size]
             hidden, mask = self._run(self.tokenizer.encode_batch([sentences[i] for i in batch]))
@@ -139,7 +149,11 @@ class OnnxEmbedder(_OnnxModel):
             if normalize_embeddings:
                 norms = np.linalg.norm(pooled, axis=1, keepdims=True)
                 pooled = pooled / np.clip(norms, 1e-12, None)
+            if result is None:
+                self.dimension = pooled.shape[1]
+                result = np.empty((len(sentences), self.dimension), dtype=np.float32)
             result[batch] = pooled
+        assert result is not None
         return result
 
 

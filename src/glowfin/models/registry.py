@@ -36,6 +36,7 @@ class ModelSpec:
         max_length: Token cap per input (per pair for cross-encoders).
         labels: Output labels of a multi-class cross-encoder, in column order.
         pooling: How an embedder turns token vectors into one vector (``mean`` or ``cls``).
+        query_prefix: Text an embedder wants before a search query (not before documents).
         relevance_threshold: For a reranker, the score above which a passage counts as related
             to the query (drift checks drop evidence below it). Scores are model-specific.
     """
@@ -49,6 +50,7 @@ class ModelSpec:
     max_length: int = 512
     labels: tuple[str, ...] = ()
     pooling: Pooling = "mean"
+    query_prefix: str = ""
     relevance_threshold: float = -1.0
 
     @property

@@ -175,3 +175,26 @@ def test_preload_skips_models_that_are_not_downloaded(monkeypatch: pytest.Monkey
     thread.join(timeout=5)
     assert loaded == [registry.RERANKER.name]
     assert not thread.daemon
+
+
+def test_embedder_takes_its_width_from_the_model(tokenizer_files: dict[str, Path]) -> None:
+    tok = load_tokenizer(tokenizer_files, max_length=16)
+    session = FakeSession(("input_ids", "attention_mask"), dim=3)
+    session.get_outputs = lambda: [SimpleNamespace(name="out", shape=["batch", "seq", 3])]  # type: ignore[method-assign]
+    model = OnnxEmbedder(session, tok, dimension=768)
+    assert model.dimension == 3
+    assert model.encode(["alpha"]).shape == (1, 3)
+    unknown = OnnxEmbedder(FakeSession(("input_ids", "attention_mask"), dim=5), tok, dimension=768)
+    assert unknown.encode(["alpha"]).shape == (1, 5)  # learnt from the first output
+    assert unknown.dimension == 5
+
+
+def test_queries_get_the_prefix_the_model_wants(tokenizer_files: dict[str, Path]) -> None:
+    from glowfin.ingestion.embedder import CodeEmbedder
+
+    tok = load_tokenizer(tokenizer_files, max_length=16)
+    session = FakeSession(("input_ids", "attention_mask"))
+    model = OnnxEmbedder(session, tok, dimension=4, query_prefix="alpha ")
+    embedder = CodeEmbedder(dimension=4, model=model)
+    embedder.embed_query("beta")
+    assert session.feeds[-1]["input_ids"].shape[1] == 2  # "alpha beta"
