@@ -70,8 +70,14 @@ def test_docs_count_less_for_code_questions() -> None:
         ("src/pkg/api_test.go", True),
         ("test/retry.ts", True),
         ("source/core/Ky.spec.ts", True),
+        ("test-shrinker/src/main/java/com/example/Main.java", True),
+        ("crates/uv-test/src/lib.rs", True),
+        ("pkg/util/testing/wrappers.go", True),
+        ("integration-tests/run.sh", True),
         ("src/testing_utils.py", False),
         ("src/requests/models.py", False),
+        ("src/contest/rules.py", False),
+        ("pkg/latest/api.go", False),
     ],
 )
 def test_test_paths(path: str, is_test: bool) -> None:

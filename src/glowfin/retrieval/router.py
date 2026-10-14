@@ -36,8 +36,11 @@ _CATEGORY_WEIGHTS = {
 
 # Test files count this much unless the question is about tests.
 TEST_WEIGHT = 0.5
+# Test code: a test directory, also as part of a name (test-utils/, integration-tests/, the
+# test-jpms/ module of a multi-module build), and test files by their naming conventions.
 _TEST_PATH_RE = re.compile(
-    r"(^|/)(tests?|spec|specs|__tests__|testdata|fixtures?|e2e)/|(^|/)test_[^/]*$|"
+    r"(^|/)(tests?|testing|spec|specs|__tests__|testdata|fixtures?|e2e)([-_][\w.-]*)?/|"
+    r"(^|/)[\w.-]*[-_](tests?|testing|e2e)/|(^|/)test_[^/]*$|"
     r"_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$"
 )
 _ABOUT_TESTS_RE = re.compile(r"\b(tests?|testing|test suite|specs?|fixtures?|mock\w*)\b", re.I)
