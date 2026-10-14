@@ -89,6 +89,8 @@ BUILTIN_MEMBERS = frozenset(
 )  # fmt: skip
 _TYPE_KINDS = frozenset({"class", "struct", "interface", "trait", "type", "enum"})
 _LITERAL_STARTS = ('"', "'", "`", "[", "{")
+# A Go method's receiver name and type: `func (db *DB) run(`, `func (l *List[T]) Len(`.
+_GO_RECEIVER_RE = re.compile(r"func\s*\(\s*(\w+)\s+\*?\s*(\w+)")
 # Languages where a bare call never reaches a method (it needs an object: Go's `len(x)` is not
 # `func (h *Head) len()`). Java and C++ call their own class's methods bare.
 _RECEIVER_FAMILIES = frozenset({"go", "python", "js", "rust"})
@@ -288,6 +290,38 @@ class SymbolTable:
                     counts[ref.chunk_id] += 1
         return [cid for cid, _ in counts.most_common(limit)]
 
+    def _own_method(
+        self, ref: RefRow, candidates: list[DefRow], family: str | None
+    ) -> DefRow | None:
+        """The method ``ref`` calls on the receiver of the method it sits in: `self.run()` in a
+        class, Go's `db.Compact()` inside `func (db *DB) run()`. Found by the type the two
+        methods share, so a name many types define (`Compact`, `get`) still resolves."""
+        bare = ref.qualifier in _SELF_NAMES and ref.qualifier != "super"
+        if not bare and not (family == "go" and ref.qualifier.isidentifier()):
+            return None
+        around = [
+            d
+            for d in self.by_file.get(ref.file, ())
+            if d.kind == "method" and d.start <= ref.line <= d.end
+        ]
+        if not around:
+            return None
+        method = max(around, key=lambda d: d.start)
+        if not method.parent:
+            return None
+        if not bare:
+            match = _GO_RECEIVER_RE.match(method.signature)
+            if match is None or match.group(1) != ref.qualifier:
+                return None  # `c.Compact()` on some other object
+        folder = posixpath.dirname(ref.file)
+        found = [
+            d
+            for d in candidates
+            if d.parent == method.parent
+            and (d.file == ref.file or (family == "go" and posixpath.dirname(d.file) == folder))
+        ]
+        return found[0] if len(found) == 1 else None
+
     def _chunk_defs(self, chunk_id: str) -> list[tuple[str, int]]:
         return [(d.file, d.start) for d in self.by_chunk.get(chunk_id, ())]
 
@@ -299,6 +333,10 @@ class SymbolTable:
         if not candidates:
             return None
         root = ref.qualifier.split(".", 1)[0].split("(", 1)[0] if ref.qualifier else ""
+        family = _language_family(ref.file)
+        own = self._own_method(ref, candidates, family)
+        if own is not None:
+            return own
         if ref.qualifier in _SELF_NAMES:  # `self.run()`; not `self.items.append()`
             same = [d for d in candidates if d.file == ref.file]
             return same[0] if len(same) == 1 else None
@@ -325,7 +363,6 @@ class SymbolTable:
             if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
                 return None
             return target
-        family = _language_family(ref.file)
         receiver = family in _RECEIVER_FAMILIES
         if receiver:
             candidates = [d for d in candidates if d.kind != "method"]

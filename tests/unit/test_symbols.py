@@ -162,6 +162,58 @@ def test_go_builtins_and_other_modules_are_not_this_repositorys_code() -> None:
     assert calls[("model", "Duration")] is None  # another module, despite the `model` folder
 
 
+def test_calls_on_the_methods_own_receiver_follow_its_type() -> None:
+    def method(file: str, name: str, parent: str, start: int, end: int, signature: str) -> DefRow:
+        return DefRow(file, name, parent, "method", start, end, None, signature)
+
+    def call(file: str, name: str, qualifier: str, line: int) -> RefRow:
+        return RefRow(file, None, name, qualifier, line)
+
+    table = SymbolTable(
+        [
+            method("tsdb/db.go", "run", "DB", 10, 30, "func (db *DB) run(ctx context.Context)"),
+            method(
+                "tsdb/db.go", "Compact", "DB", 40, 60, "func (db *DB) Compact(ctx context.Context)"
+            ),
+            method(
+                "tsdb/compact.go",
+                "Compact",
+                "LeveledCompactor",
+                5,
+                20,
+                "func (c *LeveledCompactor) Compact()",
+            ),
+            method("tsdb/db.go", "reload", "DB", 70, 90, "func (db *DB) reload() error"),
+            method("tsdb/head.go", "reload", "Head", 5, 9, "func (h *Head) reload() error"),
+            method("tsdb/blocks.go", "Close", "DB", 5, 9, "func (db *DB) Close() error"),
+            method("tsdb/head.go", "Close", "Head", 10, 19, "func (h *Head) Close() error"),
+            method("app.py", "dumps", "JSONProvider", 1, 5, "def dumps(self, obj)"),
+            method("app.py", "response", "JSONProvider", 6, 9, "def response(self, obj)"),
+            method("app.py", "dumps", "DefaultProvider", 10, 14, "def dumps(self, obj)"),
+        ],
+        [
+            call("tsdb/db.go", "Compact", "db", 20),  # inside DB.run
+            call("tsdb/db.go", "reload", "db", 45),  # inside DB.Compact, defined in this file
+            call("tsdb/db.go", "Close", "db", 50),  # DB.Close lives in another file of the package
+            call("tsdb/db.go", "Close", "h", 55),  # some other object
+            call("tsdb/db.go", "Compact", "db", 100),  # outside any method: a local variable
+            call("app.py", "dumps", "self", 7),  # inside JSONProvider.response
+            call("app.py", "dumps", "super", 12),  # the base class's, not this one's
+        ],
+        [],
+    )
+    calls = [_resolved(table, r) for r in table.refs]
+    assert calls == [
+        "tsdb/db.go:DB.Compact",
+        "tsdb/db.go:DB.reload",
+        "tsdb/blocks.go:DB.Close",
+        None,
+        None,
+        "app.py:JSONProvider.dumps",
+        None,
+    ]
+
+
 def test_standard_type_methods_and_literals_are_not_linked_to_a_lone_definition() -> None:
     writer = "src/com/ex/internal/Streams.java"
     table = SymbolTable(
