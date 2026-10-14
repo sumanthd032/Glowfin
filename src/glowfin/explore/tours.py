@@ -43,7 +43,7 @@ from glowfin.generation.validator import (
     parse_citations,
     strip_citations,
 )
-from glowfin.retrieval.router import is_test_path
+from glowfin.retrieval.router import in_test_module, is_test_path
 from glowfin.storage.paths import embedding_cache_dir
 from glowfin.storage.symbols import DefRow
 from glowfin.utils.cache import DiskCache
@@ -237,7 +237,9 @@ def choose_stops(
     for chunk in chunks:
         if chunk.category != "code" or is_test_path(chunk.file_path):
             continue
-        units = _units(chunk, table)
+        units = [u for u in _units(chunk, table) if not in_test_module(u.name)]
+        if not units and in_test_module(chunk.qualified_name):
+            continue
         if not units:
             stop = Stop(
                 chunk.file_path,
@@ -278,10 +280,17 @@ def choose_stops(
 
 
 def _units(chunk: IndexChunk, table: SymbolTable | None) -> list[Stop]:
-    """The outermost definitions a chunk holds, each at its full extent."""
+    """The outermost definitions a chunk holds, each at its full extent. A part of a definition
+    split across chunks stands for the whole definition."""
     if table is None:
         return []
     defs = [d for d in table.by_chunk.get(chunk.chunk_id, ()) if d.kind not in NON_CODE_KINDS]
+    if not defs and chunk.part_total > 1:
+        defs = [
+            d
+            for d in table.defs_in(chunk.file_path)
+            if d.qualified_name == chunk.qualified_name and d.start <= chunk.start_line <= d.end
+        ][:1]
     outer = [
         d
         for d in defs

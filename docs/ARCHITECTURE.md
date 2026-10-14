@@ -216,10 +216,16 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
 
 ### symbols.py: Symbol table (SQLite)
 - Per file: definitions (with the chunk holding each), call sites and imports
-- Loaded into memory as a `SymbolTable`, which resolves a call to its definition: same file
-  first, then through the file's imports (Python modules and re-exports, relative JS/TS paths,
-  Go packages, Java classes), then a name defined exactly once in the repository. It follows
-  each language's rules, so a link is left out rather than guessed:
+- Loaded into memory as a `SymbolTable`, which resolves a call to its definition: a call on
+  the enclosing method's own receiver first (`self.run()`, Go's `db.Compact()` inside
+  `func (db *DB) run()`: the method of the same type, in the same file or Go package), then
+  the same file, then through the file's imports (Python modules and re-exports, relative
+  JS/TS paths, Go packages, Java classes), then an object named exactly after one of the
+  types that define the method (`gson.toJson()` on `Gson`, `db.head.Compact()` on `Head`,
+  `searcher::Encoding::new` in a `searcher` module), then a name defined exactly once in the
+  repository. Overloads (one name defined several times on one type of one file) count as one
+  definition, the first. It follows each language's rules, so a link is left out rather than
+  guessed:
   - ambiguous names (`get`, `run`) stay unresolved instead of linking to every function that
     shares the name;
   - an import of another project's code (Go's standard library or another module, a Python,
@@ -229,7 +235,12 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
     `len` method), and in Python and JS/TS it reaches other files only through imports (and
     pytest's `conftest.py`);
   - calls on literals, and methods every standard type has (`value.length()`,
-    `entry.getKey()`, `x.as_ref()`), link only when the object is named after the class
+    `entry.getKey()`, `x.as_ref()`), link only when the object is named after the class;
+  - a shared last word is not a type's name (`listener` is not a `pipeListener`), a module is
+    not an object (`flask.url_for()` is the module's function), and a type reached through
+    another module (`io::Error::new`) is not this repository's `Error`;
+  - code never calls a config key or a docs heading, though such a key still makes a name too
+    common to follow on an unknown object
 - Go methods are named after their receiver type (`Command.AddCommand`), as other languages'
   methods are after their class
 - Powers the exact-symbol search channel, graph neighbours, citation labels and the repo map
@@ -391,7 +402,8 @@ The answer is checked sentence by sentence while it streams:
 ### tours.py: Code tours
 - Retrieval (wide, as in Deep search) finds the code behind the feature; `choose_stops` turns
   the chunks into definitions (the best one per chunk, plus siblings the chosen stops call or
-  that match the topic), never docs or tests
+  that match the topic), never docs or tests (test files, or an inline `mod tests`); a part of
+  a definition split across chunks stands for the whole definition, so it is one stop
 - `reading_order` puts callers before what they call (a topological order over the call graph,
   following the thread of earlier stops), then reads each stop's lines from disk
 - One LLM call writes an overview and a short note per stop, citing `[Cn:a-b]`; each sentence
@@ -402,8 +414,10 @@ The answer is checked sentence by sentence while it streams:
   permalinks
 
 ### diagrams.py: Call flows and module maps
-- `find_definition` takes a name, `Parent.name` or `FILE:LINE` (the innermost definition there);
-  a name defined in several places is reported with its candidates instead of guessed
+- `find_definition` takes a name, `Parent.name` (also `Parent::name`, `Parent#name`) or
+  `FILE:LINE` (the innermost definition there); a name defined in several places is reported
+  with its candidates instead of guessed, except overloads, which are drawn as one definition
+  (callers of any overload, calls from all of them) with a note saying so
 - `call_flow`: callers one level up (top-level code becomes a file box), callees breadth-first
   for `depth` levels, keeping the busiest at each level; calls to names defined in several
   places are counted and left out

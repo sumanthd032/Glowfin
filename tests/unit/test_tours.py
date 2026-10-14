@@ -68,6 +68,30 @@ def test_stops_are_code_definitions_without_tests_or_overlaps(
     assert len(choose_stops(ranked, table, limit=1)) == 1
 
 
+def test_a_split_definition_is_one_stop_and_inline_test_modules_are_left_out(
+    indexed: tuple[SymbolTable, dict[str, IndexChunk], Path],
+) -> None:
+    table, chunks, _ = indexed
+    # Two later parts of `serve` (lines 4-7), split across chunks the symbol table doesn't
+    # link to a definition, and a Rust-style `mod tests` function in a code file.
+    parts = [
+        replace(
+            chunks["serve"],
+            chunk_id=f"part{n}",
+            start_line=n + 4,
+            end_line=n + 4,
+            part=n,
+            part_total=3,
+        )
+        for n in (1, 2)
+    ]
+    inline_test = replace(
+        chunks["helper"], chunk_id="inline", symbol_name="helper_works", parent="tests"
+    )
+    stops = choose_stops([*parts, inline_test, chunks["helper"]], table, limit=5)
+    assert [(s.name, s.start, s.end) for s in stops] == [("serve", 4, 7), ("helper", 1, 2)]
+
+
 def test_reading_order_puts_callers_first_and_follows_the_thread(
     indexed: tuple[SymbolTable, dict[str, IndexChunk], Path],
 ) -> None:
