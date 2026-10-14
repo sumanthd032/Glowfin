@@ -331,7 +331,7 @@ def _print_tour(data: dict[str, Any], link: Callable[[str, int], str]) -> None:
         if written:
             summary = f"{verified} of {written} note sentences verified"
             if data["dropped"]:
-                summary += f"; {data['dropped']} left out because the code didn't support them"
+                summary += f"; {data['dropped']} more left out because the code didn't support them"
             console.print(f"[dim]{summary}.[/dim]")
         else:
             console.print("[dim]No note could be verified against the code.[/dim]")

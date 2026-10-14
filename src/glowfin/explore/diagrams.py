@@ -192,9 +192,10 @@ class CallIndex:
         """``unit`` and its overloads, which are drawn as one definition (the first)."""
         return overloads_of(self.table.defs_in(unit.file), unit) or [unit]
 
-    def callees(self, unit: DefRow) -> Counter[DefRow]:
-        """What ``unit`` (with its overloads) calls outside itself, with how many call sites."""
-        bodies = self.overloads(unit)
+    def callees(self, unit: DefRow, *, overloads: bool = True) -> Counter[DefRow]:
+        """What ``unit`` (with its overloads, unless ``overloads`` is false) calls outside
+        itself, with how many call sites."""
+        bodies = self.overloads(unit) if overloads else [unit]
         counts: Counter[DefRow] = Counter()
         for ref in self.refs_by_file.get(unit.file, ()):
             if not any(body.start <= ref.line <= body.end for body in bodies):

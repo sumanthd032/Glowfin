@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from glowfin.explore.tours import (
+    Stop,
     Tour,
     TourStep,
     annotate,
@@ -24,7 +25,7 @@ from glowfin.generation.validator import CitationValidator
 from glowfin.ingestion.chunker import IndexChunk, SemanticChunker
 from glowfin.ingestion.parser import TreeSitterParser
 from glowfin.storage.pipeline import file_symbols
-from glowfin.storage.symbols import SymbolStore, SymbolTable
+from glowfin.storage.symbols import DefRow, RefRow, SymbolStore, SymbolTable
 from tests.e2e.conftest import FakeNLI
 from tests.unit.test_diagrams import FILES
 
@@ -102,6 +103,69 @@ def test_reading_order_puts_callers_first_and_follows_the_thread(
     # main calls serve, which calls helper and Store.
     assert order[:2] == ["main", "serve"]
     assert order[2:] == ["helper", "Store"]  # then by search rank
+
+
+def test_reading_order_puts_a_constructor_before_the_type_it_builds() -> None:
+    go = "scrape/scrape.go"
+    table = SymbolTable(
+        [
+            DefRow(go, "newScrapeLoop", "", "function", 1, 5, None),
+            DefRow(go, "checkAddError", "scrapeLoop", "method", 10, 15, None),
+            DefRow(go, "append", "scrapeLoopAppender", "method", 20, 30, None),
+        ],
+        [RefRow(go, None, "checkAddError", "sl", 25)],
+        [],
+    )
+
+    def stop(name: str, kind: str, start: int, end: int) -> Stop:
+        return Stop(go, start, end, name, kind, "go")
+
+    ranked = [
+        stop("scrapeLoopAppender.append", "method", 20, 30),
+        stop("scrapeLoop.checkAddError", "method", 10, 15),
+        stop("newScrapeLoop", "function", 1, 5),
+    ]
+    order = [s.name for s in reading_order(ranked, table)]
+    assert order == ["newScrapeLoop", "scrapeLoopAppender.append", "scrapeLoop.checkAddError"]
+
+
+def test_overloads_are_one_stop_at_the_one_doing_the_work() -> None:
+    java = "src/Gson.java"
+    table = SymbolTable(
+        [
+            DefRow(java, "toJson", "Gson", "method", 1, 3, None),
+            DefRow(java, "toJson", "Gson", "method", 5, 7, None),
+            DefRow(java, "toJson", "Gson", "method", 9, 14, None),
+            DefRow("src/Writer.java", "newWriter", "Writer", "method", 1, 3, None),
+            DefRow("src/Writer.java", "writeValue", "Writer", "method", 5, 7, None),
+        ],
+        [
+            RefRow(java, None, "toJson", "", 2),  # each overload hands over to the next
+            RefRow(java, None, "toJson", "", 6),
+            RefRow(java, None, "newWriter", "writer", 10),  # the last one does the work
+            RefRow(java, None, "writeValue", "writer", 11),
+        ],
+        [],
+    )
+    chunks = [
+        IndexChunk(
+            chunk_id=f"c{start}",
+            file_path=java,
+            language="java",
+            symbol_name="toJson",
+            symbol_type="method",
+            parent="Gson",
+            start_line=start,
+            end_line=end,
+            body="",
+            signature="",
+            docstring="",
+            token_count=1,
+        )
+        for start, end in ((1, 3), (5, 7))
+    ]
+    stops = choose_stops(chunks, table, limit=4)
+    assert [(s.name, s.start, s.end) for s in stops] == [("Gson.toJson", 9, 14)]
 
 
 def test_stop_lines_read_the_definition_head_from_the_file(
@@ -193,3 +257,20 @@ def test_codetour_and_markdown_exports(
     assert "[app/main.py:4-5](https://x/app/main.py#L4-L5)" in markdown
     assert "> Returns its argument." in markdown
     assert "```python\ndef main():" in markdown
+
+
+def test_stop_summaries_are_the_docstrings_first_sentence() -> None:
+    from glowfin.explore.tours import _first_line
+
+    javadoc = (
+        "/**\n   * Writes {@code src} to a JSON writer, one field of the\n   * object at a time."
+        " Fields are visited in order.\n   *\n   * @param src the object\n   */"
+    )
+    assert _first_line(javadoc) == "Writes src to a JSON writer, one field of the object at a time."
+    assert _first_line('"""Dispatch the request.\n\n    .. versionadded:: 0.7\n    """') == (
+        "Dispatch the request."
+    )
+    assert _first_line("// newScrapeLoop constructs new scrapeLoop.") == (
+        "newScrapeLoop constructs new scrapeLoop."
+    )
+    assert _first_line("") == ""

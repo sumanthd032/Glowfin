@@ -16,7 +16,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import AsyncIterator, Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -259,17 +259,21 @@ def choose_stops(
         siblings.extend(units[1:])
 
     stops: list[Stop] = []
+    index = CallIndex(table) if table is not None else None
 
     def take(stop: Stop) -> None:
-        if len(stops) < limit and not any(_overlap(stop, s) for s in stops):
+        if index is not None:
+            stop = _main_overload(stop, index)
+        if len(stops) < limit and not any(
+            _overlap(stop, s) or (stop.file, stop.name) == (s.file, s.name) for s in stops
+        ):
             stops.append(stop)
 
     for stop in primary:
         take(stop)
     if siblings and len(stops) < limit:
         called: set[tuple[str, int]] = set()
-        if table is not None:
-            index = CallIndex(table)
+        if index is not None:
             called = {(t.file, t.start) for s in stops for t in index.callees(s.unit)}
         for stop in siblings:
             if (stop.file, stop.start) in called or _matches(stop.name, words):
@@ -277,6 +281,30 @@ def choose_stops(
     for stop in fallback:
         take(stop)
     return stops
+
+
+def _main_overload(stop: Stop, index: CallIndex) -> Stop:
+    """The overload of ``stop`` that does the work, when its name is defined several times on
+    one type (Java's `toJson(Object)`, `toJson(Object, Type)`, ...): the one calling the most
+    code outside the overloads, as the others mostly hand over to it. One stop covers them all.
+    """
+    group = [
+        d
+        for d in index.table.defs_in(stop.file)
+        if d.qualified_name == stop.name and d.kind == stop.kind
+    ]
+    if len(group) < 2:
+        return stop
+    own = {(d.file, d.start) for d in group}
+
+    def work(d: DefRow) -> tuple[int, int]:
+        calls = index.callees(d, overloads=False)
+        return sum(n for t, n in calls.items() if (t.file, t.start) not in own), d.end - d.start
+
+    best = max(group, key=work)
+    if (best.start, best.end) == (stop.start, stop.end):
+        return stop
+    return replace(stop, start=best.start, end=best.end, signature=best.signature, docstring="")
 
 
 def _units(chunk: IndexChunk, table: SymbolTable | None) -> list[Stop]:
@@ -330,16 +358,19 @@ def _matches(name: str, words: set[str]) -> int:
 
 
 def reading_order(stops: list[Stop], table: SymbolTable | None) -> list[Stop]:
-    """``stops`` reordered so callers come before what they call.
+    """``stops`` reordered so callers come before what they call, and constructors before the
+    type they build.
 
     After each stop, the next is one of the stops it calls when there is one (following the
-    thread), else the stop nothing left calls that leads to most others, then the best-ranked.
-    Calls made through functions that aren't stops count too. Cycles are broken by rank.
+    thread), else the stop nothing left calls that leads to most others, then a constructor,
+    then the best-ranked. Calls made through functions that aren't stops count too. Cycles are
+    broken by rank.
     """
     if table is None or len(stops) < 2:
         return stops
     index = CallIndex(table)
     calls: list[set[int]] = []
+    constructs: list[bool] = []  # builds the type of another stop
     for i, stop in enumerate(stops):
         reached = _reachable(index, stop.unit)
         calls.append(
@@ -350,6 +381,16 @@ def reading_order(stops: list[Stop], table: SymbolTable | None) -> list[Stop]:
                 if j != i and other.file == target.file and other.start <= target.start <= other.end
             }
         )
+        # A constructor comes before the type it builds and its methods (`newScrapeLoop`
+        # before `scrapeLoop.checkAddError`), though it doesn't call them.
+        built = _constructed_type(stop.name)
+        builds = {
+            j
+            for j, other in enumerate(stops)
+            if built and j != i and built in (_owner(other.name), other.name.lower())
+        }
+        calls[i] |= builds
+        constructs.append(bool(builds))
     waiting = [0] * len(stops)
     for outs in calls:
         for j in outs:
@@ -357,9 +398,11 @@ def reading_order(stops: list[Stop], table: SymbolTable | None) -> list[Stop]:
     order: list[int] = []
     left = set(range(len(stops)))
     while left:
-        # Lead with the stop that reaches most of the others (an entry point), then rank.
+        # Lead with the stop that reaches most of the others (an entry point), then a
+        # constructor (what is built before it is used), then rank.
         ready = sorted(
-            (i for i in left if waiting[i] == 0), key=lambda i: (-len(calls[i] & left), i)
+            (i for i in left if waiting[i] == 0),
+            key=lambda i: (-len(calls[i] & left), not constructs[i], i),
         ) or [min(left)]
         nxt = ready[0]
         for previous in reversed(order):
@@ -372,6 +415,26 @@ def reading_order(stops: list[Stop], table: SymbolTable | None) -> list[Stop]:
         for j in calls[nxt]:
             waiting[j] -= 1
     return [stops[i] for i in order]
+
+
+_CONSTRUCTOR_RE = re.compile(
+    r"^(?:[nN]ew(?P<go>[A-Z]\w*)|new_(?P<snake>\w+)|(?P<owner>\w+)\.(?:new|__init__|create))$"
+)
+
+
+def _constructed_type(name: str) -> str:
+    """The type a constructor builds, lowercased: `newScrapeLoop` and `NewScrapeLoop` build
+    scrapeloop, `Searcher.new` (Rust) and `Store.__init__` their own type; else ""."""
+    match = _CONSTRUCTOR_RE.match(name)
+    if not match:
+        return ""
+    return (match.group("go") or match.group("snake") or match.group("owner")).lower()
+
+
+def _owner(name: str) -> str:
+    """The type a method belongs to, lowercased: `scrapeLoop.run` -> scrapeloop."""
+    parent, _, _ = name.rpartition(".")
+    return parent.rsplit(".", 1)[-1].lower()
 
 
 def _reachable(index: CallIndex, unit: DefRow, depth: int = 3, limit: int = 300) -> list[DefRow]:
@@ -689,12 +752,27 @@ def tour_payload(state: AppState, repo: RepoRecord, tour: Tour) -> dict[str, Any
 # --- helpers -------------------------------------------------------------------------------------
 
 
+_DOC_TAG_RE = re.compile(r"\{@\w+\s+([^{}]*)\}")  # Javadoc's {@code x}, {@link X}
+_HTML_TAG_RE = re.compile(r"</?[a-zA-Z][^>]*>")
+_SENTENCE_END_RE = re.compile(r"(?<=[a-z0-9)\]`'\"][.!?])\s+(?=[A-Z`'\"(\[])")
+
+
 def _first_line(docstring: str) -> str:
+    """A docstring's first sentence, with its wrapped lines joined and Javadoc markup removed
+    (`{@code src}` is src), up to 200 characters."""
+    lines: list[str] = []
     for line in docstring.strip().strip("\"'").splitlines():
         text = line.strip().strip("\"'#*/ ").strip()
-        if text:
-            return text if len(text) <= 200 else text[:197] + "..."
-    return ""
+        if not text:
+            if lines:
+                break  # the end of the first paragraph
+            continue
+        if text.startswith("@"):
+            break  # @param, @return: the summary is over
+        lines.append(text)
+    text = _HTML_TAG_RE.sub("", _DOC_TAG_RE.sub(r"\1", " ".join(lines))).strip()
+    text = _SENTENCE_END_RE.split(text, maxsplit=1)[0]
+    return text if len(text) <= 200 else text[:197] + "..."
 
 
 def _plain_citations(text: str) -> str:
