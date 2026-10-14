@@ -589,7 +589,7 @@ async def answer_events(
 
     while attempt < attempts:
         attempt += 1
-        stream = SentenceStream(excerpts, validator, [e.span for e in excerpts])
+        stream = SentenceStream(excerpts, validator, [e.span for e in excerpts], question=searched)
         if attempt == 1 and not fresh and (cached_answer := cache.get(cache_key)) is not None:
             for sentence in cached_answer:
                 stream.kept.append(sentence)
@@ -618,8 +618,8 @@ async def answer_events(
             llm.notice = None
         if stream.kept:
             break
-        if stream.is_not_found:
-            names = stream.look_for
+        if stream.is_not_found or stream.only_gaps:
+            names = stream.look_for or ([stream.missing] if stream.missing else [])
             if names and not followed_up:
                 followed_up = True
                 yield sse(

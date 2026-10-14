@@ -89,6 +89,17 @@ def test_sentence_stream_recognises_not_found(tmp_path: Path) -> None:
     assert stream.look_for == ["retry_policy", "Backoff", "cfg.toml"]
 
 
+def test_a_rewritten_not_found_marker_is_not_taken_for_an_answer(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    # Seen with Gemini: the marker in words, with citations on it and on the names.
+    stream.feed("Not found in codebase [C1:10-11]. Look for: `load`, `Backoff` [C1:10, C1:11].")
+    assert stream.finish() == []
+    assert stream.is_not_found and not stream.kept
+    assert stream.look_for == ["load", "Backoff"]
+
+
 def test_sentences_naming_code_that_was_never_shown_are_dropped(tmp_path: Path) -> None:
     (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
     excerpts = _excerpts()
@@ -102,3 +113,45 @@ def test_sentences_naming_code_that_was_never_shown_are_dropped(tmp_path: Path) 
 def test_invisible_code_markers_become_backticks() -> None:
     raw = "The ⁠ validate ⁠ method reads​ the file."
     assert SentenceStream._clean(raw) == "The `validate` method reads the file."
+
+
+def test_a_not_shown_note_follows_the_claims_without_a_citation(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), [e.span for e in excerpts])
+    released = stream.feed("**Not shown:** where the file is cached [C1:10] [cache.md]. ")
+    released += stream.feed("`load` reads the file first [C1:10-11]. ")
+    released += stream.finish()
+    note = "Not shown: where the file is cached."
+    assert released == ["`load` reads the file first [cfg.py:10-11].", note]
+    assert stream.answer == f"`load` reads the file first [cfg.py:10-11]. {note}"
+    assert not stream.dropped and stream.stats.gaps == 1
+
+
+def test_only_notes_about_the_question_are_kept(tmp_path: Path) -> None:
+    (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    excerpts = _excerpts()
+    spans = [e.span for e in excerpts]
+    question = "How does load read the config file, and where is it cached?"
+    stream = SentenceStream(excerpts, CitationValidator(tmp_path), spans, question=question)
+    stream.feed("`load` reads the file first [C1:10-11]. ")
+    stream.feed("Not shown: the exact implementation details of `parse_flags`. ")
+    stream.feed("Not shown: where the file is cached.")
+    assert stream.finish()[-1] == "Not shown: where the file is cached."
+    assert stream.gaps == ["Not shown: where the file is cached."]
+    assert [d.reason for d in stream.dropped] == ["names nothing the question asked"]
+
+
+def test_a_reply_that_is_only_a_note_means_not_found(tmp_path: Path) -> None:
+    stream = SentenceStream(_excerpts(), CitationValidator(tmp_path), [])
+    stream.feed("Not shown: how the retry delay is chosen.")
+    assert stream.finish() == []
+    assert stream.only_gaps and not stream.kept
+    assert stream.missing == "how the retry delay is chosen"
+
+
+def test_notes_are_not_claims() -> None:
+    from glowfin.generation.validator import split_answer
+
+    [note] = split_answer("Not shown: how the cache is invalidated when a file changes.")
+    assert note.is_gap and not note.is_claim

@@ -37,14 +37,21 @@ if TYPE_CHECKING:
 _REPO_OPTION = typer.Option(
     None, "--repo", "-r", help=REPO_HELP, autocompletion=complete_repo, show_default=False
 )
+# How an answer names what the code it read doesn't show. Same as
+# glowfin.generation.validator.GAP_PREFIX, which isn't imported here to keep start-up fast.
+GAP_PREFIX = "Not shown:"
 # A citation as the answer shows it ([path:12-14]) or inline code (`name`).
 _MARKUP_RE = re.compile(r"\[(?P<file>[^\[\]\s:]+):(?P<start>\d+)(?:-\d+)?\]|`(?P<code>[^`\n]+)`")
 
 
 def styled_answer(chunk: str, link: Callable[[str, int], str]) -> Text:
-    """Answer text for the terminal: citations as clickable links, `code` in bold."""
+    """Answer text for the terminal: citations as clickable links, `code` in bold, and the
+    lead-in of a "Not shown:" note in yellow."""
     text = Text()
     pos = 0
+    if chunk.startswith(GAP_PREFIX):
+        text.append(GAP_PREFIX, style="bold yellow")
+        pos = len(GAP_PREFIX)
     for match in _MARKUP_RE.finditer(chunk):
         text.append(chunk[pos : match.start()])
         if match.group("code"):
@@ -105,7 +112,9 @@ class AnswerPrinter:
                         spinner = None
                     self.text.append(data["text"])
                     if not self.quiet:
-                        self._write(data["text"])
+                        # A "Not shown:" note is set apart from the claims, on its own line.
+                        gap = data["text"].startswith(GAP_PREFIX) and self._wrote
+                        self._write(("\n" if gap else "") + data["text"])
                 elif kind == "citation":
                     self.citations.append(data)
                 elif kind == "notice":

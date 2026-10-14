@@ -221,6 +221,25 @@ async def test_not_found_searches_once_more_for_the_names_it_suggests(tmp_path: 
     assert len(llm.calls) == 1  # the second search found nothing new, so no second call
 
 
+async def test_a_partial_answer_ends_with_what_the_code_read_does_not_show(
+    tmp_path: Path,
+) -> None:
+    note = "Not shown: how a route is cached between requests."
+    events = await _ask(tmp_path, _ScriptedLLM([f"{note} {_GROUNDED}"]))
+    assert _text(events) == f"{_GROUNDED} {note}"
+    checked = next(d for e, d in events if e == "grounding")["sentences"]
+    assert len(checked) == 1 and not checked[0]["text"].startswith("Not shown")  # not scored
+
+
+async def test_a_reply_that_is_only_a_note_searches_for_what_it_names(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["Not shown: how a retry_policy backs off."])
+    events = await _ask(tmp_path, llm)
+    messages = [d["message"] for e, d in events if e == "status"]
+    assert "Looking for how a retry_policy backs off" in messages
+    assert next(d for e, d in events if e == "error")["type"] == "not_found"
+    assert not [d for e, d in events if e == "token"]
+
+
 async def test_same_question_and_code_is_answered_from_cache(tmp_path: Path) -> None:
     state = make_state(tmp_path, "unused")
     llm = _ScriptedLLM([_GROUNDED])

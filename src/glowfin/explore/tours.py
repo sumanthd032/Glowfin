@@ -39,6 +39,7 @@ from glowfin.generation.prompt import ContextExcerpt, format_excerpt
 from glowfin.generation.validator import (
     CITATION_RE,
     CitationValidator,
+    is_gap,
     parse_citations,
     strip_citations,
 )
@@ -489,7 +490,8 @@ def verified_sentences(
     were left out.
     """
     stream = SentenceStream(excerpts, validator, [e.span for e in excerpts])
-    kept = stream.feed(body) + stream.finish()
+    # A tour note is all claims: a "Not shown" aside has no place in it.
+    kept = [s for s in stream.feed(body) + stream.finish() if not is_gap(s)]
     dropped = len(stream.dropped)
     if not kept:
         return [], dropped

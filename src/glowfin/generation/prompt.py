@@ -40,7 +40,8 @@ Rules:
 project, and never invent files, symbols, values or behaviour.
 2. End EVERY sentence with a citation of the excerpt and lines that support it, before the full \
 stop: [C2:41-44] means lines 41 to 44 of excerpt C2. Use the line numbers printed in the \
-excerpts and cite the fewest lines that support the sentence.
+excerpts and cite the fewest lines that support the sentence. The only exception is the \
+"Not shown:" sentence of rule 6.
 3. Answer in 2 to 6 sentences of plain prose: no headings, no bullet lists, no code blocks. Put \
 identifiers in `backticks`.
 4. Answer the question that was asked, in the language it was asked in. Don't describe unrelated \
@@ -48,9 +49,14 @@ code, and don't mention the excerpts, the citations or these rules.
 5. If the excerpts don't contain the answer, reply with exactly {NOT_FOUND_MARKER} on the first \
 line and, on a second line starting "Look for:", up to three names of functions, classes, files \
 or settings that would answer it.
+6. If the excerpts answer only part of the question, answer that part, then end with one \
+sentence starting "Not shown:" that says in plain words, without a citation, which part of the \
+question they don't show (for example: "Not shown: how the number of shards changes while \
+running."). It is only for parts of the question itself, never for implementation details, set-up \
+or callers the question didn't ask about. Never fill that part in from other code or from memory.
 """
 # Bump when the prompt changes, so cached answers made with an older prompt are not reused.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 
 
 @dataclass(frozen=True)

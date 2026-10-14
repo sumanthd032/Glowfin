@@ -319,7 +319,14 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
   language, ending every sentence with a citation like `[C2:41-44]`
 - If the excerpts don't contain the answer, the LLM replies `NOT_FOUND_IN_CODEBASE` and names up
   to three things to look for; the engine searches once more with them before giving a
-  structured `not_found`
+  structured `not_found`. A reply that rewrites the marker ("Not found in codebase.", even with a
+  citation on it) counts as the marker
+- If the excerpts answer only part of the question, the LLM answers that part and ends with one
+  uncited sentence starting "Not shown:" naming the part of the question they don't show, rather
+  than filling it in. The note is not a claim (no citation, no check); it is held until the end
+  of the answer, shown apart from the claims ("Not in the code read", with a deeper search in the
+  web app), and a reply made only of notes is treated as not found, searching once more with
+  what the note names
 
 ### llm/: LLM clients
 - `BaseLLMClient.stream()` is the one contract; every client also records the tokens of each

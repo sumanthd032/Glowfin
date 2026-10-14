@@ -155,7 +155,18 @@ export function claimId(section: number, n: number): string {
   return `claim-${section}-${n}`;
 }
 
-/** The sentences of an answer as claims, numbered from 1, with their citations and checks. */
+/** How an answer says which part of the question the code it read doesn't show. */
+const GAP_RE = /^\W*not shown\s*:\s*/i;
+
+/** The "Not shown: ..." notes of an answer, without their lead-in. They claim nothing. */
+export function gapsOf(content: string): string[] {
+  return splitSentences(content)
+    .filter((s) => GAP_RE.test(s.plain))
+    .map((s) => s.plain.replace(GAP_RE, ""));
+}
+
+/** The sentences of an answer as claims, numbered from 1, with their citations and checks.
+ * "Not shown" notes are left out (see `gapsOf`). */
 export function claimsOf(
   content: string,
   citations: Citation[],
@@ -164,7 +175,10 @@ export function claimsOf(
   const numbered = numberCitations(content, citations);
   const byKey = new Map(numbered.map((c) => [c.key, c]));
   const checks = grounding?.sentences ?? [];
-  return splitSentences(content).map((sentence, i) => {
+  const sentences = splitSentences(content).filter(
+    (s) => !GAP_RE.test(s.plain),
+  );
+  return sentences.map((sentence, i) => {
     const cites = [...new Set(sentence.keys)]
       .map((k) => byKey.get(k))
       .filter((c): c is NumberedCitation => Boolean(c));

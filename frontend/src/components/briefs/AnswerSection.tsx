@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 
 import { conversationKey } from "../../hooks/useConversations";
-import { claimId, formatTokens, type Claim } from "../../lib/answer";
+import { claimId, formatTokens, gapsOf, type Claim } from "../../lib/answer";
 import { api } from "../../lib/api";
 import type { AnswerView, Repo } from "../../lib/types";
 import { cn, timeAgo } from "../../lib/utils";
@@ -347,6 +347,43 @@ function Rating({
   );
 }
 
+/** What the code read didn't show, and (for the latest answer) a wider search for it. */
+function GapNote({
+  text,
+  onSearchDeeper,
+}: {
+  text: string;
+  onSearchDeeper?: () => void;
+}) {
+  return (
+    <div className="flex items-start gap-3 rounded-[10px] border border-dashed border-border-subtle px-4 py-3">
+      <ScanSearch
+        size={16}
+        className="mt-0.5 shrink-0 text-lure"
+        aria-hidden="true"
+      />
+      <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1.5">
+        <p className="text-sm leading-relaxed text-text-secondary">
+          <span className="font-medium text-text-primary">
+            Not in the code read:
+          </span>{" "}
+          {text}
+        </p>
+        {onSearchDeeper && (
+          <button
+            type="button"
+            onClick={onSearchDeeper}
+            title="Ask again, searching wider and reading twice as much code"
+            className="inline-flex min-h-[28px] items-center rounded-md px-2 text-xs text-lure hover:bg-muted"
+          >
+            Search deeper
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
 interface Props {
   repo: Repo;
   conversationId: string | null;
@@ -393,6 +430,11 @@ export function AnswerSection({
   onRegenerate,
 }: Props) {
   const answer = section.answer;
+  const gaps = answer && !answer.streaming ? gapsOf(answer.content) : [];
+  const searchDeeper =
+    section.last && onRegenerate && answer && !answer.deep
+      ? () => onRegenerate(true)
+      : undefined;
 
   return (
     <div className="flex flex-col gap-5">
@@ -452,6 +494,10 @@ export function AnswerSection({
               );
             })}
           </div>
+
+          {gaps.map((gap) => (
+            <GapNote key={gap} text={gap} onSearchDeeper={searchDeeper} />
+          ))}
 
           {answer.notice && (
             <p className="flex items-start gap-2 text-[13px] text-text-secondary">

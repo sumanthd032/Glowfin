@@ -13,7 +13,14 @@ For each sentence:
    were shown, a claim carries a citation). A sentence that still fails is dropped, with its
    reason, instead of throwing away the answer.
 
-Only when *no* sentence survives does the caller regenerate. The model's not-found reply is
+A "Not shown: ..." note, naming the part of the question the excerpts don't cover, claims
+nothing about the code, so it needs no citation (any it carries is removed). Notes are held back
+and released after the answer's claims, and only if they name something the question asked
+(models also write notes like "Not shown: the exact implementation details of `helper`", true of
+every answer and so of no use). A reply that is nothing but notes is treated like a not-found
+reply, and the notes say what to search for.
+
+Only when *no* claim survives does the caller regenerate. The model's not-found reply is
 recognised, including the names it suggests looking for, which drive one follow-up search.
 """
 
@@ -26,7 +33,15 @@ from typing import TYPE_CHECKING
 from glowfin.generation.citations import repair_uncited, resolve_sentence
 from glowfin.generation.prompt import NOT_FOUND_MARKER
 from glowfin.generation.scorer import identifiers
-from glowfin.generation.validator import normalize_citations, parse_citations, split_answer
+from glowfin.generation.validator import (
+    CITATION_RE,
+    GAP_PREFIX,
+    is_gap,
+    normalize_citations,
+    parse_citations,
+    split_answer,
+)
+from glowfin.ingestion.keywords import query_tokens
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -35,9 +50,21 @@ if TYPE_CHECKING:
     from glowfin.generation.validator import Citation, CitationValidator, Span
 
 _LOOK_FOR_RE = re.compile(r"look\s*for\s*:\s*(.+)", re.IGNORECASE)
+# The not-found marker as models sometimes rewrite it: "Not found in codebase.", "**Not found in
+# this codebase**", even with a citation after it. A reply that opens this way found nothing.
+_NOT_FOUND_RE = re.compile(
+    r"^\W*not[\s_]*found[\s_]+in[\s_]+(?:the[\s_]+|this[\s_]+)?code[\s_]*base\b", re.IGNORECASE
+)
 # An identifier, not a word: has an underscore or an inner capital letter.
 _CODE_SHAPED = re.compile(r"_|[a-z0-9][A-Z]")
 _LENTICULAR = str.maketrans({"【": "[", "】": "]"})
+_BRACKETED = re.compile(r"\s*\[[^\[\]\s]+\]")
+_ANY_BRACKETED = re.compile(r"\[[^\[\]]*\]")
+# Words that say how deep a note goes, not what it is about: they don't tie a note to the question.
+_DEPTH_WORDS = frozenset(
+    "implementation implemented implements detail details exact exactly complete full logic "
+    "internal internals underlying mechanism specific code function method".split()
+)
 # Some models (seen with Gemini) mark inline code with a word joiner and a narrow no-break space
 # instead of backticks: "\u2060\u202fvalidate\u202f\u2060". Restore the backticks, then drop
 # invisible characters and turn no-break spaces into plain ones.
@@ -64,6 +91,7 @@ class StreamStats:
     repaired: int = 0
     unknown_refs: int = 0
     invented: int = 0
+    gaps: int = 0
 
 
 @dataclass
@@ -79,8 +107,10 @@ class SentenceStream:
     excerpts: Sequence[ContextExcerpt]
     validator: CitationValidator
     allowed_spans: list[Span]
+    question: str = ""  # with it, a note must name something the question asked
     text: str = ""
     kept: list[str] = field(default_factory=list)
+    gaps: list[str] = field(default_factory=list)  # "Not shown" notes, released at the end
     dropped: list[DroppedSentence] = field(default_factory=list)
     stats: StreamStats = field(default_factory=StreamStats)
     _done: int = 0  # sentences of `text` already decided
@@ -99,11 +129,30 @@ class SentenceStream:
         if self.is_not_found:
             return []
         sentences = split_answer(self._clean(self.text))
-        return self._decide([s.raw for s in sentences[self._done :]])
+        released = self._decide([s.raw for s in sentences[self._done :]])
+        if self.kept:  # notes only accompany an answer; alone they mean "not found"
+            notes = [g for g in self.gaps if self._about_the_question(g)]
+            for note in self.gaps:
+                if note not in notes:
+                    self.dropped.append(DroppedSentence(note, "names nothing the question asked"))
+            self.gaps = notes
+            self.kept += notes
+            released += notes
+        return released
+
+    @property
+    def only_gaps(self) -> bool:
+        """The reply had "Not shown" notes but no claim that could be shown."""
+        return bool(self.gaps) and not self.kept
+
+    @property
+    def missing(self) -> str:
+        """What the notes say the excerpts don't show, as search words."""
+        return " ".join(g[len(GAP_PREFIX) :].strip(" .") for g in self.gaps)
 
     @property
     def is_not_found(self) -> bool:
-        return self.text.lstrip().startswith(NOT_FOUND_MARKER) or (
+        return bool(_NOT_FOUND_RE.match(self.text)) or (
             NOT_FOUND_MARKER in self.text and not self.kept and len(self.text) < 200
         )
 
@@ -113,7 +162,8 @@ class SentenceStream:
         match = _LOOK_FOR_RE.search(self.text)
         if not match:
             return []
-        names = [n.strip(" `'\".") for n in re.split(r"[,;]", match.group(1))]
+        listed = _ANY_BRACKETED.sub("", match.group(1))  # citations some models add anyway
+        names = [n.strip(" `'\".") for n in re.split(r"[,;]", listed)]
         return [n for n in names if n][:3]
 
     @property
@@ -137,6 +187,12 @@ class SentenceStream:
 
     # --- internals ------------------------------------------------------------------------
 
+    def _about_the_question(self, note: str) -> bool:
+        """Whether a note shares a word with the question (always, when the question has no word
+        to compare: no question given, or one in a script the keyword tokens don't cover)."""
+        asked = _topic_words(self.question)
+        return not asked or bool(asked & _topic_words(note[len(GAP_PREFIX) :]))
+
     @staticmethod
     def _clean(text: str) -> str:
         text = _JOINED_CODE.sub(r"`\1`", text).translate(_INVISIBLE)
@@ -147,7 +203,11 @@ class SentenceStream:
         for raw in raws:
             self._done += 1
             verified = self._verify(raw)
-            if verified is not None:
+            if verified is None:
+                continue
+            if is_gap(verified):
+                self.gaps.append(verified)
+            else:
                 self.kept.append(verified)
                 released.append(verified)
         return released
@@ -159,6 +219,13 @@ class SentenceStream:
         stats.narrowed += resolution.narrowed
         stats.unknown_refs += len(resolution.unknown_refs)
         pieces = split_answer(resolution.text)
+        if pieces and all(p.is_gap for p in pieces):
+            stats.gaps += 1
+            # No citations, nor bracketed file names standing in for them ("[UserGuide.md]").
+            note = _BRACKETED.sub("", CITATION_RE.sub("", resolution.text)).replace("**", "")
+            note = re.sub(r"\s+([.,;:!?])", r"\1", re.sub(r"\s{2,}", " ", note)).strip()
+            # One spelling, so every client recognises the note.
+            return GAP_PREFIX + note[note.index(":") + 1 :]
         if not any(p.is_claim for p in pieces):
             return None  # a fragment or lead-in ("Here is how:"); nothing to show or check
         stats.sentences += 1
@@ -196,3 +263,18 @@ class SentenceStream:
             for name in identifiers(sentence)
             if _CODE_SHAPED.search(name) and name not in shown
         )
+
+
+def _topic_words(text: str) -> set[str]:
+    """Content words of ``text`` as rough stems ("routing" and "route" both give "rout"), depth
+    words left out."""
+    words = set()
+    for word in query_tokens(text):
+        if len(word) < 3 or word in _DEPTH_WORDS:
+            continue
+        for ending in ("ing", "ed", "es", "s", "e"):
+            if word.endswith(ending) and len(word) - len(ending) >= 3:
+                word = word[: -len(ending)]
+                break
+        words.add(word[:5])
+    return words

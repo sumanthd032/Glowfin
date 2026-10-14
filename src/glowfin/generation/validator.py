@@ -35,6 +35,15 @@ _BOUNDARY_RE = re.compile(r"[.!?](?=\s)")
 _ABBREVIATIONS = ("e.g.", "i.e.", "etc.", "vs.", "cf.", "approx.")
 # Fewer words than this (after removing citations) is a label or fragment, not a claim.
 _MIN_CLAIM_WORDS = 3
+# How an answer says which part of the question the code it read doesn't show. Such a sentence
+# claims nothing about the code, so it needs no citation and isn't scored.
+GAP_PREFIX = "Not shown:"
+_GAP_RE = re.compile(r"^\W*not shown\s*:", re.IGNORECASE)
+
+
+def is_gap(text: str) -> bool:
+    """Whether ``text`` is a "Not shown: ..." note rather than a claim."""
+    return bool(_GAP_RE.match(text))
 
 
 @dataclass(frozen=True)
@@ -46,10 +55,19 @@ class AnswerSentence:
     citations: tuple[Citation, ...]
 
     @property
+    def is_gap(self) -> bool:
+        """Whether this sentence names what the code read doesn't show ("Not shown: ...")."""
+        return is_gap(self.text)
+
+    @property
     def is_claim(self) -> bool:
         """Whether this sentence asserts something (and therefore needs a citation)."""
         words = _WORD_RE.findall(self.text)
-        return len(words) >= _MIN_CLAIM_WORDS and not self.text.rstrip().endswith(":")
+        return (
+            len(words) >= _MIN_CLAIM_WORDS
+            and not self.text.rstrip().endswith(":")
+            and not self.is_gap
+        )
 
 
 def _inside_quote(prefix: str) -> bool:
