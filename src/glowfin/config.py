@@ -119,7 +119,7 @@ class IndexConfig(BaseModel):
     # Makefile, CI workflows, notebooks) so setup questions can be answered. Code is still
     # preferred for questions about behaviour.
     include_docs: bool = True
-    embedding_model: str = "jinaai/jina-embeddings-v2-base-code"
+    embedding_model: str = "jinaai/jina-embeddings-v2-small-en"
     max_chunk_tokens: int = Field(default=512, gt=0)
     # Lines repeated between consecutive windows of a definition too long for one chunk.
     chunk_overlap_tokens: int = Field(default=0, ge=0)

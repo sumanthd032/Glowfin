@@ -1,7 +1,7 @@
 """Code embedder.
 
 :class:`CodeEmbedder` turns index chunks into dense vectors using the local
-``jinaai/jina-embeddings-v2-base-code`` model, run with ONNX Runtime (see :mod:`glowfin.models`;
+``jinaai/jina-embeddings-v2-small-en`` model by default, run with ONNX Runtime (see :mod:`glowfin.models`;
 no network call beyond the one-time model download). Embeddings are content-addressed in a
 :class:`~glowfin.utils.cache.DiskCache`: a chunk is only run through the model when the hash
 of its embed-text is not already cached, so re-indexing an unchanged repo is nearly free.
@@ -28,14 +28,14 @@ if TYPE_CHECKING:
 
 logger = get_logger("ingestion.embedder")
 
-DEFAULT_MODEL = "jinaai/jina-embeddings-v2-base-code"
-DEFAULT_DIMENSION = 768
-# One text per forward pass. The 8-bit model quantizes activations with a range taken over the
-# whole batch, so in a batch a text's vector depends on its neighbours and their padding:
-# measured on 120 Prometheus chunks against the full-precision model, batch 1 scored cosine
-# 0.990 (worst 0.979) and batch 8 0.984 (worst 0.952). Batch 1 is also ~1.4x faster on CPU (no
-# padding, and ALiBi's batch x heads x seq x seq attention tensor stays small), and it matches
-# how queries are embedded.
+DEFAULT_MODEL = "jinaai/jina-embeddings-v2-small-en"
+DEFAULT_DIMENSION = 512  # a fallback only: the width is read from the model itself
+# One text per forward pass: faster on a CPU for every model tried (no padding, and ALiBi's
+# batch x heads x seq x seq attention tensor stays small; ~1.4x for the code model), and the
+# same path queries take. For 8-bit models it also keeps vectors reproducible: they quantize
+# activations with a range taken over the whole batch, so in a batch a text's vector depends on
+# its neighbours. Measured on 120 Prometheus chunks with the 8-bit code model against full
+# precision: batch 1 scored cosine 0.990 (worst 0.979), batch 8 0.984 (worst 0.952).
 _BATCH_SIZE = 1
 # Texts encoded between progress reports (sorted by length, so each slice pads little). Small
 # enough that a run asked to stop ends within seconds.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -123,6 +124,12 @@ def test_resolve_known_and_custom_models() -> None:
         "cross-encoder",
     )
     assert registry.resolve("org/model", "embedder").revision == "main"
+
+
+def test_every_named_model_is_pinned_to_a_commit() -> None:
+    for name, spec in registry._KNOWN.items():
+        assert registry.resolve(name, spec.kind) is spec
+        assert re.fullmatch(r"[0-9a-f]{40}", spec.revision), name
 
 
 def test_resolve_alternative_onnx_file() -> None:

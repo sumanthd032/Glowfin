@@ -12,9 +12,10 @@ score** tells you how well the answer is supported. A dedicated mode detects whe
 
 1. **Grounding enforcement**: verifiable citations, citation validation, and an NLI-based
    grounding score on every answer. No answers from model memory.
-2. **Code-native retrieval**: tree-sitter chunking along the syntax tree, a code-aware embedding
-   model, dense + BM25 + exact-symbol search fused with RRF, cross-encoder reranking, and
-   callers/callees resolved through imports. Docs and config files are indexed too.
+2. **Code-native retrieval**: tree-sitter chunking along the syntax tree, chunks embedded locally
+   with their file and enclosing definition, dense + BM25 + exact-symbol search fused with RRF,
+   cross-encoder reranking, and callers/callees resolved through imports. Docs and config files
+   are indexed too.
 3. **Doc-drift detection**: reads the docs statement by statement and finds names, commands,
    files and settings that no longer exist and documented values that differ (no LLM needed),
    then has an LLM judge the remaining concrete statements, showing the exact lines that

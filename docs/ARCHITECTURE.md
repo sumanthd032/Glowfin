@@ -182,8 +182,11 @@ chunking settings change, or with `glowfin index --full`.
   that is embedded, keyword-indexed and shown to the reranker with the code
 
 ### embedder.py: Dense embedder
-- Runs the 8-bit export of `jinaai/jina-embeddings-v2-base-code` on ONNX Runtime
-  (`glowfin/models/`); on the retrieval benchmark it finds the same answers as full precision
+- Runs `jinaai/jina-embeddings-v2-small-en` on ONNX Runtime (`glowfin/models/`), one chunk per
+  forward pass (faster than batches on a CPU). On the retrieval benchmark (8 repositories, 184
+  questions) it brings the right code to the LLM for 156 questions, against 159 for the
+  code-trained `jina-embeddings-v2-base-code` (the default before v0.2, still available), and
+  indexes 3.1x faster
 - Embeds each chunk's header and code (truncated at 1024 tokens), longest first, reporting
   progress as it goes
 - A disk cache keyed by `sha256(model + text)` means unchanged chunks are never re-embedded,
@@ -517,7 +520,7 @@ flowchart LR
     Start(["glowfin index ./myrepo"]) --> Walker["walker.py<br/>git walk + ignore file<br/>code, docs, config"]
     Walker -->|"changed files only"| Parser["parser.py / documents.py<br/>definitions, calls, imports"]
     Parser -->|"ParsedFile"| Chunker["chunker.py<br/>syntax-tree chunks + headers"]
-    Chunker -->|"IndexChunk"| Embedder["embedder.py<br/>jina-v2-code 8-bit (cached)"]
+    Chunker -->|"IndexChunk"| Embedder["embedder.py<br/>jina-v2-small (cached)"]
     Chunker -->|"IndexChunk"| Keywords["keywords.py<br/>identifier-aware tokens"]
     Parser -->|"defs, calls, imports"| Symbols["symbols.py<br/>symbol table"]
     Symbols --> RepoMap["repomap.py<br/>PageRank over files"]

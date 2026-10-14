@@ -59,18 +59,21 @@ class ModelSpec:
 
 
 EMBEDDER = ModelSpec(
-    name="jinaai/jina-embeddings-v2-base-code",
-    repo_id="jinaai/jina-embeddings-v2-base-code",
-    revision="516f4baf13dec4ddddda8631e019b5737c8bc250",
+    name="jinaai/jina-embeddings-v2-small-en",
+    repo_id="jinaai/jina-embeddings-v2-small-en",
+    revision="44e7d1d6caec8c883c2d4b207588504d519788d0",
     kind="embedder",
-    role="embeds code for semantic search",
-    # The model accepts 8192 tokens, but its attention memory grows with the square of the
-    # length. 1024 leaves headroom above the 512-token chunk budget without risking RAM.
+    role="embeds code and text for semantic search",
+    # Same 8192-token architecture as the code model below (ALiBi attention, memory grows with
+    # the square of the length); 1024 leaves headroom above the 512-token chunk budget.
     max_length=1024,
-    # 8-bit export: on the retrieval benchmark (scripts/eval.sh) it matches the full-precision
-    # export (same answers found, MRR 0.613 vs 0.615) while indexing 1.4x faster in 0.6 GB less
-    # memory, and it is a quarter of the download. "#onnx/model.onnx" selects full precision.
-    onnx_file="onnx/model_quantized.onnx",
+    # The repository's only ONNX export (full precision, 130 MB). Chosen over the code model on
+    # the retrieval benchmark (tests/eval: 8 repositories, 184 questions): the right code reaches
+    # the LLM for 156 questions vs 159 (4 gained, 7 lost), lands in the top 3 as often (144 both)
+    # and ranks a little lower (MRR 0.648 vs 0.665), while indexing 3.1x faster (the same 1,217
+    # chunks of cobra, Glowfin, ky and requests: 62 s vs 192 s). Questions naming an identifier
+    # don't depend on it: the keyword and symbol channels find those.
+    onnx_file="model.onnx",
 )
 
 RERANKER = ModelSpec(
@@ -106,6 +109,19 @@ GTE_EMBEDDER = ModelSpec(
     max_length=1024,
     pooling="cls",
 )
+CODE_EMBEDDER = ModelSpec(
+    name="jinaai/jina-embeddings-v2-base-code",
+    repo_id="jinaai/jina-embeddings-v2-base-code",
+    revision="516f4baf13dec4ddddda8631e019b5737c8bc250",
+    kind="embedder",
+    role="embeds code for semantic search (larger, slower)",
+    max_length=1024,
+    # 8-bit export: matches the full-precision export on the benchmark (MRR 0.613 vs 0.615)
+    # while indexing 1.4x faster in 0.6 GB less memory. "#onnx/model.onnx" selects full
+    # precision. The default before v0.2: finds the right code slightly more often (see the
+    # default above) at about three times the indexing time.
+    onnx_file="onnx/model_quantized.onnx",
+)
 PRECISE_RERANKER = ModelSpec(
     name="Alibaba-NLP/gte-reranker-modernbert-base",
     repo_id="Alibaba-NLP/gte-reranker-modernbert-base",
@@ -116,7 +132,7 @@ PRECISE_RERANKER = ModelSpec(
     onnx_file="onnx/model_int8.onnx",
 )
 DEFAULT_MODELS: tuple[ModelSpec, ...] = (EMBEDDER, RERANKER, PRECISE_RERANKER, NLI)
-_KNOWN = {spec.name: spec for spec in (*DEFAULT_MODELS, GTE_EMBEDDER)}
+_KNOWN = {spec.name: spec for spec in (*DEFAULT_MODELS, CODE_EMBEDDER, GTE_EMBEDDER)}
 
 
 def resolve(name: str, kind: ModelKind) -> ModelSpec:

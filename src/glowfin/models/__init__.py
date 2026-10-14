@@ -79,7 +79,7 @@ def embedder_fingerprint(name: str) -> str:
     return fingerprint(resolve(name, "embedder"))
 
 
-def load_embedder(name: str, dimension: int = 768) -> OnnxEmbedder:
+def load_embedder(name: str, dimension: int = 512) -> OnnxEmbedder:
     """Load (downloading once if needed) the embedding model called ``name``."""
     with _lock_for(f"embedder:{name}"):
         return _load_embedder(name, dimension)

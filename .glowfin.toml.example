@@ -11,11 +11,13 @@ languages = [
 # Also index docs, configuration and build files (README, docs/, pyproject.toml, Dockerfile,
 # Makefile, CI workflows, notebooks) so "how do I run / configure this" questions can be answered.
 include_docs = true
-# Code-aware embedding model, run locally with ONNX Runtime (8-bit export by default; append
-# "#onnx/model.onnx" for full precision). Any Hugging Face repo that publishes onnx/model.onnx and
-# tokenizer.json works; pin a revision with "org/model@<commit>", pick a file with "#<path>".
+# Embedding model for search by meaning, run locally with ONNX Runtime. The default is small and
+# fast; "jinaai/jina-embeddings-v2-base-code" (trained on code) finds the right code slightly
+# more often (159 vs 156 of 184 benchmark questions) but indexes about 3x slower. Any Hugging Face repo
+# that publishes onnx/model.onnx and tokenizer.json works; pin a revision with
+# "org/model@<commit>", pick a file with "#<path>".
 # Changing it means re-indexing (`glowfin index <path>`), since old vectors aren't comparable.
-embedding_model = "jinaai/jina-embeddings-v2-base-code"
+embedding_model = "jinaai/jina-embeddings-v2-small-en"
 # Token budget per chunk: bigger definitions are split into their parts, small neighbours merged.
 # Changing it rebuilds the index on the next `glowfin index`.
 max_chunk_tokens = 512
