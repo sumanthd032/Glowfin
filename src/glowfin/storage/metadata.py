@@ -132,6 +132,11 @@ _MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE repos ADD COLUMN vectors_pending INTEGER NOT NULL DEFAULT 0;
     """,
+    # 6: chunks meant to be searchable by meaning (tests only with embed_tests), so progress is
+    # measured against what will be embedded rather than against every chunk.
+    """
+    ALTER TABLE repos ADD COLUMN vectors_total INTEGER NOT NULL DEFAULT 0;
+    """,
 )
 
 
@@ -156,6 +161,12 @@ class RepoRecord:
     embedder: str | None = None
     index_settings: str | None = None
     vectors_pending: int = 0  # chunks not yet searchable by meaning
+    vectors_total: int = 0  # chunks meant to be searchable by meaning (0: not recorded)
+
+    def meaning_progress(self) -> tuple[int, int]:
+        """``(embedded, to embed in all)``: how far search by meaning has got."""
+        total = self.vectors_total or self.num_chunks
+        return max(total - self.vectors_pending, 0), total
 
 
 @dataclass
@@ -296,10 +307,17 @@ class MetadataStore:
                 (INDEX_FORMAT_VERSION, embedder, settings, _now(), repo_id),
             )
 
-    def set_vectors_pending(self, repo_id: str, pending: int) -> None:
-        """Record how many chunks still wait for a vector (0: search by meaning is complete)."""
+    def set_vectors_pending(self, repo_id: str, pending: int, total: int | None = None) -> None:
+        """Record how many chunks still wait for a vector (0: search by meaning is complete)
+        and, when given, how many are meant to have one in all."""
         with self._connect() as conn:
-            conn.execute("UPDATE repos SET vectors_pending=? WHERE id=?", (pending, repo_id))
+            if total is None:
+                conn.execute("UPDATE repos SET vectors_pending=? WHERE id=?", (pending, repo_id))
+            else:
+                conn.execute(
+                    "UPDATE repos SET vectors_pending=?, vectors_total=? WHERE id=?",
+                    (pending, total, repo_id),
+                )
 
     def get_repo(self, repo_id: str) -> RepoRecord | None:
         with self._connect() as conn:
@@ -621,6 +639,7 @@ class MetadataStore:
             embedder=row["embedder"],
             index_settings=row["index_settings"],
             vectors_pending=row["vectors_pending"],
+            vectors_total=row["vectors_total"],
         )
 
     @staticmethod

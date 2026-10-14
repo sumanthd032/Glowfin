@@ -12,6 +12,7 @@ import pytest
 
 from glowfin.api.engine import AppState
 from glowfin.ingestion.chunker import IndexChunk
+from glowfin.retrieval.router import is_test_path
 from glowfin.storage import pipeline as pipeline_module
 from glowfin.storage.chunks import ChunkStore
 from glowfin.storage.paths import lancedb_path
@@ -81,18 +82,23 @@ def test_searchable_by_words_before_any_vector(state: AppState, tmp_path: Path) 
             )
 
     result = state.pipeline.index(root, on_progress=on_progress)
+    # Everything but the test file is embedded; tests are found by words and names only.
+    wanted = result.num_chunks - 1
     assert seen["status"] == "ready" and seen["vectors"] is False
-    assert seen["pending"] == seen["total"] == result.num_chunks
+    assert seen["pending"] == seen["total"] == result.embedded_chunks == wanted
     assert any("schedule_retry" in name for name in seen["found"])  # type: ignore[attr-defined]
     record = state.metadata.get_repo(result.repo_id)
     assert record is not None and record.vectors_pending == 0
-    assert ChunkStore(result.repo_id, state.data_dir).vector_count() == result.num_chunks
+    assert record.meaning_progress() == (wanted, wanted)
+    assert ChunkStore(result.repo_id, state.data_dir).vector_count() == wanted
 
 
-def test_code_is_embedded_before_docs_and_tests(
-    state: AppState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("embed_tests", [False, True])
+def test_code_is_embedded_before_docs_and_tests_only_when_asked(
+    state: AppState, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, embed_tests: bool
 ) -> None:
     monkeypatch.setattr(pipeline_module, "_VECTOR_BATCH", 1)  # stored one at a time, in order
+    state.pipeline.config.index.embed_tests = embed_tests
     encoder = _use(state, RecordingEncoder())
     state.pipeline.index(_project(tmp_path / "jobs"))
     order = [
@@ -100,7 +106,7 @@ def test_code_is_embedded_before_docs_and_tests(
         for text in encoder.seen
     ]
     assert order == sorted(order, key=["code", "docs", "test"].index)
-    assert set(order) == {"code", "docs", "test"}
+    assert set(order) == ({"code", "docs", "test"} if embed_tests else {"code", "docs"})
 
 
 def test_an_interrupted_run_leaves_a_usable_index_and_resumes(
@@ -114,15 +120,17 @@ def test_an_interrupted_run_leaves_a_usable_index_and_resumes(
     record = state.metadata.find_repo_by_source(str(root))
     assert record is not None and record.status == "ready"
     store = ChunkStore(record.id, state.data_dir)
+    wanted = store.count() - 1  # the test file is not embedded
     assert store.vector_count() == 1
-    assert record.vectors_pending == store.count() - 1
-    assert len(store.missing_vectors()) == store.count() - 1
+    assert record.vectors_pending == wanted - 1
+    assert record.meaning_progress() == (1, wanted)
+    assert len(store.missing_vectors(is_test_path)) == wanted - 1
 
     encoder = _use(state, RecordingEncoder())
     result = state.pipeline.index(root)
-    assert (result.changed_files, result.embedded_chunks) == (0, store.count() - 1)
-    assert len(encoder.seen) == store.count() - 1  # only what was missing
-    assert store.vector_count() == store.count() and store.missing_vectors() == []
+    assert (result.changed_files, result.embedded_chunks) == (0, wanted - 1)
+    assert len(encoder.seen) == wanted - 1  # only what was missing
+    assert store.vector_count() == wanted and store.missing_vectors(is_test_path) == []
     record = state.metadata.get_repo(record.id)
     assert record is not None and record.vectors_pending == 0
 
@@ -218,7 +226,9 @@ def test_the_cli_stops_cleanly_and_resumes(tmp_path: Path, monkeypatch: pytest.M
     stopped = CliRunner().invoke(cli.app, ["index", str(root)])
     assert stopped.exit_code == 130, stopped.output
     printed = " ".join(stopped.output.split())
-    assert "Stopped. jobs can be asked about; search by meaning covers 1 of" in printed
+    assert "Stopped. jobs can be asked about; search by meaning covers 1 of 2 sections (50%)" in (
+        printed
+    )
     assert "Finish with: glowfin index jobs" in printed
     listed = CliRunner().invoke(cli.app, ["list"])
     assert "meaning" in listed.output

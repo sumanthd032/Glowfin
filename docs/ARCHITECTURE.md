@@ -126,12 +126,13 @@ left while embedding) is streamed to the CLI progress bar and to the frontend vi
 Indexing runs in two phases. Scanning, parsing and chunking take seconds even on large
 repositories (12,000 chunks in about 25 s), so the chunks, symbol table and repo map are stored
 first and the repository is marked ready: it can be asked about at once, found by words and names.
-Embedding, the slow part on a CPU (several chunks a second), follows in batches: the code people
-ask about first, then docs and configuration, then tests. Search by meaning covers whatever is
-embedded so far, and `vectors_pending` on the repository record says how much is left. Stopping a
-run (Ctrl-C, removing the repository, closing the server) keeps what was stored; the next run
-embeds only the chunks without a vector. One run per repository at a time: a lock file under
-`~/.glowfin/locks/` turns away a second `glowfin index` or server job.
+Embedding, the slow part on a CPU, follows in batches: the code people ask about first, then docs
+and configuration. Tests are not embedded unless `embed_tests` is on: they are often half of a
+project's chunks, and the words and names channels still find them. Search by meaning covers
+whatever is embedded so far, and `vectors_pending` on the repository record says how much is
+left. Stopping a run (Ctrl-C, removing the repository, closing the server) keeps what was stored;
+the next run embeds only the chunks without a vector. One run per repository at a time: a lock
+file under `~/.glowfin/locks/` turns away a second `glowfin index` or server job.
 
 Re-indexing is incremental: each file's content hash is compared with the one stored last time,
 and only new or changed files are parsed, chunked and embedded; the rows of changed and deleted

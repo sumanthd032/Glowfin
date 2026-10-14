@@ -35,6 +35,7 @@ def test_old_database_is_migrated_in_place(tmp_path: Path) -> None:
     repo = store.get_repo("r1")
     assert repo is not None
     assert (repo.name, repo.num_chunks, repo.index_version, repo.embedder) == ("old", 9, 0, None)
+    assert repo.meaning_progress() == (9, 9)  # no count of sections to embed: all of them
 
     store.mark_indexed("r1", "model@rev#onnx/model.onnx")
     repo = store.get_repo("r1")
@@ -46,7 +47,7 @@ def test_old_database_is_migrated_in_place(tmp_path: Path) -> None:
 
     MetadataStore(tmp_path)  # opening again must not re-run migrations
     with sqlite3.connect(tmp_path / "metadata.db") as check:
-        assert check.execute("PRAGMA user_version").fetchone()[0] == 5
+        assert check.execute("PRAGMA user_version").fetchone()[0] == 6
 
 
 def test_drift_reports_keep_the_latest(tmp_path: Path) -> None:

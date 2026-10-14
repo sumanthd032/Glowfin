@@ -329,8 +329,16 @@ class IndexingPipeline:
         if skip is not None:
             store.drop_vectors(skip)
         missing = store.missing_vectors(skip)
+        wanted = store.vector_count() + len(missing)
         num_chunks = self._publish(
-            root, repo_id, current, store, embedder_id, settings, len(missing), refresh_map=update
+            root,
+            repo_id,
+            current,
+            store,
+            embedder_id,
+            settings,
+            (len(missing), wanted),
+            refresh_map=update,
         )
         run.published = True
         progress(
@@ -379,7 +387,7 @@ class IndexingPipeline:
         store: ChunkStore,
         embedder_id: str,
         settings: str,
-        pending: int,
+        vectors: tuple[int, int],
         *,
         refresh_map: bool,
     ) -> int:
@@ -392,7 +400,8 @@ class IndexingPipeline:
         self.metadata.update_stats(
             repo_id, len(current), num_chunks, self._languages(current), self._head_sha(root)
         )
-        self.metadata.set_vectors_pending(repo_id, pending)
+        pending, wanted = vectors
+        self.metadata.set_vectors_pending(repo_id, pending, wanted)
         self.metadata.mark_indexed(repo_id, embedder_id, settings)
         self.metadata.update_status(repo_id, "ready")
         return num_chunks

@@ -20,9 +20,11 @@ export function meaningSearch(repo: Repo): MeaningSearch | null {
       ? p.total - p.current
       : (repo.vectors_pending ?? 0);
   if (left <= 0) return null;
-  const done = Math.max(repo.num_chunks - left, 0);
+  // Tests are not embedded by default, so progress counts what will be, not every chunk.
+  const total = repo.vectors_total || repo.num_chunks;
+  const done = Math.max(total - left, 0);
   return {
-    percent: Math.min(99, Math.floor((done / repo.num_chunks) * 100)),
+    percent: Math.min(99, Math.floor((done / total) * 100)),
     etaSeconds: running ? (p?.eta_seconds ?? null) : null,
     running,
   };

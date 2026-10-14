@@ -22,6 +22,8 @@ export interface Repo {
   progress?: IndexProgressEvent | null;
   /** Sections not yet searchable by meaning (embedding unfinished); 0 when complete. */
   vectors_pending?: number;
+  /** Sections meant to be searchable by meaning (tests only when embedded); 0 if not recorded. */
+  vectors_total?: number;
 }
 
 export interface AddRepoRequest {

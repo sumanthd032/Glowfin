@@ -53,11 +53,8 @@ def meaning_coverage(record: RepoRecord) -> str | None:
     """How much of a ready repo can be searched by meaning, while embedding is unfinished."""
     if record.status != "ready" or record.vectors_pending <= 0 or not record.num_chunks:
         return None
-    done = max(record.num_chunks - record.vectors_pending, 0)
-    return (
-        f"search by meaning covers {done:,} of {record.num_chunks:,} sections "
-        f"({done * 100 // record.num_chunks}%)"
-    )
+    done, total = record.meaning_progress()
+    return f"search by meaning covers {done:,} of {total:,} sections ({done * 100 // total}%)"
 
 
 def _fail(message: str, code: int = 1) -> typer.Exit:
@@ -284,8 +281,8 @@ def _state_label(config: Config, record: RepoRecord) -> str:
     if index_problem(config, record):
         return "[yellow]needs rebuild[/yellow]"
     if meaning_coverage(record):
-        done = record.num_chunks - record.vectors_pending
-        return f"[green]ready[/green] [dim](meaning {done * 100 // record.num_chunks}%)[/dim]"
+        done, total = record.meaning_progress()
+        return f"[green]ready[/green] [dim](meaning {done * 100 // total}%)[/dim]"
     return "[green]ready[/green]"
 
 
