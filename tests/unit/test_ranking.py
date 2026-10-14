@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
-from glowfin.api.engine import _apply_prior
+from glowfin.api.engine import (
+    MAX_NEIGHBOUR_PARTS,
+    _apply_prior,
+    _keep_exact_match,
+    _with_neighbour_parts,
+)
 from glowfin.ingestion.chunker import IndexChunk
 from glowfin.retrieval.router import plan_query
 
@@ -36,6 +41,41 @@ def test_prior_reorders_close_scores() -> None:
         [(test_chunk, 2.0), (code_chunk, 1.5)], plan_query("how are retries scheduled"), top_k=2
     )
     assert chosen == [code_chunk, test_chunk]
+
+
+def test_the_parts_next_to_a_chosen_part_go_to_the_precise_reranker_too() -> None:
+    def part(name: str, n: int, total: int) -> IndexChunk:
+        chunk = _chunk(f"db.go#{name}{n}", "go")
+        chunk.file_path, chunk.symbol_name, chunk.parent = "db.go", name, "DB"
+        chunk.part, chunk.part_total = n, total
+        return chunk
+
+    setup, loop, end = part("Compact", 0, 3), part("Compact", 1, 3), part("Compact", 2, 3)
+    other = _chunk("compact.go", "go")
+    head, tail = _with_neighbour_parts([setup, other], [end, other, loop])
+    # The part after the chosen one goes along; the head keeps every chunk it had.
+    assert head == [setup, other, loop] and tail == [end, other]
+
+    middle = part("Eval", 4, 9)
+    neighbours = [part("Eval", n, 9) for n in (0, 3, 5, 6)]
+    head, _ = _with_neighbour_parts([middle], neighbours)
+    assert head == [middle, neighbours[1], neighbours[2]]
+    many = [part(f"F{i}", 0, 2) for i in range(5)]
+    head, _ = _with_neighbour_parts(many, [part(f"F{i}", 1, 2) for i in range(5)])
+    assert len(head) == len(many) + MAX_NEIGHBOUR_PARTS
+
+
+def test_the_code_holding_quoted_text_is_kept_after_reranking() -> None:
+    plan = plan_query("Where is the handler for /federate?")
+    handler, test, routes = _chunk("federate.go"), _chunk("tests/test_web.py"), _chunk("web.go")
+    test.body, routes.body = 'get("/federate")', 'router.Get("/federate", h.federation)'
+    others = [_chunk(f"other{i}.go") for i in range(3)]
+    kept = _keep_exact_match([handler, *others], [handler, *others, test, routes], plan, 4)
+    assert kept == [handler, routes, *others[:2]]
+    # Nothing changes when the chosen code already holds the text, or the question quotes none.
+    assert _keep_exact_match([routes, handler], [routes, handler], plan, 4) == [routes, handler]
+    no_text = plan_query("Where is the federation handler?")
+    assert _keep_exact_match([handler], [handler, routes], no_text, 4) == [handler]
 
 
 def test_starter_questions_skip_private_and_nested_helpers() -> None:

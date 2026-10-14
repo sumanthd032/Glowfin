@@ -55,10 +55,15 @@ def test_rrf_empty_input_is_empty() -> None:
 
 
 class FakeStore:
-    def __init__(self, dense: list[IndexChunk], keyword: list[IndexChunk] | None = None) -> None:
+    def __init__(
+        self,
+        dense: list[IndexChunk],
+        keyword: list[IndexChunk] | None = None,
+        others: list[IndexChunk] | None = None,
+    ) -> None:
         self.dense = dense
         self.keyword = keyword or []
-        self.by_id = {c.chunk_id: c for c in [*self.dense, *self.keyword]}
+        self.by_id = {c.chunk_id: c for c in [*self.dense, *self.keyword, *(others or [])]}
         self.where: list[str | None] = []
 
     def search(
@@ -71,6 +76,11 @@ class FakeStore:
         self, tokens: list[str], top_k: int, *, where: str | None = None
     ) -> list[IndexChunk]:
         return [c for c in self.keyword if where is None or c.category == "code"][:top_k]
+
+    def search_literals(
+        self, literals: list[str], limit: int = 200, *, where: str | None = None
+    ) -> list[IndexChunk]:
+        return [c for c in self.by_id.values() if any(t in c.body for t in literals)][:limit]
 
     def get_by_ids(self, ids: list[str]) -> list[IndexChunk]:
         return [self.by_id[i] for i in ids if i in self.by_id]
@@ -120,6 +130,24 @@ async def test_exact_symbol_names_join_from_the_symbol_table() -> None:
     retriever, _ = _retriever(store, symbols=table)
     ids = [c.chunk_id for c in await retriever.retrieve("how does the citation validator work")]
     assert ids[0] == "validator"
+
+
+async def test_code_holding_the_quoted_text_joins_and_ranks_above_tests_and_docs() -> None:
+    def holding(chunk_id: str, path: str, body: str, language: str = "go") -> IndexChunk:
+        chunk = make_chunk(chunk_id, language=language)
+        chunk.file_path, chunk.body = path, body
+        return chunk
+
+    routes = holding("routes", "web/web.go", 'router.Get("/federate", h.federation)')
+    test = holding("test", "web/web_test.go", 'get("/federate"); get("/federate?match[]=up")')
+    docs = holding("docs", "docs/federation.md", "Scrape /federate", language="markdown")
+    elsewhere = holding("other", "web/api.go", 'router.Get("/query", h.query)')
+    store = FakeStore([make_chunk("a"), make_chunk("b")], others=[test, docs, elsewhere, routes])
+    retriever, _ = _retriever(store)
+    found = [c.chunk_id for c in await retriever.retrieve("where is /federate handled?")]
+    assert "other" not in found
+    assert found.index("routes") < found.index("test") < found.index("docs")
+    assert found[0] == "routes"
 
 
 async def test_docs_rank_below_code_for_code_questions_and_drift_skips_them() -> None:

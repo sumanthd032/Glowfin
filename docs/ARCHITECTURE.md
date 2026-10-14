@@ -262,11 +262,16 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
 - Sets how much docs and config count against code: code is preferred for questions about
   behaviour, since docs may be out of date
 
-### hybrid.py: Three channels, weighted RRF
+### hybrid.py: Four channels, weighted RRF
 - **Dense**: nearest neighbours of the question's embedding (top 20)
 - **Keywords**: BM25 over the `keywords` column plus boosted matches on `names` (top 20)
 - **Symbols**: definitions whose name the question spells out, as written (`select_context`,
   `NonError.wrap`) or as words ("statement judge" finds `StatementJudge`)
+- **Exact text**: when the question quotes text the code would hold character for character (a
+  route such as `/federate`, a message in quotes, a `--flag`, backticked text that isn't a plain
+  name), the chunks holding it (a scan, about 30 ms over 14,000 chunks), code before tests and
+  docs. A route registered halfway down a long function is the one line that answers "where is
+  `/federate` handled", yet neither its words nor its meaning stand out
 - Fused with weighted Reciprocal Rank Fusion (`Σ weight / (60 + rank)`), then scaled by the
   category weight for the question's kind
 - HyDE (an LLM-drafted code snippet embedded with the question) is available but costs an LLM
@@ -289,6 +294,12 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
   added to the score as a prior (docs, config and tests count less for questions about
   behaviour), and for those questions at most two docs/config chunks and two test chunks make the
   final selection
+- A long definition is indexed in parts, and the first reranker, reading each part's start,
+  often misses the part that holds the logic (the loop after the set-up). The parts just before
+  and after a part among the best 10 go to the precise reranker too (3 at most, about 0.15 s
+  each), without taking another candidate's place
+- When the question quotes exact text and no chosen chunk holds it, the best chunk that does is
+  read second (the rerankers read only the start of each chunk)
 - The top 8 go to `select_context`, which fits them into the prompt budget
   (`max_context_tokens`, default 3,000)
 

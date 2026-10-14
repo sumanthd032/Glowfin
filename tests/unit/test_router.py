@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from glowfin.retrieval.router import identifiers_in, plan_query
+from glowfin.retrieval.router import identifiers_in, literals_in, plan_query
 
 
 def test_identifiers_in_questions() -> None:
@@ -13,6 +13,33 @@ def test_identifiers_in_questions() -> None:
     assert identifiers_in("What does NonError.wrap do?") == ["NonError.wrap"]
     assert identifiers_in("why does `run` fail and what does load() return") == ["run", "load"]
     assert identifiers_in("How are redirects followed? It works.") == []
+
+
+@pytest.mark.parametrize(
+    ("question", "literals"),
+    [
+        ("Where is the HTTP handler for the /federate endpoint?", ["/federate"]),
+        ("what does the /-/reload endpoint do", ["/-/reload"]),
+        (
+            "Where do /api/v1/query and /api/v1/query_range go?",
+            ["/api/v1/query", "/api/v1/query_range"],
+        ),
+        ('Where does "context deadline exceeded" come from?', ["context deadline exceeded"]),
+        (
+            "What does --web.enable-lifecycle do?",
+            ["--web.enable-lifecycle", '"web.enable-lifecycle"'],
+        ),
+        ("How is `.rgignore` read?", [".rgignore"]),
+        # Plain names and words are left to the symbol and keyword searches.
+        ("How does `select_context` pick chunks?", []),
+        ("What does 'federate' mean?", []),
+        ("Is input/output handled, and TCP/IP? What is 1/2?", []),
+        ("It's what the user's config says", []),
+    ],
+)
+def test_exact_text_a_question_quotes(question: str, literals: list[str]) -> None:
+    assert literals_in(question) == literals
+    assert plan_query(question).literals == tuple(literals)
 
 
 @pytest.mark.parametrize(

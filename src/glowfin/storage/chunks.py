@@ -234,6 +234,33 @@ class ChunkStore:
             return []
         return [self._row_to_chunk(row) for row in rows]
 
+    def search_literals(
+        self, literals: list[str], limit: int = 200, *, where: str | None = None
+    ) -> list[IndexChunk]:
+        """Chunks whose text holds any of ``literals`` exactly (case and punctuation included).
+
+        Unranked: the caller knows what counts for the question. A scan, not an index: about
+        30 ms over 14k chunks.
+        """
+        table = self._table()
+        literals = [text for text in dict.fromkeys(literals) if text]
+        if table is None or not literals:
+            return []
+        # LIKE narrows the scan (its `_` and `%` only widen it); containment is checked below.
+        match = " OR ".join(
+            f"body LIKE {_quote('%' + text.replace(chr(92), chr(92) * 2) + '%')}"
+            for text in literals
+        )
+        condition = f"({match}) AND ({where})" if where else match
+        try:
+            rows = table.search().where(condition).select([*_CHUNK_FIELDS]).limit(limit).to_list()
+        except Exception as exc:  # a literal the filter can't parse
+            logger.warning("Exact-text search failed (%s)", exc)
+            return []
+        return [
+            self._row_to_chunk(row) for row in rows if any(text in row["body"] for text in literals)
+        ]
+
     def get_by_ids(self, chunk_ids: list[str]) -> list[IndexChunk]:
         """Fetch chunks by id, preserving the order of ``chunk_ids`` (missing ids skipped)."""
         table = self._table()

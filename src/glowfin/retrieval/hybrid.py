@@ -7,7 +7,9 @@ repository's chunks for the question:
 * **keywords**: BM25 over identifier-aware tokens, with symbol and file names boosted (exact
   words, rare identifiers);
 * **symbols**: definitions whose name the question spells out, as written (``select_context``,
-  ``NonError.wrap``) or as words (``drift checker`` -> ``DriftChecker``), from the symbol table.
+  ``NonError.wrap``) or as words (``drift checker`` -> ``DriftChecker``), from the symbol table;
+* **exact text**: chunks holding text the question quotes, character for character (a route such
+  as ``/federate``, an error message in quotes, a ``--flag``), wherever the words around it point.
 
 Their rankings are merged with weighted **Reciprocal Rank Fusion**, so a chunk ranked highly by
 any channel surfaces without the scores needing a common scale. While a repository is still being
@@ -50,7 +52,9 @@ DENSE_WEIGHT = 1.0
 KEYWORD_WEIGHT = 1.0
 SYMBOL_WEIGHT = 1.2
 SYMBOL_WEIGHT_LOOKUP = 1.5
+LITERAL_WEIGHT = 1.5
 _MAX_SYMBOL_HITS = 12
+_MAX_LITERAL_HITS = 12
 _PHRASE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9]*")
 
 _HYDE_SYSTEM = (
@@ -112,6 +116,21 @@ def symbol_matches(question: str, plan: QueryPlan, symbols: SymbolTable) -> list
     return hits[:_MAX_SYMBOL_HITS]
 
 
+def rank_literal_hits(chunks: Sequence[IndexChunk], plan: QueryPlan) -> list[IndexChunk]:
+    """Chunks holding the question's exact text, best first.
+
+    More of the quoted texts first; then what counts most for the question (code before tests and
+    docs, which repeat a route or a message far more often than the code that serves it); then
+    the shortest, where the text is most of what the chunk is about.
+    """
+
+    def key(chunk: IndexChunk) -> tuple[int, float, int]:
+        held = sum(text in chunk.body for text in plan.literals)
+        return (-held, -plan.weight(chunk), len(chunk.body))
+
+    return sorted(chunks, key=key)[:_MAX_LITERAL_HITS]
+
+
 class HybridRetriever:
     """Dense + keyword + symbol retrieval fused with weighted RRF.
 
@@ -161,13 +180,22 @@ class HybridRetriever:
                 self.store.search, vector, retrieval.top_k_dense, where=where
             )
 
-        dense, keyword = await asyncio.gather(
+        async def literal_search() -> list[IndexChunk]:
+            if not plan.literals:
+                return []
+            hits = await asyncio.to_thread(
+                self.store.search_literals, list(plan.literals), where=where
+            )
+            return rank_literal_hits(hits, plan)
+
+        dense, keyword, literal = await asyncio.gather(
             dense_search(),
             asyncio.to_thread(
                 self.store.search_keywords, list(plan.tokens), retrieval.top_k_bm25, where=where
             ),
+            literal_search(),
         )
-        known = {c.chunk_id: c for c in [*dense, *keyword]}
+        known = {c.chunk_id: c for c in [*dense, *keyword, *literal]}
         symbol_ids = symbol_matches(query, plan, self.symbols) if self.symbols else []
         missing = [cid for cid in symbol_ids if cid not in known]
         if missing:
@@ -178,9 +206,14 @@ class HybridRetriever:
 
         symbol_weight = SYMBOL_WEIGHT_LOOKUP if plan.kind == "lookup" else SYMBOL_WEIGHT
         fused = reciprocal_rank_fusion(
-            [[c.chunk_id for c in dense], [c.chunk_id for c in keyword], symbol_ids],
+            [
+                [c.chunk_id for c in dense],
+                [c.chunk_id for c in keyword],
+                symbol_ids,
+                [c.chunk_id for c in literal],
+            ],
             k=self.rrf_k,
-            weights=[DENSE_WEIGHT, KEYWORD_WEIGHT, symbol_weight],
+            weights=[DENSE_WEIGHT, KEYWORD_WEIGHT, symbol_weight, LITERAL_WEIGHT],
         )
         scored = [(cid, score * plan.weight(known[cid])) for cid, score in fused if cid in known]
         scored.sort(key=lambda pair: pair[1], reverse=True)

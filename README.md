@@ -33,8 +33,9 @@ from the code.
 - **Grounded, not guessed.** Answers cite verifiable `file:line` spans. If the code doesn't
   contain the answer, Glowfin says so instead of hallucinating from model memory.
 - **Code-native retrieval.** Source is parsed with tree-sitter into semantic units, embedded
-  locally with their file and enclosing definition, and found by meaning, exact words (BM25) and
-  exact symbol names at once, then reranked, with callers and callees resolved through imports.
+  locally with their file and enclosing definition, and found by meaning, exact words (BM25),
+  exact symbol names and quoted text (a route, an error message, a flag) at once, then reranked,
+  with callers and callees resolved through imports.
   Docs and config files are indexed too, for "how do I run this" questions.
 - **Find your way around.** Code tours walk through a feature stop by stop, with verified
   notes, and export to VS Code's CodeTour or Markdown. Call-flow and module diagrams come

@@ -63,6 +63,16 @@ _OVERVIEW_RE = re.compile(
 )
 
 
+# Exact text a question quotes: "a message", 'a message', a URL path such as /federate or
+# /api/v1/query, a long flag such as --max-count, and backticked text that isn't a plain name
+# (`.rgignore`, `X-Request-Id`). Words do the rest; these find the one line that holds the text.
+_QUOTED_RE = re.compile(r"\"([^\"\n]{3,100})\"|“([^”\n]{3,100})”|(?<!\w)'([^'\n]{3,100})'(?!\w)")
+_URL_PATH_RE = re.compile(r"(?<![\w/.:-])(/[\w.~{}:-]+(?:/[\w.~{}:-]+)*/?)")
+_FLAG_RE = re.compile(r"(?<![\w-])--([A-Za-z][\w.-]*\w)")
+_PLAIN_NAME_RE = re.compile(r"[\w.]+(?:\(\))?")
+_MAX_LITERALS = 4
+
+
 @dataclass(frozen=True)
 class QueryPlan:
     """What retrieval should do for one question."""
@@ -71,6 +81,7 @@ class QueryPlan:
     identifiers: tuple[str, ...]
     tokens: tuple[str, ...]  # keyword-search tokens
     about_tests: bool = False
+    literals: tuple[str, ...] = ()  # exact text to find in the code (see literals_in)
 
     def category_weight(self, category: str) -> float:
         return _CATEGORY_WEIGHTS[self.kind].get(category, 1.0)
@@ -105,6 +116,37 @@ def identifiers_in(question: str) -> list[str]:
     return found
 
 
+def literals_in(question: str) -> list[str]:
+    """Exact text a question quotes, as it would appear in the code.
+
+    A flag is looked for both as written (``--max-count``, as argparse declares it) and as the
+    quoted name most flag libraries declare (``"max-count"``).
+    """
+    found: list[str] = []
+
+    def add(text: str) -> None:
+        text = text.strip()
+        if len(text) >= 3 and text not in found:
+            found.append(text)
+
+    for match in _BACKTICK_RE.finditer(question):
+        text = match.group(1)
+        if not _PLAIN_NAME_RE.fullmatch(text) or text.startswith("."):
+            add(text)
+    for match in _QUOTED_RE.finditer(question):
+        text = next(g for g in match.groups() if g)
+        if not text.isidentifier():  # a single word is left to the keyword search
+            add(text)
+    for match in _URL_PATH_RE.finditer(question):
+        path = match.group(1).rstrip(".,;:?!")
+        if any(c.isalpha() for c in path):
+            add(path)
+    for match in _FLAG_RE.finditer(question):
+        add(f"--{match.group(1)}")
+        add(f'"{match.group(1)}"')
+    return found[:_MAX_LITERALS]
+
+
 def plan_query(question: str) -> QueryPlan:
     identifiers = tuple(identifiers_in(question))
     if _OVERVIEW_RE.search(question):
@@ -120,4 +162,5 @@ def plan_query(question: str) -> QueryPlan:
         identifiers=identifiers,
         tokens=tuple(query_tokens(question)),
         about_tests=bool(_ABOUT_TESTS_RE.search(question)),
+        literals=tuple(literals_in(question)),
     )

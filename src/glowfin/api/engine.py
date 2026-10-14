@@ -43,7 +43,7 @@ from glowfin.generation.validator import (
 )
 from glowfin.ingestion.embedder import CodeEmbedder
 from glowfin.retrieval.expander import GraphExpander
-from glowfin.retrieval.hybrid import HybridRetriever
+from glowfin.retrieval.hybrid import HybridRetriever, rank_literal_hits
 from glowfin.retrieval.repomap import RepoMap
 from glowfin.retrieval.reranker import CrossEncoderReranker
 from glowfin.retrieval.router import QueryPlan, is_test_path, plan_query
@@ -332,6 +332,7 @@ async def retrieve_context(
     chunks: list[IndexChunk] = []
     if pool:
         chunks = await asyncio.to_thread(_rerank, state, query, pool, plan, retrieval)
+        chunks = _keep_exact_match(chunks, pool, plan, retrieval.top_k_rerank)
     if focus is not None:
         _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
         chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
@@ -350,6 +351,10 @@ SUPPORTING_CAP = 2
 # The precise reranker reads this much of each chunk: its header, signature, doc comment and the
 # start of the body carry the signal, and the cost grows with the length.
 PRECISE_RERANK_CHARS = 1000
+# A long definition is indexed in parts, and the fast reranker often misses the part that holds
+# the logic (the loop below the set-up), which then never reaches the precise reranker. The parts
+# next to a part it sends on go along (this many at most), without taking another chunk's place.
+MAX_NEIGHBOUR_PARTS = 3
 
 
 def deepened(retrieval: RetrievalConfig) -> RetrievalConfig:
@@ -381,10 +386,31 @@ def _rerank(
     retrieval = retrieval or state.config.retrieval
     ranked = _by_prior(state.reranker.rerank_with_scores(query, pool, len(pool)), plan)
     if state.precise_reranker is not None:
-        head, tail = ranked[: retrieval.precise_rerank_top], ranked[retrieval.precise_rerank_top :]
+        head, tail = _with_neighbour_parts(
+            ranked[: retrieval.precise_rerank_top], ranked[retrieval.precise_rerank_top :]
+        )
         rescored = state.precise_reranker.rerank_with_scores(query, head, len(head))
         ranked = _by_prior(rescored, plan) + tail
     return _apply_prior([(c, 0.0) for c in ranked], plan, retrieval.top_k_rerank, prior=False)
+
+
+def _with_neighbour_parts(
+    head: list[IndexChunk], tail: list[IndexChunk]
+) -> tuple[list[IndexChunk], list[IndexChunk]]:
+    """Move the parts just before and after each split definition's part in ``head`` from
+    ``tail`` into it (``MAX_NEIGHBOUR_PARTS`` at most, best first)."""
+    wanted = {
+        (chunk.file_path, chunk.qualified_name, chunk.part_total, chunk.part + step)
+        for chunk in head
+        if chunk.part_total > 1
+        for step in (-1, 1)
+    }
+    moved = [
+        chunk
+        for chunk in tail
+        if (chunk.file_path, chunk.qualified_name, chunk.part_total, chunk.part) in wanted
+    ][:MAX_NEIGHBOUR_PARTS]
+    return head + moved, [chunk for chunk in tail if chunk not in moved]
 
 
 def _by_prior(scored: list[tuple[IndexChunk, float]], plan: QueryPlan) -> list[IndexChunk]:
@@ -426,6 +452,23 @@ def _apply_prior(
                 continue
         chosen.append(chunk)
     return (chosen + held_back)[:top_k]
+
+
+def _keep_exact_match(
+    chunks: list[IndexChunk], pool: list[IndexChunk], plan: QueryPlan, top_k: int
+) -> list[IndexChunk]:
+    """Make sure the code holding the question's exact text (``/federate``, a quoted message) is
+    read, second after the best match.
+
+    The rerankers read the start of each chunk, so a route registered halfway down a long
+    function scores low although it is the one line that answers the question.
+    """
+    if not plan.literals or any(text in chunk.body for chunk in chunks for text in plan.literals):
+        return chunks
+    hits = rank_literal_hits([c for c in pool if any(t in c.body for t in plan.literals)], plan)
+    if not hits:
+        return chunks
+    return [*chunks[:1], hits[0], *chunks[1:]][: max(top_k, 2)]
 
 
 def _merge_unique(first: list[IndexChunk], rest: list[IndexChunk]) -> list[IndexChunk]:
