@@ -1,0 +1,259 @@
+{
+ "name": "ripgrep",
+ "source": {
+  "git": "https://github.com/BurntSushi/ripgrep.git",
+  "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f"
+ },
+ "cases": [
+  {
+   "query": "How does it decide that a file is binary and stop reading it, and why is a file named on the command line handled differently from one found while walking a directory?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/searcher/src/line_buffer.rs",
+     "symbol": "LineBuffer.fill"
+    },
+    {
+     "file": "crates/core/flags/hiargs.rs",
+     "symbol": "BinaryDetection.from_low_args"
+    }
+   ]
+  },
+  {
+   "query": "When a matching line is longer than the maximum column limit, what gets printed in its place, and what does the preview option show instead?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/printer/src/standard.rs",
+     "symbol": "write_exceeded_line"
+    }
+   ]
+  },
+  {
+   "query": "When .rgignore, .ignore and .gitignore files in different directories all have rules for the same path, which rule wins, and do -g globs and file type filters take priority over them?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/ignore/src/dir.rs",
+     "symbol": "Ignore.matched_ignore"
+    },
+    {
+     "file": "crates/ignore/src/dir.rs",
+     "symbol": "Ignore.matched"
+    },
+    {
+     "file": "GUIDE.md",
+     "lines": [
+      179,
+      188
+     ]
+    }
+   ]
+  },
+  {
+   "query": "When a path is matched against a large set of glob patterns, how does it avoid running a separate regular expression for every pattern?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/globset/src/lib.rs",
+     "symbol": "GlobSet.new"
+    },
+    {
+     "file": "crates/globset/src/glob.rs",
+     "symbol": "MatchStrategy.new"
+    }
+   ]
+  },
+  {
+   "query": "Outside multiline mode, how does it guarantee that a regex can never match a newline, and when does it reject the pattern with an error instead?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/regex/src/strip.rs",
+     "symbol": "strip_from_match_ascii"
+    },
+    {
+     "file": "crates/regex/src/strip.rs",
+     "symbol": "strip_from_match"
+    }
+   ]
+  },
+  {
+   "query": "How are the arguments from the config file combined with the ones typed on the command line, and which one wins when both set the same flag?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/core/flags/parse.rs",
+     "symbol": "parse_low"
+    }
+   ]
+  },
+  {
+   "query": "When searching with several threads, how does it stop the results of different files from being interleaved in the output?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "crates/core/main.rs",
+     "symbol": "search_parallel"
+    },
+    {
+     "file": "crates/core/flags/hiargs.rs",
+     "symbol": "HiArgs.buffer_writer"
+    }
+   ]
+  },
+  {
+   "query": "Where does it make sure it never searches the file that its own output is being redirected into, as in `rg foo > out.txt`?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "crates/ignore/src/walk.rs",
+     "symbol": "stdout_handle"
+    },
+    {
+     "file": "crates/ignore/src/walk.rs",
+     "symbol": "path_equals"
+    }
+   ]
+  },
+  {
+   "query": "Where is the --pre preprocessor command run on a file, and where is it decided which files go through the preprocessor?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "crates/core/search.rs",
+     "symbol": "search_preprocessor"
+    },
+    {
+     "file": "crates/core/search.rs",
+     "symbol": "should_preprocess"
+    }
+   ]
+  },
+  {
+   "query": "Where are compressed files recognized by their leading magic bytes when --search-zip is on but the file name has no compression extension?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "crates/cli/src/decompress.rs",
+     "symbol": "DecompressionReaderBuilder.build_by_magic"
+    },
+    {
+     "file": "crates/cli/src/decompress.rs",
+     "symbol": "DecompressionMatcher.command_by_magic"
+    }
+   ]
+  },
+  {
+   "query": "Where does it come up with similar flag names to suggest when an unknown flag is passed?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "crates/core/flags/parse.rs",
+     "symbol": "find_similar_names"
+    },
+    {
+     "file": "crates/core/flags/parse.rs",
+     "symbol": "suggest"
+    }
+   ]
+  },
+  {
+   "query": "What does Searcher::multi_line_with_matcher decide, and why can a search with multiline enabled still run line by line?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "crates/searcher/src/searcher/mod.rs",
+     "symbol": "Searcher.multi_line_with_matcher"
+    }
+   ]
+  },
+  {
+   "query": "What is InnerLiterals for, and in which cases does it skip extracting literals from a regex?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "crates/regex/src/literal.rs",
+     "symbol": "InnerLiterals.new"
+    },
+    {
+     "file": "crates/regex/src/literal.rs",
+     "symbol": "InnerLiterals.one_regex"
+    }
+   ]
+  },
+  {
+   "query": "How does interpolate expand $1, $name and ${name} in a replacement string, and how is a literal dollar sign written?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "crates/matcher/src/interpolate.rs",
+     "symbol": "interpolate"
+    },
+    {
+     "file": "crates/matcher/src/interpolate.rs",
+     "symbol": "find_cap_ref"
+    }
+   ]
+  },
+  {
+   "query": "How many threads does it search with by default, and what makes it use a different number?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "crates/core/flags/hiargs.rs",
+     "lines": [
+      172,
+      192
+     ]
+    },
+    {
+     "file": "crates/core/flags/hiargs.rs",
+     "lines": [
+      1366,
+      1369
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What colors are used by default for file paths, line numbers and matched text?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "crates/printer/src/color.rs",
+     "lines": [
+      3,
+      20
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How do I build ripgrep from source with PCRE2 support, and which Rust version do I need?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "README.md",
+     "lines": [
+      451,
+      489
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How do I set up shell tab completion for rg in zsh?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "FAQ.md",
+     "lines": [
+      92,
+      140
+     ]
+    }
+   ]
+  }
+ ]
+}

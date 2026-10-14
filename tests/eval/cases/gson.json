@@ -1,0 +1,270 @@
+{
+ "name": "gson",
+ "source": {
+  "git": "https://github.com/google/gson.git",
+  "commit": "ed271aa1fd9948f24e0b68f0db2cf9ed7fa52400"
+ },
+ "cases": [
+  {
+   "query": "How does it pick the adapter used to turn a given Java type into JSON, and how does it avoid infinite recursion when a type refers to itself?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/Gson.java",
+     "symbol": "Gson.getAdapter"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/Gson.java",
+     "symbol": "FutureTypeAdapter"
+    }
+   ]
+  },
+  {
+   "query": "When an object is read from JSON, how are JSON property names matched to the class's fields, including inherited fields and alternate names, and what happens if two fields end up with the same name?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java",
+     "symbol": "ReflectiveTypeAdapterFactory.getBoundFields"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java",
+     "symbol": "ReflectiveTypeAdapterFactory.getFieldNames"
+    }
+   ]
+  },
+  {
+   "query": "How does the streaming reader skip over whitespace and comments such as //, /* */ and # between tokens?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/stream/JsonReader.java",
+     "symbol": "JsonReader.nextNonWhitespace"
+    }
+   ]
+  },
+  {
+   "query": "Which characters are escaped when a string value is written out, and which extra characters get escaped when HTML-safe output is turned on?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+     "symbol": "JsonWriter.string"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/stream/JsonWriter.java",
+     "lines": [
+      164,
+      195
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How does an anonymous subclass like new TypeToken<List<String>>() {} recover the full generic type at runtime, and why does it fail when created without a type argument?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/reflect/TypeToken.java",
+     "symbol": "TypeToken.getTypeTokenTypeArgument"
+    }
+   ]
+  },
+  {
+   "query": "How is a camelCase Java field name split into words when a naming policy such as lower case with underscores is used, for example what does a field named aURL become?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/FieldNamingPolicy.java",
+     "symbol": "FieldNamingPolicy.separateCamelCase"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/FieldNamingPolicy.java",
+     "lines": [
+      101,
+      119
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How does it decide whether a field, or a whole class, is skipped when converting to and from JSON, for example transient or static fields, fields without @Expose, or ones outside the configured version?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/Excluder.java",
+     "symbol": "Excluder.excludeField"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/Excluder.java",
+     "symbol": "Excluder.excludeClass"
+    }
+   ]
+  },
+  {
+   "query": "Where are date strings parsed when reading a java.util.Date with the default settings, and which formats are tried, in what order, before it gives up?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/DefaultDateTypeAdapter.java",
+     "symbol": "DefaultDateTypeAdapter.deserializeToDate"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/DefaultDateTypeAdapter.java",
+     "lines": [
+      127,
+      136
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where is it decided how a new instance of a class is created during deserialization, including the fallback used when the class has no no-args constructor?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/ConstructorConstructor.java",
+     "lines": [
+      96,
+      171
+     ]
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/ConstructorConstructor.java",
+     "symbol": "ConstructorConstructor.newUnsafeAllocator"
+    }
+   ]
+  },
+  {
+   "query": "Where is the list of built-in type adapter factories put together, and do adapters registered by the user take precedence over the built-in ones?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+     "symbol": "GsonBuilder.createFactories"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+     "symbol": "GsonBuilder.addUserDefinedAdapters"
+    }
+   ]
+  },
+  {
+   "query": "Where are enum constants mapped to and from their JSON strings, and how are @SerializedName names and toString() values taken into account?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/EnumTypeAdapter.java",
+     "symbol": "EnumTypeAdapter.EnumTypeAdapter"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/EnumTypeAdapter.java",
+     "symbol": "EnumTypeAdapter.read"
+    }
+   ]
+  },
+  {
+   "query": "What does TypeAdapterRuntimeTypeWrapper do when the value being written is a subclass of the field's declared type?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/TypeAdapterRuntimeTypeWrapper.java",
+     "symbol": "TypeAdapterRuntimeTypeWrapper.write"
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/TypeAdapterRuntimeTypeWrapper.java",
+     "symbol": "TypeAdapterRuntimeTypeWrapper.getRuntimeTypeIfMoreSpecific"
+    }
+   ]
+  },
+  {
+   "query": "What does ToNumberPolicy.LONG_OR_DOUBLE return for JSON numbers such as 5, 5.0 or one too large for a long, and when does it throw?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/ToNumberPolicy.java",
+     "lines": [
+      88,
+      125
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What kinds of classes does JsonAdapterAnnotationTypeAdapterFactory.getTypeAdapter accept as the @JsonAdapter value, and how does it apply nullSafe?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/internal/bind/JsonAdapterAnnotationTypeAdapterFactory.java",
+     "symbol": "JsonAdapterAnnotationTypeAdapterFactory.getTypeAdapter"
+    }
+   ]
+  },
+  {
+   "query": "What are the defaults of a Gson instance built without any options: are null fields written, is HTML escaped, is the output pretty-printed, and what type does a number become when read into an Object?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/GsonBuilder.java",
+     "lines": [
+      94,
+      108
+     ]
+    },
+    {
+     "file": "gson/src/main/java/com/google/gson/Gson.java",
+     "lines": [
+      204,
+      245
+     ]
+    }
+   ]
+  },
+  {
+   "query": "What newline, indent and spacing does pretty printing use, and how does that differ from the default compact output?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "gson/src/main/java/com/google/gson/FormattingStyle.java",
+     "lines": [
+      44,
+      64
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How do I add Gson as a dependency to a Gradle or Maven build?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "README.md",
+     "lines": [
+      28,
+      44
+     ]
+    },
+    {
+     "file": "UserGuide.md",
+     "lines": [
+      75,
+      97
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Which minimum Java version and Android API level do current Gson releases require?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "README.md",
+     "lines": [
+      50,
+      76
+     ]
+    }
+   ]
+  }
+ ]
+}

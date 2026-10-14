@@ -1,0 +1,294 @@
+{
+ "name": "flask",
+ "source": {
+  "git": "https://github.com/pallets/flask.git",
+  "commit": "49943b5a94413a530761350f04e896f76e8d620e"
+ },
+ "cases": [
+  {
+   "query": "When a request comes in, how does the app match its URL to a route and then call the right view function with the variables taken from the URL?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/ctx.py",
+     "symbol": "AppContext.match_request"
+    },
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.dispatch_request"
+    }
+   ]
+  },
+  {
+   "query": "If a view returns a tuple such as (body, 201) or (body, headers), or a plain dict or list, how is that return value turned into a response object?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.make_response"
+    }
+   ]
+  },
+  {
+   "query": "When a view raises an exception, how is the error handler chosen if handlers are registered on both the blueprint and the app, for status codes and for parent exception classes?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/sansio/app.py",
+     "symbol": "App._find_error_handler"
+    },
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.handle_user_exception"
+    }
+   ]
+  },
+  {
+   "query": "After the secret key is rotated, how can session cookies signed with the old key still be read, and what happens to a session cookie whose signature does not verify or that has expired?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/sessions.py",
+     "symbol": "SecureCookieSessionInterface.get_signing_serializer"
+    },
+    {
+     "file": "src/flask/sessions.py",
+     "symbol": "SecureCookieSessionInterface.open_session"
+    }
+   ]
+  },
+  {
+   "query": "When one blueprint is registered inside another, how are their URL prefixes and subdomains combined, and how is the dotted endpoint name of each route built?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/sansio/blueprints.py",
+     "symbol": "Blueprint.register"
+    },
+    {
+     "file": "src/flask/sansio/blueprints.py",
+     "symbol": "BlueprintSetupState.add_url_rule"
+    }
+   ]
+  },
+  {
+   "query": "How are settings loaded from environment variables that start with FLASK_, including turning the strings into numbers or booleans and setting keys inside nested dictionaries?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/config.py",
+     "symbol": "Config.from_prefixed_env"
+    }
+   ]
+  },
+  {
+   "query": "When the flask command is run without being told where the application is, how does it find the app: which files does it try to import and which variable or factory names does it look for?",
+   "type": "how",
+   "targets": [
+    {
+     "file": "src/flask/cli.py",
+     "symbol": "ScriptInfo.load_app"
+    },
+    {
+     "file": "src/flask/cli.py",
+     "symbol": "find_best_app"
+    },
+    {
+     "file": "docs/cli.rst",
+     "lines": [
+      54,
+      61
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where is the order decided for looking up a template by name when the app and several blueprints each have a templates folder containing a file with the same name?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/flask/templating.py",
+     "symbol": "DispatchingJinjaLoader._iter_loaders"
+    },
+    {
+     "file": "src/flask/templating.py",
+     "symbol": "DispatchingJinjaLoader._get_source_fast"
+    }
+   ]
+  },
+  {
+   "query": "Where are dates, UUIDs, decimals and dataclasses converted into JSON-compatible values when a view returns them inside a dict?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/flask/json/provider.py",
+     "symbol": "_default"
+    },
+    {
+     "file": "src/flask/json/provider.py",
+     "lines": [
+      124,
+      142
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Where are flashed messages kept until the next request, and where are they removed from the session so they are shown only once?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/flask/helpers.py",
+     "symbol": "flash"
+    },
+    {
+     "file": "src/flask/helpers.py",
+     "symbol": "get_flashed_messages"
+    }
+   ]
+  },
+  {
+   "query": "Where are the teardown callbacks run when a request ends, and what happens to the remaining callbacks if one of them raises an error?",
+   "type": "where",
+   "targets": [
+    {
+     "file": "src/flask/ctx.py",
+     "symbol": "AppContext.pop"
+    },
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.do_teardown_request"
+    }
+   ]
+  },
+  {
+   "query": "How does MethodView work out which HTTP methods a class-based view accepts, and what does MethodView.dispatch_request do with a HEAD request when the class only defines get?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/flask/views.py",
+     "symbol": "MethodView.__init_subclass__"
+    },
+    {
+     "file": "src/flask/views.py",
+     "symbol": "MethodView.dispatch_request"
+    }
+   ]
+  },
+  {
+   "query": "What does Flask.ensure_sync do with an async def view or callback, and what error is raised if the async extra is not installed?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.ensure_sync"
+    },
+    {
+     "file": "src/flask/app.py",
+     "symbol": "Flask.async_to_sync"
+    }
+   ]
+  },
+  {
+   "query": "What does add_url_rule do when no methods are given, when does it add OPTIONS automatically, and what happens if a different view function is registered for an endpoint that already exists?",
+   "type": "identifier",
+   "targets": [
+    {
+     "file": "src/flask/sansio/app.py",
+     "symbol": "App.add_url_rule"
+    },
+    {
+     "file": "src/flask/sansio/scaffold.py",
+     "symbol": "Scaffold.add_url_rule"
+    }
+   ]
+  },
+  {
+   "query": "By default, how long does a permanent session last, and what name and HttpOnly, Secure and SameSite settings does the session cookie get?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "src/flask/app.py",
+     "lines": [
+      211,
+      211
+     ]
+    },
+    {
+     "file": "src/flask/app.py",
+     "lines": [
+      216,
+      222
+     ]
+    },
+    {
+     "file": "docs/config.rst",
+     "lines": [
+      147,
+      232
+     ]
+    }
+   ]
+  },
+  {
+   "query": "By default, how large may a non-file form field be and how many parts may a multipart form have before the request is rejected with a 413 error?",
+   "type": "config",
+   "targets": [
+    {
+     "file": "src/flask/app.py",
+     "lines": [
+      225,
+      226
+     ]
+    },
+    {
+     "file": "src/flask/wrappers.py",
+     "lines": [
+      92,
+      140
+     ]
+    },
+    {
+     "file": "docs/config.rst",
+     "lines": [
+      338,
+      366
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Which Python version does Flask require, and which optional packages can I install to get .env file support and a faster reloader?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "docs/installation.rst",
+     "lines": [
+      5,
+      8
+     ]
+    },
+    {
+     "file": "docs/installation.rst",
+     "lines": [
+      36,
+      48
+     ]
+    }
+   ]
+  },
+  {
+   "query": "How can I make flask run always use port 8000 without passing --port every time, for example through an environment variable or the .flaskenv file?",
+   "type": "docs",
+   "targets": [
+    {
+     "file": "docs/cli.rst",
+     "lines": [
+      185,
+      228
+     ]
+    }
+   ]
+  }
+ ]
+}
