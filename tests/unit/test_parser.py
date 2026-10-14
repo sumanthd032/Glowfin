@@ -186,3 +186,46 @@ def test_top_level_constants_and_variables_are_named() -> None:
         (2, "B"),
     ]
     assert names("a.c", "#define MAX 10\n#define SQ(x) ((x)*(x))\n", "c") == [(1, "MAX"), (2, "SQ")]
+
+
+def test_java_enum_constants_with_bodies_own_their_methods(parser: TreeSitterParser) -> None:
+    source = """\
+public enum Policy {
+  PLAIN,
+  DOUBLE {
+    @Override public Number read(String s) { return Double.parseDouble(s); }
+  },
+  LONG(1) {
+    @Override public Number read(String s) { return Long.parseLong(s); }
+  };
+
+  Policy() {}
+  Policy(int x) {}
+  public abstract Number read(String s);
+}
+"""
+    defs = _defs(parser.parse_file("Policy.java", source, "java"))
+    assert {"Policy.DOUBLE.read", "Policy.LONG.read", "Policy.read"} <= set(defs)
+    assert defs["Policy.DOUBLE"].kind == "constant"  # type: ignore[attr-defined]
+    assert "Policy.PLAIN" not in defs  # a plain constant isn't a definition
+
+
+def test_rust_impls_are_named_by_the_implementing_type(parser: TreeSitterParser) -> None:
+    source = """\
+struct Printer<W> { w: W }
+impl<W: Write> Printer<W> {
+    fn write_line(&mut self) {}
+}
+impl fmt::Display for Printer<u8> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result { Ok(()) }
+}
+impl<'a> From<&'a str> for crate::path::Name<'a> {
+    fn from(s: &'a str) -> Self { todo!() }
+}
+impl Trait for &'static [u8] {
+    fn go(&self) {}
+}
+"""
+    names = set(_defs(parser.parse_file("a.rs", source, "rust")))
+    assert {"Printer.write_line", "Printer.fmt", "Name.from"} <= names
+    assert not any(n.startswith(("<anonymous>", "Display", "From")) for n in names)

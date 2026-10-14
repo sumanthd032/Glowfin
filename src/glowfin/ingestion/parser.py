@@ -109,6 +109,9 @@ _DEFINITION_TYPES: dict[str, dict[str, str]] = {
         "annotation_type_declaration": "interface",
         "method_declaration": "method",
         "constructor_declaration": "constructor",
+        # A constant with a body overrides methods: LONG_OR_DOUBLE.readNumber, not readNumber
+        # four times over. Plain constants aren't definitions (see _definition).
+        "enum_constant": "constant",
     },
     "ruby": {
         "method": "function",
@@ -385,9 +388,9 @@ class _Extractor:
         kind = self.definition_types.get(node.type)
         if kind is None:
             return self._function_variable(node, parent)
-        if node.type in {"struct_specifier", "union_specifier", "enum_specifier"}:
+        if node.type in {"struct_specifier", "union_specifier", "enum_specifier", "enum_constant"}:
             if node.child_by_field_name("body") is None:
-                return None  # a use of the type (struct foo x;), not its definition
+                return None  # a use of the type (struct foo x;), or a plain enum constant
         name = self._name(node)
         if kind == "function" and parent is not None and parent.kind in _CLASS_LIKE_KINDS:
             kind = "method"
@@ -478,6 +481,8 @@ class _Extractor:
     # --- names, signatures, docs ----------------------------------------------------------
 
     def _name(self, node: Node) -> str | None:
+        if node.type == "impl_item":  # Rust: the implementing type, not the trait or generics
+            return self._rust_type_name(node.child_by_field_name("type"))
         if node.type == "type_declaration":  # Go: the name lives in the type_spec
             for spec in node.named_children:
                 if spec.type in {"type_spec", "type_alias"}:
@@ -501,6 +506,21 @@ class _Extractor:
             if child.type.endswith("identifier") or child.type in {"constant", "user_type"}:
                 return self._text(child)
         return None
+
+    def _rust_type_name(self, node: Node | None) -> str | None:
+        """``Foo`` for ``Foo``, ``Foo<T>``, ``&'a Foo``, ``io::Foo`` or ``[Foo]``."""
+        while node is not None and node.type not in {"type_identifier", "primitive_type"}:
+            if node.type == "scoped_type_identifier":
+                node = node.child_by_field_name("name")
+            elif node.type in {"generic_type", "reference_type", "pointer_type"}:
+                node = node.child_by_field_name("type")
+            elif node.type in {"array_type", "slice_type"}:
+                node = node.child_by_field_name("element") or (
+                    node.named_children[0] if node.named_children else None
+                )
+            else:
+                return None
+        return self._text(node) if node is not None else None
 
     def _signature(self, node: Node, inner: Node) -> str:
         body = inner.child_by_field_name("body")

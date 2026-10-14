@@ -62,8 +62,10 @@ logger = get_logger("storage.pipeline")
 # Part of the settings fingerprint: bump when the same files and settings would give different
 # chunks (boundaries, names, headers) or symbol-table rows (definition names, call sites), so that
 # indexes rebuild in full instead of mixing old and new files. 2: named module-level chunks,
-# statement-boundary windows, Go methods named after their receiver.
-_CHUNKER_VERSION = 2
+# statement-boundary windows, Go methods named after their receiver. 3: Rust impls named after
+# the implementing type (not the trait, not <anonymous> when generic), Java enum constants with
+# bodies own their methods.
+_CHUNKER_VERSION = 3
 # Chunks embedded between writes to the vector table (and progress saves).
 _VECTOR_BATCH = 256
 _FETCH_BATCH = 500
