@@ -157,18 +157,44 @@ def test_several_ids_restore_and_quoted_commands() -> None:
         _comment(f"```\n/glowfin dismiss {B} inside a code block\n```"),
         _comment(f"> /glowfin dismiss {B} quoted from an earlier comment"),
         _comment("/glowfin dismiss 9718b99 too short"),
+        _comment(f"/glowfin dismiss {B}00 too long"),
     ]
     assert dismissals(comments) == {A: "both quote the old flag on purpose"}
+
+
+def test_writers_github_labels_otherwise_count() -> None:
+    comments = [_comment(f"/glowfin dismiss {A} fine", who="private", association="CONTRIBUTOR")]
+    assert dismissals(comments) == {}
+    assert dismissals(comments, writers={"private"}) == {A: "fine"}
 
 
 def test_dismissed_command_prints_the_ids(monkeypatch: object, capsys: object) -> None:
     import glowfin.drift.github as github
 
-    pages = {"repos/o/r/issues/7/comments": [_comment(f"/glowfin dismiss {B} {A} reviewed")]}
+    pages = {
+        "repos/o/r/issues/7/comments": [
+            _comment(f"/glowfin dismiss {B} reviewed"),
+            _comment(f"/glowfin dismiss {A} ok", who="private", association="CONTRIBUTOR"),
+            _comment(f"/glowfin dismiss {A} spam", who="stranger", association="NONE"),
+            _comment("Thanks!", who="other", association="NONE"),
+        ]
+    }
+    asked: list[str] = []
+
+    def gh(path: str) -> dict[str, str]:
+        asked.append(path)
+        return {"permission": "write" if "/private/" in path else "read"}
+
     monkeypatch.setattr(github, "_pages", lambda path: pages.get(path, []))  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_gh", gh)  # type: ignore[attr-defined]
     monkeypatch.setattr(github, "_tracking_issue", lambda repo: {"number": 7})  # type: ignore[attr-defined]
     assert main(["dismissed", "--repo", "o/r", "--pr", "7"]) == 0
     assert capsys.readouterr().out.split() == sorted([A, B])  # type: ignore[attr-defined]
+    # Only people who wrote a command without a trusted label are asked about.
+    assert sorted(asked) == [
+        "repos/o/r/collaborators/private/permission",
+        "repos/o/r/collaborators/stranger/permission",
+    ]
     assert main(["dismissed", "--repo", "o/r"]) == 0  # the tracking issue
     assert capsys.readouterr().out.split() == sorted([A, B])  # type: ignore[attr-defined]
     monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]

@@ -38,9 +38,10 @@ ISSUE_MARKER = "<!-- glowfin-drift-issue -->"
 ISSUE_TITLE = "Documentation drift"
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 _COMMAND_RE = re.compile(
-    r"^\s*/glowfin\s+(dismiss|ignore|restore)\s+((?:[0-9a-f]{16}[\s,]*)+)(.*)$"
+    r"^\s*/glowfin\s+(dismiss|ignore|restore)\s+((?:[0-9a-f]{16}(?![0-9a-zA-Z])[\s,]*)+)(.*)$"
 )
 _TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
+_WRITE = frozenset({"admin", "maintain", "write"})
 _MAX_BODY = 60_000  # GitHub's limit is 65,536 characters
 
 
@@ -138,29 +139,42 @@ def issue_body(markdown: str, run_url: str = "") -> str:
     return f"{ISSUE_MARKER}\n{text}{footer}"
 
 
-def dismissals(comments: Iterable[dict[str, Any]]) -> dict[str, str]:
+def _commands(body: str) -> list[tuple[str, list[str], str]]:
+    """The ``/glowfin`` commands in a comment: (verb, IDs, reason), outside code blocks."""
+    out = []
+    fence = False
+    for line in body.splitlines():
+        if line.lstrip().startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        match = None if fence else _COMMAND_RE.match(line)
+        if match is not None:
+            verb, ids, reason = match.groups()
+            out.append((verb, re.findall(r"[0-9a-f]{16}", ids), reason))
+    return out
+
+
+def _login(comment: dict[str, Any]) -> str:
+    return str((comment.get("user") or {}).get("login") or "")
+
+
+def dismissals(comments: Iterable[dict[str, Any]], writers: Iterable[str] = ()) -> dict[str, str]:
     """The findings dismissed by ``/glowfin dismiss <ID>... <reason>`` lines in ``comments``
     (oldest first, as GitHub lists them), with the reason; a later ``/glowfin restore <ID>``
-    takes one back. Comments by people without write access, and commands quoted or inside
-    code blocks, don't count."""
+    takes one back. Only comments by the repository's owners, members and collaborators count
+    (or by ``writers``: people known to have write access, whom GitHub may label otherwise,
+    e.g. members whose membership is private); commands quoted or in code blocks don't."""
+    allowed = set(writers)
     out: dict[str, str] = {}
     for comment in comments:
-        if comment.get("author_association") not in _TRUSTED:
+        who = _login(comment)
+        if comment.get("author_association") not in _TRUSTED and who not in allowed:
             continue
-        fence = False
-        for line in (comment.get("body") or "").splitlines():
-            if line.lstrip().startswith(("```", "~~~")):
-                fence = not fence
-                continue
-            match = None if fence else _COMMAND_RE.match(line)
-            if match is None:
-                continue
-            verb, ids, reason = match.groups()
-            for fid in re.findall(r"[0-9a-f]{16}", ids):
+        for verb, ids, reason in _commands(comment.get("body") or ""):
+            for fid in ids:
                 if verb == "restore":
                     out.pop(fid, None)
                 else:
-                    who = (comment.get("user") or {}).get("login", "")
                     out[fid] = reason.strip() or (f"dismissed by @{who}" if who else "")
     return out
 
@@ -259,7 +273,25 @@ def dismissed(repo: str, number: int | None) -> dict[str, str]:
         if tracking is None:
             return {}
         number = int(tracking["number"])
-    return dismissals(_pages(f"repos/{repo}/issues/{number}/comments"))
+    comments = _pages(f"repos/{repo}/issues/{number}/comments")
+    # GitHub may label a member whose membership is private as a contributor: ask about the
+    # people who wrote a command without a trusted label.
+    unsure = {
+        _login(c)
+        for c in comments
+        if c.get("author_association") not in _TRUSTED
+        and _login(c)
+        and _commands(c.get("body") or "")
+    }
+    return dismissals(comments, {who for who in unsure if _can_write(repo, who)})
+
+
+def _can_write(repo: str, login: str) -> bool:
+    try:
+        found = _gh(f"repos/{repo}/collaborators/{login}/permission") or {}
+    except RuntimeError:  # not a collaborator, or the token may not ask
+        return False
+    return str(found.get("permission") or "") in _WRITE
 
 
 def issue(markdown: Path, repo: str, problems: int, run_url: str) -> str:
