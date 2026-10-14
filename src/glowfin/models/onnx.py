@@ -29,6 +29,14 @@ class _Session(Protocol):
     def run(self, output_names: list[str] | None, input_feed: dict[str, Any]) -> list[Any]: ...
 
 
+# Batching: on a CPU, one input per run beats batching: a batch pads every input to its longest,
+# and 8-bit models quantize activations over the whole batch, so a text's score or vector would
+# depend on what it was batched with. Measured on Prometheus code: ms-marco reranking of 20
+# candidates 1.03 s -> 0.54 s, the 8-bit gte reranker on 10 3.9 s -> 2.1 s (in batches its top
+# pick changed with the company in 3 of 8 queries), NLI on 24 pairs 8.8 s -> 3.8 s, and embedding
+# ~1.4x faster with vectors closer to the full-precision model.
+
+
 def create_session(model_path: Path, threads: int | None = None) -> _Session:
     """Open an ONNX model on the CPU with full graph optimisations and quiet logging."""
     import onnxruntime as ort
@@ -107,13 +115,14 @@ class OnnxEmbedder(_OnnxModel):
         self,
         sentences: list[str],
         *,
-        batch_size: int = 8,
+        batch_size: int = 1,
         normalize_embeddings: bool = True,
     ) -> np.ndarray:
         """Embed ``sentences`` into a ``(len(sentences), dimension)`` float32 array.
 
-        Inputs are processed longest first so each batch pads to similar lengths (the same
-        trick sentence-transformers uses), then returned in the caller's order.
+        One input per run by default (see the note on batching above). With larger batches, inputs are
+        processed longest first so each batch pads to similar lengths, then returned in the
+        caller's order.
         """
         if not sentences:
             return np.empty((0, self.dimension), dtype=np.float32)
@@ -145,9 +154,10 @@ class OnnxCrossEncoder(_OnnxModel):
         self,
         sentences: list[list[str]] | list[tuple[str, str]],
         *,
-        batch_size: int = 32,
+        batch_size: int = 1,
         apply_softmax: bool = False,
     ) -> np.ndarray:
+        """Score each pair; one pair per run by default (see the note on batching above)."""
         if not sentences:
             return np.empty((0,), dtype=np.float32)
         pairs = [(str(a), str(b)) for a, b in sentences]

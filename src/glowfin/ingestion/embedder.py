@@ -30,10 +30,13 @@ logger = get_logger("ingestion.embedder")
 
 DEFAULT_MODEL = "jinaai/jina-embeddings-v2-base-code"
 DEFAULT_DIMENSION = 768
-# ALiBi attention allocates a (batch x heads x seq x seq) tensor, so peak memory scales with
-# batch_size * max_length**2. With the 1024-token cap set in glowfin.models.registry,
-# batch_size=8 keeps the forward pass well under a few GB on CPU.
-_BATCH_SIZE = 8
+# One text per forward pass. The 8-bit model quantizes activations with a range taken over the
+# whole batch, so in a batch a text's vector depends on its neighbours and their padding:
+# measured on 120 Prometheus chunks against the full-precision model, batch 1 scored cosine
+# 0.990 (worst 0.979) and batch 8 0.984 (worst 0.952). Batch 1 is also ~1.4x faster on CPU (no
+# padding, and ALiBi's batch x heads x seq x seq attention tensor stays small), and it matches
+# how queries are embedded.
+_BATCH_SIZE = 1
 # Texts encoded between progress reports (sorted by length, so each slice pads little). Small
 # enough that a run asked to stop ends within seconds.
 _PROGRESS_SLICE = 32
