@@ -23,6 +23,9 @@ max_chunk_tokens = 512
 chunk_overlap_tokens = 0
 # Gitignore-style patterns file applied before any file is parsed.
 ignore_file = ".glowfinignore"
+# Also make tests, fixtures and test data searchable by meaning. They are always searchable by
+# words and names; embedding them too often doubles the indexing time.
+embed_tests = false
 
 [retrieval]
 # Candidates pulled from the dense (vector) index per query.

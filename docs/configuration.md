@@ -63,6 +63,7 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 | `max_chunk_tokens` | `512` | Token budget per chunk. Bigger definitions are split into their parts; small neighbours are merged up to it. Changing it rebuilds the index. |
 | `chunk_overlap_tokens` | `0` | Lines repeated between consecutive windows of a definition too long for one chunk. |
 | `ignore_file` | `.glowfinignore` | Gitignore-style patterns applied before any file is read (lock files, dependencies and build output are always skipped). |
+| `embed_tests` | `false` | Also make tests, fixtures and test data searchable by meaning. They are always indexed and found by words and names; in many projects they are half of the code, so embedding them doubles the indexing time. |
 
 ### `[retrieval]`
 

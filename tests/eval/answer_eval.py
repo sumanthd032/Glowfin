@@ -128,9 +128,13 @@ def _llm_factory(args: argparse.Namespace) -> Any:
     return factory
 
 
-def pick_cases(every: int, work_dir: Path) -> list[tuple[str, Path, Case]]:
+def pick_cases(
+    every: int, work_dir: Path, suites: list[str] | None = None
+) -> list[tuple[str, Path, Case]]:
     picked: list[tuple[str, Path, Case]] = []
     for path in sorted(CASES_DIR.glob("*.json")):
+        if suites and path.stem not in suites:
+            continue
         name, root, cases = load_suite(path, work_dir)
         picked += [(name, root, case) for case in cases[::every]]
     return picked
@@ -147,7 +151,7 @@ async def run(args: argparse.Namespace) -> dict[str, Any]:
     # Fresh answers every run: a cached answer would cost no tokens and skew the numbers.
     shutil.rmtree(data_dir / "cache" / "answers", ignore_errors=True)
     state = build_state(config, llm_factory=_llm_factory(args) if args.base_url else None)
-    cases = pick_cases(args.every, args.work_dir.expanduser())
+    cases = pick_cases(args.every, args.work_dir.expanduser(), args.suite)
     results = []
     for name, root, case in cases:
         record = next(
@@ -249,6 +253,7 @@ def summarise(results: list[dict[str, Any]]) -> dict[str, Any]:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--every", type=int, default=6, help="take every n-th case per suite")
+    parser.add_argument("--suite", action="append", help="suite name (default: all)")
     parser.add_argument("--work-dir", type=Path, default=Path("~/.cache/glowfin-eval"))
     parser.add_argument("--out", type=Path)
     parser.add_argument("--label", default="")

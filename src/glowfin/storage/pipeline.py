@@ -323,8 +323,12 @@ class IndexingPipeline:
             symbol_store.replace_files(symbols)
             self.metadata.upsert_files(repo_id, file_rows)
 
-        # 4. Searchable by words and names from here on.
-        missing = store.missing_vectors()
+        # 4. Searchable by words and names from here on. Tests are embedded only when asked
+        # for (vectors an earlier run made for them go, so search behaves the same either way).
+        skip = None if index_cfg.embed_tests else is_test_path
+        if skip is not None:
+            store.drop_vectors(skip)
+        missing = store.missing_vectors(skip)
         num_chunks = self._publish(
             root, repo_id, current, store, embedder_id, settings, len(missing), refresh_map=update
         )

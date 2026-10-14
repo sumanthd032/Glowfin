@@ -124,6 +124,10 @@ class IndexConfig(BaseModel):
     # Lines repeated between consecutive windows of a definition too long for one chunk.
     chunk_overlap_tokens: int = Field(default=0, ge=0)
     ignore_file: str = ".glowfinignore"
+    # Also make tests, fixtures and test data searchable by meaning. Off by default: in many
+    # projects they are half of the code, so embedding them doubles the indexing time, while
+    # questions are rarely about them and they stay searchable by words and names.
+    embed_tests: bool = False
 
 
 class RetrievalConfig(BaseModel):

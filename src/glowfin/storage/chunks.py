@@ -34,7 +34,7 @@ from glowfin.storage.paths import lancedb_path
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from lancedb.table import Table
 
@@ -185,15 +185,28 @@ class ChunkStore:
         table = self._table()
         return table.count_rows() if table is not None and "vector" in table.schema.names else 0
 
-    def missing_vectors(self) -> list[str]:
-        """Ids of the chunks without a vector yet (embedding still to do), in table order."""
+    def missing_vectors(self, skip: Callable[[str], bool] | None = None) -> list[str]:
+        """Ids of the chunks without a vector yet (embedding still to do), in table order,
+        leaving out the chunks of files ``skip`` is true for."""
         table = self._table()
         if table is None or "vector" in table.schema.names:
             return []
-        ids = self._column(table, "chunk_id")
+        rows = self._columns(table, ["chunk_id", "file_path"])
         vectors = self._open(self.vectors_name)
         done = set(self._column(vectors, "chunk_id")) if vectors is not None else set()
-        return [cid for cid in ids if cid not in done]
+        return [cid for cid, path in rows if cid not in done and (skip is None or not skip(path))]
+
+    def drop_vectors(self, skip: Callable[[str], bool]) -> int:
+        """Delete the vectors of the files ``skip`` is true for (an earlier run embedded them,
+        and they are no longer wanted); returns how many files had some."""
+        vectors = self._open(self.vectors_name)
+        if vectors is None:
+            return 0
+        paths = sorted({p for p in self._column(vectors, "file_path") if skip(p)})
+        for i in range(0, len(paths), _DELETE_BATCH):
+            batch = paths[i : i + _DELETE_BATCH]
+            vectors.delete(f"file_path IN ({', '.join(_quote(p) for p in batch)})")
+        return len(paths)
 
     def search_keywords(
         self, tokens: list[str], top_k: int = 20, *, where: str | None = None
@@ -285,6 +298,16 @@ class ChunkStore:
         if name in self._table_names():
             return self._db.open_table(name)
         return None
+
+    @staticmethod
+    def _columns(table: Table, columns: list[str]) -> list[tuple[str, ...]]:
+        """Some columns of every row, in one projected scan."""
+        rows = table.count_rows()
+        if not rows:
+            return []
+        data = table.search().select(columns).limit(rows).to_arrow()
+        values = [data.column(c).to_pylist() for c in columns]
+        return [tuple(str(v) for v in row) for row in zip(*values, strict=True)]
 
     @staticmethod
     def _column(table: Table, column: str) -> list[str]:

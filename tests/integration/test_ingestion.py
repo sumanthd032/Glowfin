@@ -45,7 +45,8 @@ FILES = {
     "    return value[::-1]\n",
     "router.py": 'def handle_route(path):\n    """Dispatch an incoming route."""\n'
     "    return resolve(path)\n\n\ndef resolve(path):\n    return path.strip('/')\n",
-    "models.py": "class User:\n    def __init__(self, name):\n        self.name = name\n\n"
+    "models.py": "from auth import hash_password\n\n\n"
+    "class User:\n    def __init__(self, name):\n        self.name = name\n\n"
     "    def greet(self):\n        return hash_password(self.name)\n",
     "README.md": "# Demo\n\n## Running the tests\n\nRun `pytest` from the repository root.\n",
 }
@@ -160,3 +161,35 @@ def test_changed_chunk_settings_force_a_rebuild(
     )
     assert resized.index(repo).full_rebuild
     assert pipeline.index(repo, full=True).full_rebuild
+
+
+def test_tests_are_searchable_by_words_but_embedded_only_when_asked(
+    tmp_path: Path, repo: Path, encoder: CountingEncoder
+) -> None:
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_auth.py").write_text(
+        "def test_hash_password():\n    assert hash_password('a') == 'a'\n", encoding="utf-8"
+    )
+
+    def index(embed_tests: bool) -> tuple[ChunkStore, str]:
+        config = Config(data_dir=tmp_path / "data")  # type: ignore[call-arg]
+        config.index.embed_tests = embed_tests
+        embedder = CodeEmbedder(dimension=_DIM, model=encoder)
+        pipeline = IndexingPipeline(data_dir=tmp_path / "data", config=config, embedder=embedder)
+        result = pipeline.index(repo, name="demo")
+        return ChunkStore(result.repo_id, pipeline.data_dir), result.repo_id
+
+    store, repo_id = index(embed_tests=False)
+    assert not any("test_hash_password" in text for text in encoder.encoded)
+    hits = store.search_keywords(query_tokens("test_hash_password"), top_k=3)
+    assert hits and hits[0].file_path == "tests/test_auth.py"  # found by its name
+    record = MetadataStore(tmp_path / "data").get_repo(repo_id)
+    assert record is not None and record.vectors_pending == 0  # nothing left to wait for
+    without = store.vector_count()
+
+    store, _ = index(embed_tests=True)
+    assert any("test_hash_password" in text for text in encoder.encoded)
+    assert store.vector_count() == without + 1
+
+    store, _ = index(embed_tests=False)  # turned off again: its vectors go
+    assert store.vector_count() == without
