@@ -49,6 +49,9 @@ class DriftFinding:
     fix: list[dict[str, Any]] | None = None
     fingerprint: str = field(default="")
     suppressed: bool = False  # dismissed by a person; kept in reports, never counted as a problem
+    # Why, when the repository dismissed it (``[drift.dismissed]`` in .glowfin.toml): such a
+    # dismissal is undone by editing that file, not in the app.
+    repo_dismissal: str | None = None
 
     def __post_init__(self) -> None:
         if not self.fingerprint:

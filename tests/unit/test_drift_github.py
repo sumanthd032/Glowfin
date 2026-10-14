@@ -10,6 +10,7 @@ from glowfin.drift.github import (
     ISSUE_MARKER,
     count,
     diff_lines,
+    dismissals,
     fixed,
     issue_body,
     main,
@@ -119,3 +120,57 @@ def test_count_what_the_report_lists_or_what_fails(tmp_path: Path, capsys: objec
     assert count(report, "low") == 3
     assert main(["count", "--report", str(report), "--level", "medium"]) == 0
     assert capsys.readouterr().out == "2\n"  # type: ignore[attr-defined]
+
+
+A = "9718b996513b22d3"
+B = "0123456789abcdef"
+
+
+def _comment(body: str, who: str = "maintainer", association: str = "MEMBER") -> dict[str, object]:
+    return {"body": body, "user": {"login": who}, "author_association": association}
+
+
+def test_dismissals_from_maintainers_comments() -> None:
+    comments = [
+        _comment(f"/glowfin dismiss {A} The old name is the migration example."),
+        _comment(f"Thanks!\n/glowfin ignore {B}", who="owner", association="OWNER"),
+    ]
+    assert dismissals(comments) == {
+        A: "The old name is the migration example.",
+        B: "dismissed by @owner",
+    }
+
+
+def test_only_people_with_write_access_dismiss() -> None:
+    comments = [
+        _comment(f"/glowfin dismiss {A} spam", who="drive-by", association="NONE"),
+        _comment(f"/glowfin dismiss {B} looks fine", association="CONTRIBUTOR"),
+        _comment(f"/glowfin dismiss {A} fine", association="COLLABORATOR"),
+    ]
+    assert set(dismissals(comments)) == {A}
+
+
+def test_several_ids_restore_and_quoted_commands() -> None:
+    comments = [
+        _comment(f"/glowfin dismiss {A}, {B} both quote the old flag on purpose"),
+        _comment(f"/glowfin restore {B}"),
+        _comment(f"```\n/glowfin dismiss {B} inside a code block\n```"),
+        _comment(f"> /glowfin dismiss {B} quoted from an earlier comment"),
+        _comment("/glowfin dismiss 9718b99 too short"),
+    ]
+    assert dismissals(comments) == {A: "both quote the old flag on purpose"}
+
+
+def test_dismissed_command_prints_the_ids(monkeypatch: object, capsys: object) -> None:
+    import glowfin.drift.github as github
+
+    pages = {"repos/o/r/issues/7/comments": [_comment(f"/glowfin dismiss {B} {A} reviewed")]}
+    monkeypatch.setattr(github, "_pages", lambda path: pages.get(path, []))  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_tracking_issue", lambda repo: {"number": 7})  # type: ignore[attr-defined]
+    assert main(["dismissed", "--repo", "o/r", "--pr", "7"]) == 0
+    assert capsys.readouterr().out.split() == sorted([A, B])  # type: ignore[attr-defined]
+    assert main(["dismissed", "--repo", "o/r"]) == 0  # the tracking issue
+    assert capsys.readouterr().out.split() == sorted([A, B])  # type: ignore[attr-defined]
+    monkeypatch.setattr(github, "_tracking_issue", lambda repo: None)  # type: ignore[attr-defined]
+    assert main(["dismissed", "--repo", "o/r"]) == 0
+    assert capsys.readouterr().out == ""  # type: ignore[attr-defined]

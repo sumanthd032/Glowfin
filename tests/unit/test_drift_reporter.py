@@ -78,6 +78,18 @@ def test_suppressed_findings_are_listed_but_not_problems() -> None:
     assert len(restored.problems) == 2
 
 
+def test_findings_the_repository_dismissed_stay_dismissed_with_the_reason() -> None:
+    findings = _findings()
+    fid = findings[0].fingerprint
+    report = DriftReporter(findings).suppress(set(), {fid: "Kept on purpose."})
+    assert findings[0].suppressed and findings[0].repo_dismissal == "Kept on purpose."
+    report.suppress({findings[1].fingerprint})  # a later dismissal in the app
+    assert findings[0].suppressed and findings[1].suppressed
+    again = DriftReporter.from_json(report.to_json()).suppress(set())
+    assert [f.suppressed for f in again.findings[:2]] == [True, False]
+    assert again.findings[0].repo_dismissal == "Kept on purpose."
+
+
 def test_fingerprint_ignores_line_and_spacing_but_not_text() -> None:
     a = DriftFinding("Run  `tool serv`.", "README.md", 7, "stale", 1.0, kind="reference")
     b = DriftFinding("run `tool serv`.", "README.md", 90, "stale", 1.0, kind="reference")
@@ -95,11 +107,31 @@ def test_markdown_lists_problems_with_code() -> None:
     assert "- **Code:** `src/config.py:40` (`Settings`)" in text
     assert "timeout: int = 30" in text
     assert "It is fast." not in text  # only problems are shown in full
+    assert f"- **ID:** `{_findings()[0].fingerprint}`" in text
+    assert "`[drift.dismissed]`" in text and "/glowfin dismiss <ID> <reason>" in text
 
 
 def test_markdown_when_clean() -> None:
     text = DriftReporter(_findings()[2:]).to_markdown()
     assert "No stale or contradicted documentation found." in text
+    assert "/glowfin dismiss" not in text
+
+
+def test_broken_links_have_their_own_sarif_rule() -> None:
+    link = DriftFinding(
+        claim="See [the guide](docs/old.md).",
+        doc_file="README.md",
+        doc_line=3,
+        status="stale",
+        score=1.0,
+        kind="reference",
+        subject="docs/old.md",
+        evidence={"mention": "link", "target": "docs/old.md"},
+    )
+    sarif = DriftReporter([link]).to_sarif()
+    (run,) = sarif["runs"]
+    assert [r["id"] for r in run["tool"]["driver"]["rules"]] == ["broken-link"]
+    assert run["results"][0]["ruleId"] == "broken-link"
 
 
 def test_sarif_has_rules_locations_and_fingerprints() -> None:

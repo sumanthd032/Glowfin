@@ -11,7 +11,11 @@ GitHub's runners provide:
   every run, and closed when none is left;
 * ``pr-body`` and ``fixed-files``: the description of the pull request that carries the fixes
   ``glowfin drift --fix`` made, and the files it changed;
-* ``count``: how many problems a report lists, or how many are at a gate's confidence.
+* ``count``: how many problems a report lists, or how many are at a gate's confidence;
+* ``dismissed``: the findings maintainers dismissed with ``/glowfin dismiss <ID> <reason>``
+  comments on the pull request (or, outside pull requests, on the tracking issue), one ID per
+  line. ``/glowfin restore <ID>`` takes a dismissal back. Only comments by the repository's
+  owners, members and collaborators count, so nobody else can silence a finding.
 
 The parts that decide what to post are plain functions, tested without GitHub.
 """
@@ -33,6 +37,10 @@ FIX_MARKER = "<!-- glowfin-fix:{} -->"
 ISSUE_MARKER = "<!-- glowfin-drift-issue -->"
 ISSUE_TITLE = "Documentation drift"
 _HUNK_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
+_COMMAND_RE = re.compile(
+    r"^\s*/glowfin\s+(dismiss|ignore|restore)\s+((?:[0-9a-f]{16}[\s,]*)+)(.*)$"
+)
+_TRUSTED = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 _MAX_BODY = 60_000  # GitHub's limit is 65,536 characters
 
 
@@ -130,6 +138,33 @@ def issue_body(markdown: str, run_url: str = "") -> str:
     return f"{ISSUE_MARKER}\n{text}{footer}"
 
 
+def dismissals(comments: Iterable[dict[str, Any]]) -> dict[str, str]:
+    """The findings dismissed by ``/glowfin dismiss <ID>... <reason>`` lines in ``comments``
+    (oldest first, as GitHub lists them), with the reason; a later ``/glowfin restore <ID>``
+    takes one back. Comments by people without write access, and commands quoted or inside
+    code blocks, don't count."""
+    out: dict[str, str] = {}
+    for comment in comments:
+        if comment.get("author_association") not in _TRUSTED:
+            continue
+        fence = False
+        for line in (comment.get("body") or "").splitlines():
+            if line.lstrip().startswith(("```", "~~~")):
+                fence = not fence
+                continue
+            match = None if fence else _COMMAND_RE.match(line)
+            if match is None:
+                continue
+            verb, ids, reason = match.groups()
+            for fid in re.findall(r"[0-9a-f]{16}", ids):
+                if verb == "restore":
+                    out.pop(fid, None)
+                else:
+                    who = (comment.get("user") or {}).get("login", "")
+                    out[fid] = reason.strip() or (f"dismissed by @{who}" if who else "")
+    return out
+
+
 # --- GitHub calls (through the gh CLI) ------------------------------------------------------
 
 
@@ -208,15 +243,29 @@ def suggest(report: Path, repo: str, pr: int, sha: str, level: str) -> int:
     return len(comments)
 
 
-def issue(markdown: Path, repo: str, problems: int, run_url: str) -> str:
-    """Open, update or close the tracking issue (``problems``: how many the report lists);
-    returns what was done."""
+def _tracking_issue(repo: str) -> dict[str, Any] | None:
     query = f'repo:{repo} is:issue is:open in:title "{ISSUE_TITLE}"'
     found = _gh("search/issues", "-X", "GET", "-f", f"q={query}") or {}
-    current = next(
+    return next(
         (i for i in found.get("items", []) if (i.get("body") or "").startswith(ISSUE_MARKER)),
         None,
     )
+
+
+def dismissed(repo: str, number: int | None) -> dict[str, str]:
+    """Dismissals in the comments of pull request ``number``, or of the tracking issue."""
+    if number is None:
+        tracking = _tracking_issue(repo)
+        if tracking is None:
+            return {}
+        number = int(tracking["number"])
+    return dismissals(_pages(f"repos/{repo}/issues/{number}/comments"))
+
+
+def issue(markdown: Path, repo: str, problems: int, run_url: str) -> str:
+    """Open, update or close the tracking issue (``problems``: how many the report lists);
+    returns what was done."""
+    current = _tracking_issue(repo)
     body = issue_body(markdown.read_text(encoding="utf-8"), run_url)
     if problems == 0:
         if current is None:
@@ -262,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
     f = sub.add_parser("fixed-files", help="the files the fixes changed, one per line")
     f.add_argument("--report", type=Path, required=True)
     f.add_argument("--level", default="high", choices=["high", "medium"])
+    d = sub.add_parser("dismissed", help="IDs dismissed in maintainers' comments")
+    d.add_argument("--repo", required=True)
+    d.add_argument("--pr", type=int, help="the pull request (default: the tracking issue)")
     c = sub.add_parser("count", help="how many problems a report lists")
     c.add_argument("--report", type=Path, required=True)
     c.add_argument(
@@ -281,6 +333,10 @@ def main(argv: list[str] | None = None) -> int:
             print(name)
         return 0
     try:
+        if args.command == "dismissed":
+            for fid in sorted(dismissed(args.repo, args.pr)):
+                print(fid)
+            return 0
         if args.command == "suggest":
             made = suggest(args.report, args.repo, args.pr, args.sha, args.level)
             print(f"Suggested {made} change(s).")

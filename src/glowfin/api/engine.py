@@ -819,7 +819,16 @@ def _drift_reporter(state: AppState, repo: RepoRecord, run: DriftRun) -> DriftRe
         notes=run.notes,
         statements=run.statements,
     )
-    return reporter.suppress(state.metadata.drift_suppressions(repo.id))
+    return _apply_dismissals(state, repo, reporter)
+
+
+def _apply_dismissals(state: AppState, repo: RepoRecord, reporter: DriftReporter) -> DriftReporter:
+    """Mark the findings dismissed in the app, and in the repository's ``.glowfin.toml``."""
+    from glowfin.drift.docset import repo_dismissals
+
+    return reporter.suppress(
+        set(state.metadata.drift_suppressions(repo.id)), repo_dismissals(repo.source)
+    )
 
 
 def suppress_drift_finding(
@@ -831,8 +840,7 @@ def suppress_drift_finding(
     latest = state.metadata.latest_drift_report(repo.id)
     if latest is None:
         return None
-    reporter = DriftReporter.from_json(latest)
-    reporter.suppress(state.metadata.drift_suppressions(repo.id))
+    reporter = _apply_dismissals(state, repo, DriftReporter.from_json(latest))
     report = reporter.to_json()
     state.metadata.replace_latest_drift_report(repo.id, report)
     return report

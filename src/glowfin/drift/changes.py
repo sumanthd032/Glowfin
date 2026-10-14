@@ -8,6 +8,9 @@ statements cost nothing), and the report keeps the findings the change is respon
 * pointing at code the change edited;
 * a stale reference whose name the change removed from the code;
 * a broken link whose target (a file, or the page whose heading went) the change touched.
+
+``previous-release`` stands for the newest tag before ``HEAD`` (the release before the one at
+``HEAD``, or the last one when ``HEAD`` isn't tagged): the drift a release brings.
 """
 
 from __future__ import annotations
@@ -19,6 +22,9 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from glowfin.drift.findings import DriftFinding
+
+
+PREVIOUS_RELEASE = "previous-release"
 
 
 class ChangeError(ValueError):
@@ -54,6 +60,14 @@ def changes_since(root: str | Path, ref: str) -> Change:
             raise ChangeError(result.stderr.strip() or f"git {' '.join(args)} failed")
         return result.stdout
 
+    if ref == PREVIOUS_RELEASE:
+        try:
+            ref = git("describe", "--tags", "--abbrev=0", "HEAD^").strip()
+        except ChangeError:
+            raise ChangeError(
+                "No earlier release tag to compare with (fetch the tags: in GitHub Actions, "
+                "actions/checkout with fetch-depth 0)."
+            ) from None
     base = git("merge-base", ref, "HEAD").strip() or ref
     # Without rename detection a moved file is listed under both names, so a link to its old
     # name counts as touched.

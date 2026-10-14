@@ -128,6 +128,8 @@ export interface DriftFinding {
   /** Identity across runs (independent of the line), used to suppress a finding. */
   fingerprint?: string;
   suppressed?: boolean;
+  /** Why, when the repository dismissed it in `.glowfin.toml` (undone there, not in the app). */
+  repo_dismissal?: string | null;
   /** How sure the check is: "high" has hard evidence (CI fails on it by default). */
   confidence?: DriftConfidence;
   /** What backs a name check (the removing commit, where the name was) or a value check. */

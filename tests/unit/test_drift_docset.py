@@ -6,7 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.drift.docset import DocRole, DocRules, Tree, classify, role_label
+from glowfin.drift.docset import (
+    DocRole,
+    DocRules,
+    Tree,
+    classify,
+    repo_dismissals,
+    role_label,
+)
 
 
 def _build(files: tuple[str, ...]) -> Tree:
@@ -80,6 +87,22 @@ def test_a_repository_corrects_the_classification(tmp_path: Path) -> None:
     assert classify("docs/proposals/draft/b.md", rules=rules).role is DocRole.DESIGN
     assert classify("site/archive/intro.md", rules=rules).role is DocRole.VERSIONED
     assert classify("x/y.md", rules=rules).role is DocRole.CURRENT  # unknown role: ignored
+
+
+def test_findings_dismissed_in_the_repository(tmp_path: Path) -> None:
+    (tmp_path / ".glowfin.toml").write_text(
+        '[drift.dismissed]\n"9718b996513b22d3" = "The migration example quotes the old name."\n'
+    )
+    assert DocRules.load(tmp_path).dismissed == (
+        ("9718b996513b22d3", "The migration example quotes the old name."),
+    )
+    assert repo_dismissals(tmp_path) == {
+        "9718b996513b22d3": "The migration example quotes the old name."
+    }
+    (tmp_path / ".glowfin.toml").write_text('[drift]\ndismissed = ["0123456789abcdef"]\n')
+    assert repo_dismissals(tmp_path) == {"0123456789abcdef": ""}  # a list: no reasons
+    (tmp_path / ".glowfin.toml").unlink()
+    assert repo_dismissals(tmp_path) == {}
 
 
 def test_a_broken_config_changes_nothing(tmp_path: Path) -> None:

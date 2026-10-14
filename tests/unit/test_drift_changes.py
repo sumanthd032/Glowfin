@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.drift.changes import ChangeError, changes_since
+from glowfin.drift.changes import PREVIOUS_RELEASE, ChangeError, changes_since
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.runner import needs_llm
 from glowfin.drift.statements import Statement
@@ -68,6 +68,20 @@ def test_which_findings_the_change_caused(repo: Path) -> None:
 def test_unknown_ref_is_a_clear_error(repo: Path) -> None:
     with pytest.raises(ChangeError):
         changes_since(repo, "no-such-ref")
+
+
+def test_previous_release_is_the_tag_before_head(repo: Path) -> None:
+    with pytest.raises(ChangeError, match="No earlier release tag"):
+        changes_since(repo, PREVIOUS_RELEASE)  # only HEAD's own commit has a tag
+    _git(repo, "commit", "-qam", "rename")
+    _git(repo, "tag", "v1.0.0")
+    # Released at HEAD: compared with the release before it (base), not with itself.
+    change = changes_since(repo, PREVIOUS_RELEASE)
+    assert "src/x.py" in change.files and "def old_name():" in change.removed
+    (repo / "src" / "y.py").write_text("Y = 2\n")
+    _git(repo, "commit", "-qam", "after the release")
+    # Not tagged yet: compared with the last release.
+    assert changes_since(repo, PREVIOUS_RELEASE).files == {"src/y.py", "docs/b.md"}
 
 
 @pytest.mark.parametrize(

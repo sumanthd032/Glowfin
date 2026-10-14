@@ -17,6 +17,7 @@ gate never blocks a pull request on a guess.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from glowfin.drift.docset import role_label
@@ -31,6 +32,7 @@ _STATUS_HEADING = {
 }
 _RULES = {
     ("stale", "reference"): ("stale-reference", "Docs name something that isn't in the code"),
+    ("stale", "link"): ("broken-link", "Docs link to a page or heading that was moved or removed"),
     ("contradicted", "value"): ("contradicted-value", "Documented value differs from the code"),
     ("contradicted", "claim"): ("contradicted-claim", "Docs contradict the code"),
 }
@@ -67,6 +69,10 @@ class DriftReporter:
         self.notes = list(notes or [])  # how the run went (shallow clone, no git, ...)
         self.usage: dict[str, int] | None = None
         self.notice: str | None = None  # something that went differently (e.g. no LLM)
+        # ID -> reason, for the findings the repository dismissed (see suppress)
+        self.in_repo: dict[str, str] = {
+            f.fingerprint: f.repo_dismissal for f in findings if f.repo_dismissal is not None
+        }
 
     @property
     def problems(self) -> list[DriftFinding]:
@@ -105,10 +111,19 @@ class DriftReporter:
             counts[level] = sum(1 for f in self._open() if f.confidence == level)
         return counts
 
-    def suppress(self, fingerprints: set[str]) -> DriftReporter:
-        """Mark the findings a person dismissed (they stay listed, but aren't problems)."""
+    def suppress(
+        self, fingerprints: set[str], in_repo: Mapping[str, str] | None = None
+    ) -> DriftReporter:
+        """Mark the findings a person dismissed (they stay listed, but aren't problems):
+        ``fingerprints`` in the app or for one run, ``in_repo`` (ID -> reason) in the
+        repository's ``.glowfin.toml``, kept for later calls that don't pass it."""
+        if in_repo is not None:
+            self.in_repo = dict(in_repo)
         for finding in self.findings:
-            finding.suppressed = finding.fingerprint in fingerprints
+            finding.repo_dismissal = self.in_repo.get(finding.fingerprint)
+            finding.suppressed = (
+                finding.fingerprint in fingerprints or finding.repo_dismissal is not None
+            )
         return self
 
     @classmethod
@@ -195,6 +210,13 @@ class DriftReporter:
         skipped = self._skipped_line()
         if skipped:
             lines += [skipped, ""]
+        if self.problems:
+            lines += [
+                "To dismiss a finding you have looked at, add its ID to `[drift.dismissed]` in "
+                "`.glowfin.toml` with the reason, or, on a pull request the Glowfin Action "
+                "checks, comment `/glowfin dismiss <ID> <reason>`.",
+                "",
+            ]
         return "\n".join(lines).rstrip() + "\n"
 
     def _skipped_line(self) -> str:
@@ -240,7 +262,7 @@ class DriftReporter:
             block.append(f"- **Code:** `{finding.code_file}:{span}`{symbol}")
             if finding.code_excerpt:
                 block += ["", "```", finding.code_excerpt.strip(), "```"]
-        block.append("")
+        block += [f"- **ID:** `{finding.fingerprint}`", ""]
         return block
 
     def to_sarif(self, tool_version: str = "") -> dict[str, Any]:
@@ -300,7 +322,10 @@ class DriftReporter:
 
 
 def _rule(finding: DriftFinding) -> str:
-    return _RULES.get((finding.status, finding.kind), ("contradicted-claim", ""))[0]
+    kind: str = finding.kind
+    if (finding.evidence or {}).get("mention") in ("link", "anchor"):
+        kind = "link"
+    return _RULES.get((finding.status, kind), ("contradicted-claim", ""))[0]
 
 
 def _location(path: str, start: int, end: int) -> dict[str, Any]:

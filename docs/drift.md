@@ -333,6 +333,17 @@ to everything already stale.
 `--baseline drift.json` hides every finding already in an earlier JSON report, which is a way to
 adopt drift checks on a repository that has known problems.
 
+### Per release
+
+```bash
+glowfin drift . --changed-since previous-release
+```
+
+`previous-release` stands for the newest tag before `HEAD`: on a release commit, the release
+before it; between releases, the last one. The report then holds the drift the release brings,
+which is the list to go through before publishing it. It needs the tags (`git fetch --tags`, or
+`fetch-depth: 0` in GitHub Actions).
+
 ### GitHub Action
 
 Glowfin ships a GitHub Action. This workflow annotates problems on pull requests, writes the
@@ -420,7 +431,44 @@ jobs:
   organisation's) Actions settings.
 - `issue: "true"` keeps one issue titled *Documentation drift* with the latest report: opened
   when the report lists a problem (at `min-confidence` or above), updated on every run, closed
-  when none is left.
+  when none is left. Only full runs touch it: a run limited by `changed-since` sees part of the
+  picture, so it leaves the issue alone.
+
+To check each release as well, run the action when a release is published, limited to what
+changed since the previous one:
+
+```yaml
+on:
+  release:
+    types: [published]
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0 # the tags
+      - uses: sumanthd032/RepoLens@main
+        with:
+          changed-since: previous-release
+          fail-on-drift: "false"
+```
+
+Maintainers answer findings in comments. Each finding in the report ends with its ID; a comment
+with
+
+```text
+/glowfin dismiss 9718b996513b22d3 The old flag is quoted on purpose: it is the migration example.
+```
+
+dismisses it from the next run on (several IDs in one line work too), and
+`/glowfin restore 9718b996513b22d3` takes that back. On a pull request the comments go on the
+pull request; on scheduled runs, on the tracking issue. Only comments by the repository's
+owners, members and collaborators count, so nobody else can silence a finding; commands inside
+code blocks or quotes are ignored. A dismissal made in a comment lasts as long as that pull
+request or issue; to keep it, copy it into `.glowfin.toml` (see
+[Suppressing findings](#suppressing-findings)).
 
 To roll this out across an organisation, put the workflow in a repository's
 `.github/workflows/` (or in the organisation's `.github` repository as a workflow template), and
@@ -431,14 +479,15 @@ set `[drift]` options per repository in its `.glowfin.toml`.
 | `path` | `.` | Repository directory to check. |
 | `llm` | `false` | Also check statements with an LLM. |
 | `llm-backend`, `llm-model`, `llm-base-url`, `llm-api-key` | | The LLM to use (see [Configuration](configuration.md)). |
-| `changed-since` | `auto` | Report only drift the change caused. `auto` uses the pull request's base commit, and checks everything on other events. |
+| `changed-since` | `auto` | Report only drift the change caused. `auto` uses the pull request's base commit, and checks everything on other events; `previous-release` uses the newest tag before the checked-out commit. |
 | `baseline` | | A JSON report whose findings are already known. |
+| `dismiss-comments` | `true` | Honour `/glowfin dismiss <ID> <reason>` and `/glowfin restore <ID>` comments by maintainers, on the pull request or the tracking issue. |
 | `annotations` | `true` | Annotate each problem on its line. |
 | `sarif` | `false` | Upload to code scanning (needs `security-events: write`). |
 | `comment` | `false` | Keep one pull-request comment with the report (needs `pull-requests: write`). |
 | `suggestions` | `false` | On pull requests, post certain fixes as suggested changes (needs `pull-requests: write`). |
 | `fix-pr` | `false` | Outside pull requests, keep one pull request with the certain fixes (needs `contents: write` and `pull-requests: write`). |
-| `issue` | `false` | Keep one *Documentation drift* issue with the latest report (needs `issues: write`). |
+| `issue` | `false` | Keep one *Documentation drift* issue with the latest report (needs `issues: write`); runs limited by `changed-since` leave it alone. |
 | `fail-on-drift` | `true` | Fail when stale or contradicted documentation is found. |
 | `fail-on` | `high` | The least certain findings that fail the check: `high`, `medium` or `low`. |
 | `min-confidence` | `medium` | The least certain findings the report lists. |
@@ -447,13 +496,14 @@ set `[drift]` options per repository in its `.glowfin.toml`.
 
 The action's outputs are `problems` (the number of findings at `fail-on` confidence or above,
 which decides whether the check fails), `listed` (the number the report lists, at
-`min-confidence` or above, which decides whether the comment and the issue are opened) and the
-paths of the `markdown`, `json` and `sarif` reports.
+`min-confidence` or above, which decides whether the comment and the issue are opened),
+`scoped` (`true` when `changed-since` limited the run) and the paths of the `markdown`, `json`
+and `sarif` reports.
 
 ## Suppressing findings
 
 Some statements are meant to differ from the code (a historical note, an example of what not to
-do). Four ways to keep them out of reports:
+do). Ways to keep them out of reports:
 
 - **In the documentation.** `<!-- glowfin-ignore -->` at the end of a line skips that line, or on
   a line of its own skips the next one. `<!-- glowfin-ignore-start -->` and
@@ -461,6 +511,20 @@ do). Four ways to keep them out of reports:
   skips the file.
 - **In `.glowfin.toml`.** `[drift] exclude` leaves whole files or directories out (see
   [Which documentation is checked](#which-documentation-is-checked)).
+- **By ID, in `.glowfin.toml`.** Every finding has an ID (its fingerprint, at the end of each
+  finding in the Markdown report and as `fingerprint` in JSON). It stays the same when lines
+  move, and changes when the statement's text does, so a dismissal never outlives the wording
+  it was about. List the ones you have looked at, with the reason, where reviewers see them:
+
+  ```toml
+  [drift.dismissed]
+  "9718b996513b22d3" = "The old flag is quoted on purpose: it is the migration example."
+  ```
+
+- **On the command line.** `--dismiss <ID>` (repeat it for several) dismisses for one run, on
+  top of the IDs in `.glowfin.toml`.
+- **In comments**, where the GitHub Action runs: `/glowfin dismiss <ID> <reason>` (see
+  [For organisations](#for-organisations-suggestions-a-fix-pull-request-and-a-tracking-issue)).
 - **With a baseline** (`--baseline`), as above.
 - **In the web app.** **Dismiss** moves a finding to the *Dismissed* tab. It stays dismissed in
   later runs, because findings are matched by fingerprint rather than by line, and **Restore**

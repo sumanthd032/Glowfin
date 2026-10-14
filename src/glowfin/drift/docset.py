@@ -14,6 +14,11 @@ A repository can correct the classification in its ``.glowfin.toml``::
     exclude = ["docs/legacy/**"]          # never check these
     include = ["docs/proposals/accepted/**"]  # check these whatever their path says
     roles = { "site/content/en/archive/**" = "versioned" }
+
+and dismiss findings it has looked at, by their ID (fingerprint), with the reason::
+
+    [drift.dismissed]
+    "9718b996513b22d3" = "The old name is quoted on purpose: it is the migration example."
 """
 
 from __future__ import annotations
@@ -209,6 +214,7 @@ class DocRules:
     include: tuple[str, ...] = ()
     exclude: tuple[str, ...] = ()
     roles: tuple[tuple[str, DocRole], ...] = ()
+    dismissed: tuple[tuple[str, str], ...] = ()  # (finding ID, why), reviewed in the repository
 
     @classmethod
     def load(cls, root: Path) -> DocRules:
@@ -228,12 +234,21 @@ class DocRules:
                     roles.append((str(pattern), DocRole(str(role))))
                 except ValueError:
                     logger.warning("Unknown doc role %r for %r in %s", role, pattern, path)
+            dismissed = drift.get("dismissed") or {}
+            if isinstance(dismissed, list):  # IDs without reasons
+                dismissed = dict.fromkeys(dismissed, "")
             return cls(
                 include=tuple(str(p) for p in drift.get("include") or ()),
                 exclude=tuple(str(p) for p in drift.get("exclude") or ()),
                 roles=tuple(roles),
+                dismissed=tuple((str(k).strip(), str(v)) for k, v in dismissed.items()),
             )
         return cls()
+
+
+def repo_dismissals(root: str | Path) -> dict[str, str]:
+    """The findings a repository dismissed in its ``.glowfin.toml``: ID -> reason."""
+    return {fid: why for fid, why in DocRules.load(Path(root)).dismissed if fid}
 
 
 def _matches(path: str, pattern: str) -> bool:

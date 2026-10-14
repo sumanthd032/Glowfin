@@ -462,7 +462,19 @@ export function DriftFinding({
               <CopyButton text={fix} label={`Copy ${fix}`} />
             </span>
           )}
-          {onToggleSuppressed &&
+          {finding.repo_dismissal != null ? (
+            <span
+              className="inline-flex min-h-[30px] items-start gap-1.5 px-2 py-1.5 text-xs text-text-muted [overflow-wrap:anywhere]"
+              title="To show it again, remove its ID from [drift.dismissed] in .glowfin.toml"
+            >
+              <EyeOff size={13} aria-hidden="true" className="mt-px shrink-0" />
+              <span>
+                Dismissed in <code className="font-mono">.glowfin.toml</code>
+                {finding.repo_dismissal ? `: ${finding.repo_dismissal}` : ""}
+              </span>
+            </span>
+          ) : (
+            onToggleSuppressed &&
             finding.fingerprint &&
             (isProblem || finding.suppressed) && (
               <button
@@ -485,7 +497,8 @@ export function DriftFinding({
                 )}
                 {finding.suppressed ? "Restore" : "Dismiss"}
               </button>
-            )}
+            )
+          )}
         </div>
       </div>
 

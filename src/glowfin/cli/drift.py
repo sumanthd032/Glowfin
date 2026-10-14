@@ -71,7 +71,8 @@ def drift(
     changed_since: str = typer.Option(
         None,
         "--changed-since",
-        help="Only report drift in docs changed, or caused by code changed, since this git ref.",
+        help="Only report drift in docs changed, or caused by code changed, since this git ref "
+        "(previous-release: the newest tag before HEAD).",
     ),
     fix: bool = typer.Option(
         False,
@@ -83,6 +84,12 @@ def drift(
         "high",
         "--fix-confidence",
         help="With --fix, the least certain findings to fix: high (default) or medium.",
+    ),
+    dismiss: list[str] = typer.Option(
+        None,
+        "--dismiss",
+        help="Dismiss the finding with this ID (repeat for several). To keep it dismissed, "
+        "add it to [drift.dismissed] in .glowfin.toml with the reason.",
     ),
 ) -> None:
     """Find documentation that no longer matches the code."""
@@ -101,6 +108,9 @@ def drift(
     fail_on = fail_on or settings.fail_on
     reporter, root = asyncio.run(_drift_report(path, repo, no_llm))
     reporter.min_confidence = min_confidence
+    if dismiss:
+        already = {f.fingerprint for f in reporter.findings if f.suppressed}
+        reporter.suppress(already | {d.strip() for d in dismiss if d.strip()})
     if reporter.notice:
         err.print(f"[yellow]{escape(reporter.notice)}[/yellow]")
     if changed_since:
@@ -170,13 +180,15 @@ async def _drift_report(path: str, repo: str | None, no_llm: bool) -> tuple[Any,
         record = RepoRecord(id="offline", name=root.name, source=str(root))
         with err.status("Checking the docs ..."):
             run = await detect_drift(OfflineState(get_config(), root), record, llm=None)
+        from glowfin.drift.docset import repo_dismissals
+
         reporter = DriftReporter(
             run.findings,
             repo_name=root.name,
             skipped_docs=run.skipped_docs,
             notes=run.notes,
             statements=run.statements,
-        )
+        ).suppress(set(), repo_dismissals(root))
         return reporter, root
 
     _common.ensure_models()
