@@ -78,8 +78,10 @@ redact_secrets = true
 # When true, `glowfin drift` always behaves as with --ci: it exits non-zero if any
 # documentation is stale or contradicted.
 ci_mode = false
-# Most statements the LLM check reads per run (names, commands, files and documented values
-# are always checked, without the LLM). Verdicts are cached, so later runs only pay for changes.
+# Most statements the LLM check asks about per run that no earlier run settled (names,
+# commands, files and documented values are always checked, without the LLM). Verdicts are kept
+# while the code they were judged on is unchanged, so each run checks the next ones, and once
+# all are checked a run only pays for changes.
 max_llm_statements = 60
 # The least certain findings a report lists: high, medium or low (less certain ones are counted).
 min_confidence = "medium"

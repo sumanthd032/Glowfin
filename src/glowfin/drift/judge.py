@@ -12,12 +12,17 @@ worthless:
 * every "incorrect" verdict must cite the lines that show it, and is then confirmed by a second,
   narrower call that has to say what the statement claims, quote the code that settles it and say
   what that code does. The quote must be in the code shown (an invented line drops the finding),
-  and a confirmation whose two sides say the same thing is dropped too;
+  and a confirmation whose two sides say the same thing is dropped too, as is one resting only on
+  what the code shown doesn't do (a router mounted without a prefix may set its own): an excerpt
+  can show that code does something else, rarely that nothing does what the docs say;
 * a statement that leans on the sentence before it ("It is set to 1000 by default.") is shown
   with that sentence, and the second look sees its whole paragraph, since a later sentence may
   limit it ("With this feature enabled, ... instead");
-* a contradiction that only test code or only a comment shows is dropped: a test checks its own
-  example, not the one in the docs, and a comment is documentation too;
+* a contradiction that only test code shows is dropped (a test checks its own example, not the
+  one in the docs), and so is one the second look can only quote documentation for: comments
+  and docstrings are documentation too, and can be just as out of date;
+* a reply that can't be read as JSON (a reason quoting ``\\0`` or ``{type}``) is read verdict by
+  verdict, and statements a reply leaves out are asked once more;
 * verdicts are cached by statement, context, evidence text and model, so an unchanged
   re-run makes no calls and a run after edits only re-checks what the edits touched.
 """
@@ -26,6 +31,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -42,7 +48,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 4
+JUDGE_VERSION = 5
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -75,12 +81,17 @@ comments are documentation too and can be just as out of date.
 4. "same_case": true if that code runs in the case the statement is about, false if only in \
 another. Code that runs only when an option or feature is on says nothing about the default, \
 and the other way round.
-5. "wrong": true only if "same_case" is true and "doc_says" and "code_does" differ so that a \
-reader following the documentation would do or expect something the code doesn't. If they \
-agree, the code doesn't settle it, or the difference is only loose wording (say "about a \
-minute" for a 60-second timeout), false.
+5. "only_absent": true if the code shown merely doesn't show what the statement says, so it \
+could still be done by code not shown (another file, where the object is defined, a default, a \
+caller), or uses a variable, constant or setting whose value isn't shown; false if the code \
+shown does something that rules the statement out.
+6. "wrong": true only if "same_case" is true, "only_absent" is false and "doc_says" and \
+"code_does" differ so that a reader following the documentation would do or expect something \
+the code doesn't. If they agree, the code doesn't settle it, or the difference is only loose \
+wording (say "about a minute" for a 60-second timeout), false.
 Reply with JSON only: {"doc_says": "...", "code_quote": "...", "code_does": "...", \
-"same_case": true | false, "wrong": true | false, "reason": "one short sentence"}"""
+"same_case": true | false, "only_absent": true | false, "wrong": true | false, \
+"reason": "one short sentence"}"""
 
 
 @dataclass
@@ -141,8 +152,14 @@ class StatementJudge:
                 pending.append((index, item))
         for batch in _batches(pending):
             try:
-                for index, judged in await self._judge_batch(batch):
-                    results[index] = judged
+                answered = await self._judge_batch(batch)
+                results.update(answered)
+                # Statements the reply left out (cut short, unreadable) are asked once more.
+                again = [pair for pair, (_, j) in zip(batch, answered, strict=True) if j.skipped]
+                if again:
+                    results.update(
+                        (i, j) for i, j in await self._judge_batch(again) if not j.skipped
+                    )
             except Exception as exc:  # rate limit, outage, bad key: keep what was decided
                 logger.warning("The LLM stopped answering drift checks: %s", exc)
                 self.error = exc
@@ -158,6 +175,10 @@ class StatementJudge:
             if not judged.skipped:
                 self._store(item, judged)  # only real verdicts, so a later run retries the rest
         return [results[i] for i in range(len(items))]
+
+    def known(self, item: Item) -> bool:
+        """Whether ``item`` has a cached verdict (judging it costs no call)."""
+        return self.cache is not None and self.cache.has(self._cache_key(item))
 
     # --- cache --------------------------------------------------------------------------------
 
@@ -222,9 +243,6 @@ class StatementJudge:
                 elif is_test_path(span[0]):
                     judged.verdict = "unverifiable"
                     judged.reason = "Only test code was cited: a test checks its own example."
-                elif _only_comments(_cited_lines(span, excerpts)):
-                    judged.verdict = "unverifiable"
-                    judged.reason = "Only a comment was cited: comments are documentation too."
                 else:
                     judged = await self._confirm(judged, excerpts)
             out.append((index, judged))
@@ -245,10 +263,12 @@ class StatementJudge:
         quote = _quote_of(data)
         if data.get("wrong") is not True or data.get("same_case") is False:
             reason = "Not confirmed on a second look."
-        elif (lines := _quoted_lines(quote, shown[:3])) is None:
+        elif data.get("only_absent") is True:
+            reason = "Not confirmed: the code shown only doesn't show it; other code may do it."
+        elif (found := _quoted_lines(quote, shown[:3])) is None:
             reason = "Not confirmed: the second look did not quote the code shown."
-        elif _only_comments(lines):
-            reason = "Not confirmed: the second look quoted a comment, not code."
+        elif _only_documentation(found, shown[:3]):
+            reason = "Not confirmed: the second look quoted a comment or docstring, not code."
         elif _same(str(data.get("doc_says") or ""), str(data.get("code_does") or "")):
             reason = "Not confirmed: the second look found the code saying the same thing."
         else:
@@ -315,7 +335,7 @@ def _evidence(text: str, excerpts: list[ContextExcerpt]) -> tuple[str, int, int]
 _LINE_NUMBER_RE = re.compile(r"^\s*\d+\s*\|", re.MULTILINE)  # "41 | " as excerpts are shown
 _SQUASH_RE = re.compile(r"[\s`'\"]+")
 # Comment lines: `//`, `/*`, ` * `, `# ` (not `#define` or `#[derive]`), `-- `, `<!--`, `;;`.
-_COMMENT_LINE_RE = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|!|#|$)|--\s|<!--|;;)")
+COMMENT_LINE_RE = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|!|#|$)|--\s|<!--|;;)")
 _COMMENT_MARK_RE = re.compile(r"^\s*(?://+|/\*+|\*+(?=\s|/|$)|#+(?=\s|!|$)|--(?=\s)|<!--|;;)")
 _WORDS_RE = re.compile(r"[a-z0-9.]+")
 
@@ -338,10 +358,10 @@ def _squash(text: str) -> str:
     return _SQUASH_RE.sub("", text).lower()
 
 
-def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[str] | None:
-    """The lines of the excerpts that ``quote`` comes from, or None if it isn't in them. The
-    quote may keep the line numbers the excerpts were shown with, differ in spacing or case, and
-    use ``...`` for left-out text."""
+def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[int] | None:
+    """Where in the excerpts' lines (counted across them, in order) ``quote`` comes from, or
+    None if it isn't in them. The quote may keep the line numbers the excerpts were shown with,
+    differ in spacing or case, and use ``...`` for left-out text."""
     quote = _LINE_NUMBER_RE.sub("", quote)
     # Comment markers at line starts don't count, so a quote over two comment lines matches
     # with or without them.
@@ -363,10 +383,10 @@ def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[str] | Non
         if at < 0:
             return None
         found.update(owner[at : at + len(part)])
-    return [lines[n] for n in sorted(found)]
+    return sorted(found)
 
 
-_CONFIRM_KEYS = frozenset({"doc_says", "code_does", "same_case", "wrong", "reason"})
+_CONFIRM_KEYS = frozenset({"doc_says", "code_does", "same_case", "only_absent", "wrong", "reason"})
 
 
 def _quote_of(data: dict[str, Any]) -> str:
@@ -379,18 +399,71 @@ def _quote_of(data: dict[str, Any]) -> str:
     return str(quote or "")
 
 
-def _cited_lines(span: tuple[str, int, int], excerpts: list[ContextExcerpt]) -> list[str]:
-    file, start, end = span
-    for e in excerpts:
-        if e.file_path == file and e.start_line <= start and end <= e.end_line:
-            return list(e.lines[start - e.start_line : end - e.start_line + 1])
-    return []
+def _only_documentation(found: list[int], excerpts: list[ContextExcerpt]) -> bool:
+    """Whether the non-blank lines at ``found`` (counted across ``excerpts``) are all
+    documentation: comments or docstrings."""
+    lines = [line for e in excerpts for line in e.lines]
+    prose = [flag for e in excerpts for flag in documentation_lines(e.lines)]
+    written = [n for n in found if lines[n].strip()]
+    return bool(written) and all(prose[n] for n in written)
 
 
-def _only_comments(lines: list[str]) -> bool:
-    """Whether the non-blank ``lines`` are all comments."""
-    written = [line for line in lines if line.strip()]
-    return bool(written) and all(_COMMENT_LINE_RE.match(line) for line in written)
+_TRIPLE_QUOTES = ('"""', "'''")
+# Code that opens a string literal: `x = """`, `f("""`, `return """`.
+_OPENS_STRING_RE = re.compile(r"(?:[=(\[{,:+]|\breturn|\byield)\s*[rbuRBUfF]{0,2}$")
+
+
+def documentation_lines(lines: Sequence[str]) -> list[bool]:
+    """Which of ``lines`` are documentation, not code: comment lines, block comments and Python
+    docstrings, also when the lines start inside one (an excerpt cut out of a long function)."""
+    flags: list[bool] = []
+    closing = _starts_inside(lines)  # the delimiter that ends the comment or docstring we're in
+    for line in lines:
+        stripped = line.strip()
+        if closing is not None:
+            flags.append(True)
+            if closing in stripped:
+                closing = None
+            continue
+        opener = next((q for q in _TRIPLE_QUOTES if stripped.lstrip("rbuRBU").startswith(q)), None)
+        if opener is not None:
+            flags.append(True)
+            if stripped.count(opener) < 2:
+                closing = opener
+            continue
+        if stripped.startswith("/*"):
+            flags.append(True)
+            if "*/" not in stripped:
+                closing = "*/"
+            continue
+        flags.append(bool(COMMENT_LINE_RE.match(line)))
+    return flags
+
+
+def _starts_inside(lines: Sequence[str]) -> str | None:
+    """The delimiter closing the docstring or block comment ``lines`` start inside of, if they
+    do: prose followed by a closing triple quote or ``*/`` before anything opens one."""
+    for i, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.endswith("*/") and "/*" not in stripped:
+            return "*/"
+        if "/*" in stripped:
+            return None
+        for quote in _TRIPLE_QUOTES:
+            at = stripped.find(quote)
+            if at < 0:
+                continue
+            if stripped.count(quote) != 1:
+                return None  # a string opened and closed on one line: code so far
+            before = stripped[:at]
+            if before.strip("rbuRBUfF"):
+                # `x = """` opens a string; `... have ended."""` closes a docstring.
+                return None if _OPENS_STRING_RE.search(before) else quote
+            # Quotes first on the line: a docstring opening after `def f():`, or one closing.
+            previous = next((x.strip() for x in reversed(lines[:i]) if x.strip()), "")
+            opens = not previous or previous.endswith((":", "(", "=", ",", "[", "{"))
+            return None if opens else quote
+    return None
 
 
 def _same(doc_says: str, code_does: str) -> bool:
@@ -403,24 +476,37 @@ def _same(doc_says: str, code_does: str) -> bool:
     return bool(doc) and doc == words(code_does)
 
 
+_VERDICT_START_RE = re.compile(r'\{\s*"id"\s*:\s*"(S\d+)"', re.I)
+_VERDICT_FIELDS = {
+    "verdict": re.compile(r'"verdict"\s*:\s*"(\w+)"'),
+    "evidence": re.compile(r'"evidence"\s*:\s*"([^"]*)"'),
+    "reason": re.compile(r'"reason"\s*:\s*"(.*?)"\s*[,}]', re.DOTALL),
+}
+
+
 def _json_list(raw: str) -> list[dict[str, Any]]:
     start = raw.find("[")
     if start < 0:
         return []
     match = re.search(r"\[.*\]", raw[start:], re.DOTALL)
     try:
-        data = json.loads(match.group(0)) if match else None
+        data = json.loads(match.group(0), strict=False) if match else None
     except json.JSONDecodeError:
         data = None
     if not isinstance(data, list):
-        # A reply cut short or with one malformed entry: keep the verdicts that do parse.
+        # A reply cut short, or broken by what a reason quotes (a `\0`, a `{type}`, unescaped
+        # quotes): read each verdict's fields where they stand.
         data = []
-        for obj in re.finditer(r"\{[^{}]*\}", raw[start:]):
-            try:
-                data.append(json.loads(obj.group(0)))
-            except json.JSONDecodeError:
-                continue
-        logger.warning("Could not parse every drift verdict; kept %d", len(data))
+        starts = list(_VERDICT_START_RE.finditer(raw))
+        for here, after in zip(starts, [*starts[1:], None], strict=True):
+            part = raw[here.start() : after.start() if after else len(raw)]
+            fields = {"id": here.group(1)}
+            for key, pattern in _VERDICT_FIELDS.items():
+                if found := pattern.search(part):
+                    fields[key] = found.group(1)
+            if "verdict" in fields:  # not one cut short before its verdict
+                data.append(fields)
+        logger.warning("Could not parse every drift verdict as JSON; read %d by field", len(data))
     return [d for d in data if isinstance(d, dict)]
 
 

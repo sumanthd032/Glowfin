@@ -156,6 +156,19 @@ def test_friendly_llm_error_maps_provider_failures(exc: Exception, expected_type
     assert "Error code" not in message  # never echo the raw provider text
 
 
+def test_a_used_up_daily_limit_says_when_it_clears_and_what_to_do() -> None:
+    exc = _ProviderError(
+        "Error code: 429 - Generate content requests per day limit exceeded on Free Tier. "
+        "'retryDelay': '75504s'",
+        429,
+    )
+    message, etype = friendly_llm_error(exc)
+    assert etype == "rate_limited"
+    assert "daily limit" in message and "about 21 hours" in message and "llm_model" in message
+    minute, _ = friendly_llm_error(_ProviderError("Error code: 429 - rate limit reached", 429))
+    assert "a minute" in minute
+
+
 class _RetiredModelLLM(FakeLLM):
     """An LLM whose provider has retired the configured model."""
 

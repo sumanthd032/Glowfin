@@ -9,7 +9,9 @@ what the previous ones left open:
    (:mod:`glowfin.drift.values`).
 3. **Claims** (LLM): concrete statements the first two couldn't settle, judged in batches against
    the code most related to them and the definitions of the names they mention, with every
-   "incorrect" verdict confirmed and every verdict cached (:mod:`glowfin.drift.judge`).
+   "incorrect" verdict confirmed and every verdict cached (:mod:`glowfin.drift.judge`). Each run
+   asks about statements no earlier run settled, and keeps earlier verdicts while the code they
+   were judged on is unchanged (:mod:`glowfin.drift.memo`), so repeated runs cover them all.
 
 Without an LLM (``glowfin drift --no-llm``, or no key in CI) the first two still run.
 """
@@ -32,15 +34,27 @@ from glowfin.drift.docset import (
     classify,
     is_doc_path,
 )
+from glowfin.drift.evidence import (
+    COMMON_ANCHOR_HITS,
+    anchors_of,
+    definitions_for,
+    focus,
+    listed_values,
+    quoted,
+    rank_anchor_hits,
+    rare_anchors,
+    words_of,
+)
 from glowfin.drift.findings import DriftFinding
 from glowfin.drift.fixes import attach_fixes
 from glowfin.drift.history import History
 from glowfin.drift.judge import Item, StatementJudge
 from glowfin.drift.links import BrokenLink, check_links
+from glowfin.drift.memo import Remembered, StatementMemo
 from glowfin.drift.project import Project
 from glowfin.drift.references import check_references
 from glowfin.drift.selection import CodeNames, choose
-from glowfin.drift.statements import Statement, code_spans, read_statements
+from glowfin.drift.statements import Statement, read_statements
 from glowfin.drift.values import (
     ValueIndex,
     ValueVerdict,
@@ -50,10 +64,12 @@ from glowfin.drift.values import (
 )
 from glowfin.generation.prompt import ContextExcerpt, select_context
 from glowfin.generation.redact import redact_excerpts
+from glowfin.retrieval.router import is_test_path
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
     from glowfin.generation.llm.base import BaseLLMClient
+    from glowfin.ingestion.chunker import IndexChunk
     from glowfin.storage.metadata import RepoRecord
     from glowfin.utils.cache import DiskCache
 
@@ -68,6 +84,10 @@ _WORD_RE = re.compile(r"[A-Za-z]{2,}")
 _EXAMPLE_BLOCKS = frozenset({"markdown", "md"})
 _EVIDENCE_TOKENS = 900
 _EVIDENCE_CHUNKS = 3
+_EVIDENCE_LINES = 40  # the most lines of one chunk shown, around what the statement names
+_ANCHOR_CHUNKS = 2  # chunks holding the statement's exact text
+_LISTING_CHUNKS = 1  # code holding most of the values it lists, as strings
+_DEFINITION_CHUNKS = 2  # definitions of the names it mentions
 DEFAULT_MAX_LLM_STATEMENTS = 60
 
 ProgressCallback = Callable[[str, int, int], None]
@@ -82,6 +102,7 @@ class DriftRun:
     doc_files: list[str] = field(default_factory=list)
     llm_error: Exception | None = None  # the LLM stopped answering partway (rate limit, outage)
     llm_skipped: int = 0  # statements left unchecked because of it
+    llm_remembered: int = 0  # verdicts kept from earlier runs (the code they cite is unchanged)
     skipped_docs: dict[str, int] = field(default_factory=dict)  # role -> documents not checked
     notes: list[str] = field(default_factory=list)  # limits of this run (e.g. a shallow clone)
 
@@ -337,31 +358,65 @@ async def check_statements(
     wanted = llm_filter or needs_llm
     candidates = [s for s in current if (s.doc_file, s.line) not in decided and wanted(s)]
     symbols = state.symbol_table(repo.id)
-    if llm_filter is None:  # documentation: the statements this code can settle, best first
-        candidates = choose(candidates, CodeNames(symbols), max_llm_statements)
+    memo: StatementMemo | None = None
+    if llm_filter is None:  # documentation: every statement the code can settle, best first
+        candidates = choose(candidates, CodeNames(symbols), len(candidates))
+        memo = StatementMemo(cache, llm.model, root) if cache is not None else None
     else:  # statements the user asked about
         candidates = candidates[:max_llm_statements]
-    report("claims", 0, len(candidates))
-    items: list[Item] = []
-    for i, statement in enumerate(candidates, start=1):
-        excerpts = await _evidence(state, repo, statement, symbols)
-        if redact:
-            excerpts, _ = redact_excerpts(excerpts)
-        if excerpts:
-            items.append(Item(statement, excerpts))
-        if i % 10 == 0:
-            report("claims", i, len(candidates))
+    checked: list[tuple[Statement, Remembered]] = []
+    unknown: list[Statement] = []
+    for statement in candidates:
+        known = memo.recall(statement) if memo is not None else None
+        if known is not None:
+            checked.append((statement, known))
+        else:
+            unknown.append(statement)
+    run.llm_remembered = len(checked)
+    # The LLM budget goes to statements no earlier run settled, best first; one whose verdict on
+    # this very evidence is cached costs nothing, so it doesn't count.
     judge = StatementJudge(llm, cache)
+    total = min(len(unknown), max_llm_statements)
+    report("claims", 0, total)
+    items: list[Item] = []
+    read: list[list[ContextExcerpt]] = []  # each item's evidence as read, before redaction
+    new = left = 0
+    for i, statement in enumerate(unknown):
+        if new >= max_llm_statements:
+            left = len(unknown) - i
+            break
+        excerpts = await _evidence(state, repo, statement, symbols)
+        if not excerpts:
+            continue
+        item = Item(statement, redact_excerpts(excerpts)[0] if redact else excerpts)
+        if not judge.known(item):
+            new += 1
+            report("claims", new, total)
+        items.append(item)
+        read.append(excerpts)
     judged = await judge.judge(items)
     run.llm_statements, run.llm_calls, run.llm_error = len(items), judge.calls, judge.error
-    for item, result in zip(items, judged, strict=True):
+    if left and memo is not None:
+        kept = f", and kept {len(checked)} verdicts from earlier runs" if checked else ""
+        run.notes.append(
+            f"The LLM checked {new} statements no earlier run had settled{kept}; up to {left} "
+            f"more can be checked. Run again to check the next {min(left, max_llm_statements)} "
+            "(`[drift] max_llm_statements` sets how many per run)."
+        )
+    for item, excerpts, result in zip(items, read, judged, strict=True):
         if result.skipped:
             run.llm_skipped += 1
             continue
-        s = item.statement
-        excerpt = _shown(item.excerpts, result.file, result.start, result.end)
+        shown = _shown(item.excerpts, result.file, result.start, result.end)
+        if memo is not None:
+            memo.remember(item.statement, excerpts, result, shown)
+        decision = Remembered(
+            result.verdict, result.reason, result.file, result.start, result.end, shown
+        )
+        checked.append((item.statement, decision))
+    for s, decision in checked:
         status = {"incorrect": "contradicted", "correct": "supported"}.get(
-            result.verdict, "not_found"
+            decision.verdict, "not_found"
         )
         findings.append(
             DriftFinding(
@@ -370,11 +425,11 @@ async def check_statements(
                 doc_line=s.line,
                 status=status,  # type: ignore[arg-type]
                 score=1.0 if status != "not_found" else 0.0,
-                code_file=result.file,
-                code_start=result.start,
-                code_end=result.end,
-                code_excerpt=excerpt,
-                reason=result.reason,
+                code_file=decision.file,
+                code_start=decision.start,
+                code_end=decision.end,
+                code_excerpt=decision.excerpt or "",
+                reason=decision.reason,
                 kind="claim",
                 # A model's reading of prose, confirmed twice, is still not hard evidence:
                 # shown in reports, but a CI gate fails on it only with `--fail-on medium`.
@@ -450,43 +505,78 @@ def needs_llm(statement: Statement) -> bool:
 async def _evidence(
     state: Any, repo: RepoRecord, statement: Statement, symbols: Any
 ) -> list[ContextExcerpt]:
-    """The code a statement is about: definitions of the names it mentions, then what search
-    and the reranker find most related (code only: docs can't be their own evidence)."""
+    """The code a statement is about (see :mod:`glowfin.drift.evidence`), best first: the file
+    its heading names, the definitions of the names it mentions, the code holding the exact
+    text it names or most of the values it lists, then what search and the reranker find most
+    related. Code only (docs can't
+    be their own evidence), and tests only for docs about tests; long chunks are cut to the
+    lines around what the statement names."""
     query = ": ".join(
         t for t in (statement.context, statement.parent, statement.lead, statement.text) if t
     )
     retriever = state.build_retriever(repo.id)
+    store = retriever.store
+    anchors = anchors_of(statement)
     candidates = await retriever.retrieve(query, top_k=20, code_only=True)
     chunks = []
     # A section headed by a file ("### scorer.py: Grounding scorer") is about that file: its
     # best-matching chunks come first, whatever else search finds.
     section = _heading_file(state, repo, statement.context)
     if section is not None:
-        in_file = await asyncio.to_thread(retriever.store.file_chunks, section)
+        in_file = await asyncio.to_thread(store.file_chunks, section)
         if in_file:
             scored = await asyncio.to_thread(
                 state.reranker.rerank_with_scores, query, in_file, _SECTION_CHUNKS
             )
             chunks += [c for c, _ in scored]
     if symbols is not None:
-        # "It is set to 1000 by default." names nothing: the sentence it follows does.
-        spans = statement.code_spans or code_spans(statement.lead)
-        ids = [
-            d.chunk_id
-            for span in spans
-            for d in symbols.lookup(span.removesuffix("()").rsplit(".", 1)[-1])[:1]
-            if d.chunk_id
-        ]
+        ids = definitions_for(statement, symbols)[:_DEFINITION_CHUNKS]
         if ids:
-            chunks += retriever.store.get_by_ids(ids)
+            chunks += await asyncio.to_thread(store.get_by_ids, ids)
+    rare: list[str] = []
+    listed = listed_values(statement)
+    if listed:
+        groups = [quoted(v) for v in listed]
+        at_least = max(3, len(listed) - 1)  # the docs may have missed or renamed one
+        found = await asyncio.to_thread(
+            store.search_together, groups, at_least, 10, where="category = 'code'"
+        )
+        if found:
+            code = [c for c in found if not is_test_path(c.file_path)] or found
+            chunks += sorted(code, key=lambda c: len(c.body))[:_LISTING_CHUNKS]
+            rare += [text for group in groups for text in group]
+    if anchors:
+        hits, found_rare = await _anchor_hits(store, anchors)
+        chunks += hits[:_ANCHOR_CHUNKS]
+        rare += found_rare
     if candidates:
         scored = await asyncio.to_thread(
             state.reranker.rerank_with_scores, query, candidates, _EVIDENCE_CHUNKS
         )
         threshold = state.reranker.relevance_threshold
         chunks += [c for c, score in scored if score >= threshold]
-    unique = list({c.chunk_id: c for c in chunks}.values())[: _EVIDENCE_CHUNKS + 2]
-    return select_context(unique, max_tokens=_EVIDENCE_TOKENS, max_lines=40) if unique else []
+    about_tests = is_test_path(statement.doc_file)
+    chunks = [
+        c for c in chunks if c.category == "code" and (about_tests or not is_test_path(c.file_path))
+    ]
+    words = words_of(statement)
+    unique = [
+        focus(c, rare, words, _EVIDENCE_LINES) for c in {c.chunk_id: c for c in chunks}.values()
+    ][: _EVIDENCE_CHUNKS + 2]
+    return select_context(unique, max_tokens=_EVIDENCE_TOKENS, max_lines=_EVIDENCE_LINES)
+
+
+async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk], list[str]]:
+    """Code chunks holding the most of a statement's rare anchors (see
+    :func:`glowfin.drift.evidence.rank_anchor_hits`), and those anchors."""
+    where = "category = 'code'"
+    limit = COMMON_ANCHOR_HITS + 1
+    found = await asyncio.gather(
+        *(asyncio.to_thread(store.search_literals, [a], limit, where=where) for a in anchors)
+    )
+    counts = {a: len(hits) for a, hits in zip(anchors, found, strict=True)}
+    hits = {c.chunk_id: c for group in found for c in group}
+    return rank_anchor_hits(list(hits.values()), anchors, counts), rare_anchors(anchors, counts)
 
 
 _SECTION_CHUNKS = 2

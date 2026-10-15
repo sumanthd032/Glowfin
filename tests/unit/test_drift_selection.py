@@ -58,6 +58,19 @@ def test_checkable_statements_about_this_code_rank_first() -> None:
     assert priority(history, names) == 2  # history counts against it, the name for it
 
 
+def test_instructions_hedges_and_the_readers_situation_count_against_a_statement() -> None:
+    names = _names()
+    fact = _s("``make_response`` only accepts a tuple.")
+    for text in (
+        "Debug your code and verify that ``make_response`` is used.",
+        "Be careful with ``make_response`` because it only accepts a tuple.",
+        "Possibly ``make_response`` only accepts a tuple.",
+        "You have called ``make_response``, but it only accepts a tuple.",
+        "If you are using ``make_response``, it only accepts a tuple.",
+    ):
+        assert priority(_s(text), names) == priority(fact, names) - 2, text
+
+
 def test_headings_naming_the_code_anchor_a_statement() -> None:
     names = CodeNames(None, files=["src/glowfin/generation/scorer.py"])
     under_file = _s("high: >= 0.75", context="Generation > scorer.py: Grounding scorer")
@@ -88,3 +101,11 @@ def test_the_sentence_a_statement_leans_on_anchors_it() -> None:
     alone = _s("It is set to 1000 by default.")
     leaning = _s("It is set to 1000 by default.", lead="``Flask.make_response`` limits parts.")
     assert priority(leaning, names) == priority(alone, names) + 2
+
+
+def test_a_sentence_repeated_in_several_places_is_asked_about_once() -> None:
+    names = _names()
+    repeated = "If ``Flask.run`` gets no port, it listens on 5000."
+    statements = [_s(repeated, doc="docs/a.rst", line=n) for n in (1, 9, 20)]
+    chosen = choose(statements, names, limit=10)
+    assert [(s.doc_file, s.line) for s in chosen] == [("docs/a.rst", 1)]

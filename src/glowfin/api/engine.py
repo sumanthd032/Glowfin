@@ -225,6 +225,10 @@ class LLMUnavailableError(RuntimeError):
     """Raised when the LLM backend can't be used. The message is already user-facing."""
 
 
+# "retryDelay": "75504s" in a provider's 429 details.
+_RETRY_DELAY_RE = re.compile(r"retry_?delay\W+(\d+)s", re.IGNORECASE)
+
+
 def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     """Map an LLM/backend exception to a user-facing ``(message, type)``.
 
@@ -250,8 +254,21 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
             "llm_model_unavailable",
         )
     if status_code == 429 or "rate limit" in text or "rate_limit" in text:
+        from glowfin.generation.llm.openai import is_daily_limit
+
+        if is_daily_limit(exc) or "per day" in text or "perday" in text:
+            # Waiting a minute won't help: say when it clears and what to do meanwhile.
+            delay = _RETRY_DELAY_RE.search(text)
+            hours = round(int(delay.group(1)) / 3600) if delay else 0
+            when = f"in about {hours} hours" if hours > 1 else "within a day"
+            return (
+                f"The model's daily limit on this provider is used up; it resets {when}. "
+                "Set another model (`llm_model` under [generation], or GLOWFIN_LLM_MODEL) to "
+                "go on now.",
+                "rate_limited",
+            )
         return (
-            "The language model is rate-limited right now. Please wait and try again.",
+            "The language model is rate-limited right now. Please wait a minute and try again.",
             "rate_limited",
         )
     return ("The language model is currently unavailable. Please try again.", "llm_error")

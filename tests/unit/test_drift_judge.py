@@ -72,6 +72,16 @@ async def test_incorrect_is_confirmed_by_a_second_call() -> None:
     assert "60 seconds" in llm.prompts[1][1]
 
 
+async def test_a_contradiction_resting_only_on_what_the_code_shown_lacks_is_dropped() -> None:
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(only_absent=True))  # type: ignore[arg-type]
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
+    assert judged.verdict == "unverifiable" and "doesn't show" in judged.reason
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(only_absent=False))  # type: ignore[arg-type]
+    (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
+    assert judged.verdict == "incorrect"
+
+
 async def test_a_confirmed_contradiction_must_quote_the_code() -> None:
     for reply in (
         _second_look(code_quote="timeout = 60"),  # not in the code shown
@@ -166,6 +176,37 @@ def test_a_reply_cut_short_keeps_the_verdicts_it_has() -> None:
     assert _json_list("no verdicts") == []
 
 
+def test_a_reply_broken_by_what_its_reasons_quote_is_read_verdict_by_verdict() -> None:
+    from glowfin.drift.judge import _json_list
+
+    raw = (
+        '[{"id": "S1", "verdict": "correct", "evidence": "[C1:4-5]", '
+        '"reason": "`{type}` takes `path` or `line`."},\n'
+        ' {"id": "S2", "verdict": "unverifiable", "evidence": "", '
+        '"reason": "Prints \\033[0m to reset."}]'
+    )
+    assert [(d["id"], d["verdict"]) for d in _json_list(raw)] == [
+        ("S1", "correct"),
+        ("S2", "unverifiable"),
+    ]
+    assert _json_list(raw)[0]["evidence"] == "[C1:4-5]"
+
+
+async def test_statements_a_reply_leaves_out_are_asked_once_more() -> None:
+    llm = ScriptedLLM(
+        [_verdict("correct", sid="S1")],  # S2 left out
+        [_verdict("correct", sid="S1")],  # asked again, alone
+    )
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    first, second = await judge.judge([_item(), _item("Retries are 2.", line=4)])
+    assert (first.verdict, second.verdict, second.skipped) == ("correct", "correct", False)
+    assert judge.calls == 2
+    assert (
+        "Retries are 2." in llm.prompts[1][1]
+        and "timeout" not in llm.prompts[1][1].split("Code")[0]
+    )
+
+
 async def test_a_contradiction_resting_on_a_comment_or_another_case_is_dropped() -> None:
     commented = ContextExcerpt(
         "config.py",
@@ -241,12 +282,65 @@ async def test_a_contradiction_citing_only_a_comment_is_dropped() -> None:
             "\treturn url.Values{}",
         ),
     )
-    llm = ScriptedLLM([_verdict("incorrect", "[C1:10-11]")])
+    # Citing a comment, the first pass may still be right: the second look must quote code.
+    quote = "formValues returns the parameters, except start and end"
+    llm = ScriptedLLM([_verdict("incorrect", "[C1:10-11]")], _second_look(code_quote=quote))
     judge = StatementJudge(llm)  # type: ignore[arg-type]
     item = Item(Statement("api.md", 3, "A cursor holds start and end."), [commented])
     (judged,) = await judge.judge([item])
     assert judged.verdict == "unverifiable" and "comment" in judged.reason
-    assert judge.calls == 1
+    assert judge.calls == 2
+
+
+async def test_a_contradiction_quoting_only_a_docstring_is_dropped() -> None:
+    # An excerpt cut out of a long function can start inside its docstring.
+    cut = ContextExcerpt(
+        "helpers.py",
+        66,
+        71,
+        "stream_with_context",
+        "function",
+        "python",
+        (
+            "    request context. This keeps :data:`.request` available, even though",
+            "    at the point the generator runs the request context will have ended.",
+            '    """',
+            "    if isinstance(generator_or_function, Iterator):",
+            "        return generator_or_function",
+            "    return wrap(generator_or_function)",
+        ),
+    )
+    quote = "This keeps :data:`.request` available"
+    llm = ScriptedLLM([_verdict("incorrect", "[C1:66-67]")], _second_look(code_quote=quote))
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    item = Item(Statement("streaming.rst", 67, "The request is not active."), [cut])
+    (judged,) = await judge.judge([item])
+    assert judged.verdict == "unverifiable" and "docstring" in judged.reason
+
+
+def test_documentation_lines() -> None:
+    from glowfin.drift.judge import documentation_lines
+
+    def doc(*lines: str) -> list[bool]:
+        return documentation_lines(lines)
+
+    assert doc("def f():", '    """Docs.', "    More.", '    """', "    return 1") == [
+        False,
+        True,
+        True,
+        True,
+        False,
+    ]
+    assert doc('    """One line."""', "    x = 1") == [True, False]
+    # Starting inside a docstring, closed after prose.
+    assert doc("    will have ended.", '    """', "    return 1") == [True, True, False]
+    assert doc('    will have ended."""', "    return 1") == [True, False]
+    # A string the code opens is code.
+    assert doc('    text = """', "    body", '    """', "    return text")[0] is False
+    # Block comments, also when started before the lines do.
+    assert doc("/**", " * Docs.", " */", "int x;") == [True, True, True, False]
+    assert doc("   more docs */", "int x;") == [True, False]
+    assert doc("// note", "#define X 1", "# note") == [True, False, True]
 
 
 async def test_a_second_look_with_broken_json_still_counts() -> None:

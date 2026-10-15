@@ -21,6 +21,7 @@ new rows, and rows not yet folded into the full-text index are still searched.
 
 from __future__ import annotations
 
+import itertools
 from dataclasses import asdict, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -247,10 +248,7 @@ class ChunkStore:
         if table is None or not literals:
             return []
         # LIKE narrows the scan (its `_` and `%` only widen it); containment is checked below.
-        match = " OR ".join(
-            f"body LIKE {_quote('%' + text.replace(chr(92), chr(92) * 2) + '%')}"
-            for text in literals
-        )
+        match = " OR ".join(_like(text) for text in literals)
         condition = f"({match}) AND ({where})" if where else match
         try:
             rows = table.search().where(condition).select([*_CHUNK_FIELDS]).limit(limit).to_list()
@@ -259,6 +257,42 @@ class ChunkStore:
             return []
         return [
             self._row_to_chunk(row) for row in rows if any(text in row["body"] for text in literals)
+        ]
+
+    def search_together(
+        self,
+        groups: list[tuple[str, ...]],
+        at_least: int,
+        limit: int = 20,
+        *,
+        where: str | None = None,
+    ) -> list[IndexChunk]:
+        """Chunks holding at least ``at_least`` of ``groups``, a group being held when the text
+        holds any of its texts exactly (``('"path"', "'path'")``: the string either way it is
+        quoted). Unranked, like :meth:`search_literals`."""
+        table = self._table()
+        groups = [g for g in groups if g]
+        if table is None or not groups or not 1 <= at_least <= len(groups):
+            return []
+
+        def holds(group: tuple[str, ...]) -> str:
+            return "(" + " OR ".join(_like(text) for text in group) + ")"
+
+        # Lance filters can't count matches, so "any `at_least` of them" is spelled out.
+        match = " OR ".join(
+            "(" + " AND ".join(holds(g) for g in combo) + ")"
+            for combo in itertools.combinations(groups, at_least)
+        )
+        condition = f"({match}) AND ({where})" if where else match
+        try:
+            rows = table.search().where(condition).select([*_CHUNK_FIELDS]).limit(limit).to_list()
+        except Exception as exc:  # a text the filter can't parse
+            logger.warning("Exact-text search failed (%s)", exc)
+            return []
+        return [
+            self._row_to_chunk(row)
+            for row in rows
+            if sum(any(text in row["body"] for text in g) for g in groups) >= at_least
         ]
 
     def get_by_ids(self, chunk_ids: list[str]) -> list[IndexChunk]:
@@ -354,6 +388,12 @@ class ChunkStore:
     @staticmethod
     def _row_to_chunk(row: dict[str, Any]) -> IndexChunk:
         return IndexChunk(**{name: row[name] for name in _CHUNK_FIELDS if name in row})
+
+
+def _like(text: str) -> str:
+    """A filter for bodies holding ``text`` (LIKE narrows the scan: its `_` and `%` only widen
+    it, so callers check containment)."""
+    return f"body LIKE {_quote('%' + text.replace(chr(92), chr(92) * 2) + '%')}"
 
 
 def _quote(value: str) -> str:

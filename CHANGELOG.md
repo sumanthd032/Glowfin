@@ -87,7 +87,12 @@ still read when the new names are absent.
   the web app stay dismissed in later runs (`POST /api/repos/{id}/drift/suppress`).
 - The drift report page streams progress, filters findings by check and file, and lets you
   dismiss and restore findings.
-- `[drift] max_llm_statements` caps the statements one drift run sends to the LLM.
+- `[drift] max_llm_statements` caps the statements one drift run asks the LLM about that no
+  earlier run settled. Each verdict is kept with the code lines it was judged on and reused
+  while they are unchanged, so repeated runs work through all of a large project's
+  documentation, and each report carries every verdict known so far.
+- An LLM error for a used-up daily quota says when it clears and how to switch models, instead
+  of "wait and try again".
 - Settings without editing files: `PUT /api/settings` saves the LLM backend, model, endpoint,
   daily budget, editor and API keys (keys go to `~/.glowfin/credentials.env`, readable only by
   you, and are never sent back); `GLOWFIN_CONFIG_DIR` moves these files.

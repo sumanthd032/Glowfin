@@ -98,7 +98,7 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 | Key | Default | Purpose |
 |---|---|---|
 | `ci_mode` | `false` | `glowfin drift` always behaves as with `--ci`: it exits non-zero when documentation is stale or contradicted (at `fail_on` confidence or above). |
-| `max_llm_statements` | `60` | Most statements the LLM check reads per run. Names, commands, files and documented values are always checked, without the LLM. Statements with numbers go first. |
+| `max_llm_statements` | `60` | Most statements the LLM check asks about per run that no earlier run settled. Names, commands, files and documented values are always checked, without the LLM. Statements the code is most likely to settle go first; verdicts are kept while the code they were judged on is unchanged, so each run checks the next ones. |
 | `min_confidence` | `"medium"` | The least certain findings a report lists: `high`, `medium` or `low`. Less certain ones are counted. |
 | `fail_on` | `"high"` | The least certain findings that fail `--ci`. `high` findings have hard evidence: the commit that removed a name, a default the code sets differently. |
 | `exclude` | `[]` | Documentation never checked (globs, such as `docs/legacy/**`). Read from the checked repository's own `.glowfin.toml`. |

@@ -514,18 +514,32 @@ app shows them within seconds.
   name defined here, reached through its own modules or types, not another project's), +2 when
   only the headings, the list item or the sentence it leans on do, +1 each for a value and a
   behaviour word (default, returns, raises, at most...), and against narration, advice and
-  version history. Those scoring at least 2 go, best first and spread over the doc files, up to
-  `[drift] max_llm_statements`. Statements the user asks about (`glowfin check`) skip the
-  scoring.
+  version history. Those scoring at least 2 go, best first and spread over the doc files, each
+  text once. Statements the user asks about (`glowfin check`) skip the scoring.
+- `memo.py` keeps each verdict with the code lines it was judged on (path, range, digest of the
+  lines, checked against the working tree). A later run reuses it while the statement, its
+  surroundings and those lines are unchanged, and `[drift] max_llm_statements` caps only the
+  statements no run settled (a verdict cached for the same evidence doesn't count either), so
+  repeated runs cover all of them.
 - A sentence that leans on the one before it ("It is set to 1000 by default.") carries it
   (`Statement.lead`), for the search, the definitions it names and the judge.
-- Evidence per statement: the definitions of the names it mentions, then the code the hybrid
-  retriever and reranker find most related (code only, secrets masked).
+- Evidence per statement (`evidence.py`): the definitions of the names it mentions (overloads in
+  one class are one place; a qualified name looks in its class, parameter types pick the
+  overload), the code holding its rare exact texts (anchors: names as code writes them, flags as
+  flag libraries declare them, a route's last segment, quoted messages; code lines ranked before
+  comments and docstrings), the code holding most of the values it lists as strings
+  (`ChunkStore.search_together`), then what the hybrid retriever and reranker find most related.
+  Code only (tests only for docs about tests), long chunks cut to the 40 lines around what the
+  statement names, about 900 tokens in all, secrets masked.
 - Several statements share a call. The model is asked whether each is *incorrect*, verdict
   first, with "unverifiable" allowed; an "incorrect" verdict must cite lines outside tests and
   is confirmed by a second, narrower call that reads the statement's whole paragraph, states both
   sides, quotes the code and says whether it runs in the statement's case. The quote must be in
-  the excerpts shown and not only a comment, the case must match and the two sides must differ.
+  the excerpts shown and not only comments or docstrings (`documentation_lines`, also for
+  excerpts that start inside one), the case must match, the code shown must rule the
+  statement out rather than merely not show it, and the two sides must differ. Replies
+  that aren't valid JSON are read verdict by verdict; statements a reply leaves out are asked
+  once more.
   Its findings are medium confidence at most.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.

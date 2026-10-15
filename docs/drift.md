@@ -157,8 +157,13 @@ What the first three checks can't settle goes to an LLM, set up for precision:
   spread over the documentation files, so one long guide doesn't take the whole run;
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;
-- each statement is shown with the definitions of the names it mentions and the code most related
-  to it, and several statements share one call. Under a heading that names one source file
+- each statement is shown with the definitions of the names it mentions (in the class it names,
+  `Gson.fromJson`, and the overload taking the types it gives, `fromJson(Reader, TypeToken)`),
+  the code holding the exact text it names (a flag as a flag library declares it, `"color"`;
+  a route's last segment, `"/series"`), the code holding most of the values it lists as strings
+  ("one of `path`, `line`, `column` or `match`": where the code decides what each means), and
+  the code most related to it, cut to the lines around what it names. Only code is shown: tests
+  only for documentation about tests. Several statements share one call. Under a heading that names one source file
   ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement come first,
   since a sentence like "returns the score" there means that file's function, a nested list
   item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict"),
@@ -168,12 +173,20 @@ What the first three checks can't settle goes to an LLM, set up for precision:
   test checks its own example, not the one in the docs). A second, narrower call then reads the
   statement within its whole paragraph, since a later sentence may limit it ("With this feature
   enabled, ... instead"), and has to say what the statement claims, quote the code that settles
-  it, say what that code does and whether it runs in the case the statement is about. A quote
-  that isn't in the code shown or is only a comment, code from another case, or two sides that
-  say the same thing drop the finding;
-- verdicts are asked for at temperature 0, so the same evidence gets the same verdict, and are
-  cached by statement, evidence and model, so an unchanged run makes no LLM calls,
-  and a run after edits only re-checks what the edits touched.
+  it, say what that code does, whether it runs in the case the statement is about, and whether
+  the code shown rules the statement out or merely doesn't show it (a router mounted without a
+  prefix may set its own). A quote that isn't in the code shown or is only a comment or docstring
+  (documentation too, and just as likely to be out of date), code from another case, a
+  contradiction resting only on what the code shown lacks, or two sides that say the same thing
+  drop the finding;
+- verdicts are asked for at temperature 0, so the same evidence gets the same verdict. A reply
+  that isn't valid JSON is read verdict by verdict, and statements it leaves out are asked once
+  more;
+- each verdict is kept with the code lines it was judged on. A later run reuses it at no cost
+  while the statement, its paragraph and those lines are unchanged, and spends its LLM budget on
+  statements no run has settled yet, so repeated runs cover all of them, and each report carries
+  every verdict known so far. An edit to a statement or to the code it was judged on makes it a
+  new question.
 
 A model's reading of prose is never hard evidence, so these findings are at most medium
 confidence.
@@ -555,11 +568,13 @@ Gemini 3.5 Flash-Lite:
 | `--no-llm` | 0 |
 | First full run | about 40,000 |
 | After editing a few files | 3,800 to 16,700 |
-| Unchanged | 0 |
+| Unchanged, once every statement has been checked | 0 |
 
-`[drift] max_llm_statements` (default 60) caps how many statements one run sends to the LLM.
-The statements this repository's code is most likely to settle go first (see
-[Statements](#statements)).
+`[drift] max_llm_statements` (default 60) caps how many statements one run asks the LLM about
+that no earlier run settled. The statements this repository's code is most likely to settle go
+first (see [Statements](#statements)); verdicts kept from earlier runs, and verdicts cached for
+the same evidence, don't count. On a large project, each run checks the next 60 until all are
+checked, and the report says how many are left; after that, a run only asks about what changed.
 `glowfin usage` shows the tokens spent per day and model.
 
 ## How well it works

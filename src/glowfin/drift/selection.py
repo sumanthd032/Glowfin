@@ -16,8 +16,9 @@ as "not found".
 * it names only other projects' code (-1);
 * it states a value (+1: a number other than a version or a year) or a behaviour (+1: default,
   returns, raises, required, only, at most, ...);
-* it narrates (-3: "Here is", "In the example above", a sentence ending in ":"), gives advice (-2:
-  "Use", "you can", "we recommend") or tells history (-1: "As of 2.0", "New in").
+* it narrates (-3: "Here is", "In the example above", a sentence ending in ":"), gives advice or
+  describes the reader's situation (-2: "Use", "Debug your code", "you can", "possibly", "If you
+  are using", "You have registered") or tells history (-1: "As of 2.0", "New in").
 
 :func:`choose` keeps statements scoring at least :data:`MIN_PRIORITY`, best first, spread over the
 documentation files (each file's best, then each file's second best, ...), up to the run's limit.
@@ -30,6 +31,7 @@ from collections import Counter
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
+from glowfin.drift.evidence import NON_CODE_KINDS
 from glowfin.drift.statements import Statement, code_spans
 
 if TYPE_CHECKING:
@@ -43,7 +45,6 @@ _GENERIC_FOLDERS = frozenset(
     "public website site bin include source sources java kotlin python resources".split()
 )
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]+")
-_NON_CODE_KINDS = frozenset({"section", "config", "target", "stage", "cell", "markdown cell"})
 _VERSION_RE = re.compile(r"\b(?:v?\d+\.\d+(?:\.\d+)*|(?:19|20)\d\d)\b")
 _NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
 _BEHAVIOUR_RE = re.compile(
@@ -62,10 +63,14 @@ _NARRATION_RE = re.compile(
     re.IGNORECASE,
 )
 _ADVICE_RE = re.compile(
-    r"^(?:use|keep|make sure|ensure|try|don't|do not|avoid|be sure|prefer|install|run|add|set|"
-    r"call|import|create|write|define|register|pass|put|change|replace|open|go to|click|check|"
-    r"read|look)\b|\byou (?:can|may|might|could|should|want|need|probably|likely)\b|"
-    r"\b(?:most likely|recommended|we recommend)\b",
+    r"^(?:use|keep|make sure|ensure|try|don't|do not|avoid|be (?:sure|careful|aware)|prefer|"
+    r"install|run|add|set|call|import|create|write|define|register|pass|put|change|replace|open|"
+    r"go to|click|check|read|look|debug|verify|configure|specify|refer to|consult|follow)\b|"
+    r"\byou (?:can|may|might|could|should|want|need|probably|likely)\b|"
+    r"\b(?:most likely|recommended|we recommend|possibly|perhaps|maybe)\b|"
+    # The reader's situation ("You have registered...", "If you are using..."): a symptom or a
+    # condition to check, not something the code does.
+    r"^(?:if |when )?(?:you|your)\b",
     re.IGNORECASE,
 )
 _HISTORY_RE = re.compile(
@@ -89,7 +94,7 @@ class CodeNames:
 
         defs = [] if table is None else table.defs
         self.names = {
-            d.name for d in defs if d.kind not in _NON_CODE_KINDS and not is_test_path(d.file)
+            d.name for d in defs if d.kind not in NON_CODE_KINDS and not is_test_path(d.file)
         }
         self._folded = {name.lower() for name in self.names}
         self.packages: frozenset[str] = frozenset(getattr(table, "_package_names", ()) or ())
@@ -188,7 +193,8 @@ def choose(
     score: Callable[[Statement, CodeNames], int] = priority,
 ) -> list[Statement]:
     """The statements to ask the LLM about: scoring at least :data:`MIN_PRIORITY`, best first,
-    spread over the documentation files, at most ``limit``."""
+    spread over the documentation files, each text once (a sentence repeated under several
+    endpoints is asked about where it scores best), at most ``limit``."""
     # A part of the repository named in more than 1 in 20 statements ("flask" in Flask's docs)
     # says nothing about any one of them.
     mentions: Counter[str] = Counter()
@@ -198,9 +204,16 @@ def choose(
     names.distinctive = {w for w in names.components if mentions[w] <= ceiling}
     scored = [(score(s, names), i, s) for i, s in enumerate(statements)]
     kept = sorted((x for x in scored if x[0] >= MIN_PRIORITY), key=lambda x: (-x[0], x[1]))
+    texts: set[str] = set()
+    unique = []
+    for value, i, s in kept:
+        text = " ".join(s.text.lower().split())
+        if text not in texts:
+            texts.add(text)
+            unique.append((value, i, s))
     seen: dict[str, int] = {}
     spread: list[tuple[int, int, int, Statement]] = []
-    for value, i, s in kept:
+    for value, i, s in unique:
         rank = seen.get(s.doc_file, 0)
         seen[s.doc_file] = rank + 1
         spread.append((-value, rank, i, s))
