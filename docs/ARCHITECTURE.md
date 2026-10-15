@@ -510,12 +510,23 @@ app shows them within seconds.
 
 ### judge.py: statements (LLM)
 - Candidates are concrete statements the first checks couldn't settle (numbers, names, quoted
-  strings), statements with numbers first, at most `[drift] max_llm_statements`.
+  strings). `selection.py` scores them with no LLM: +3 for naming this repository's code (a
+  name defined here, reached through its own modules or types, not another project's), +2 when
+  only the headings, the list item or the sentence it leans on do, +1 each for a value and a
+  behaviour word (default, returns, raises, at most...), and against narration, advice and
+  version history. Those scoring at least 2 go, best first and spread over the doc files, up to
+  `[drift] max_llm_statements`. Statements the user asks about (`glowfin check`) skip the
+  scoring.
+- A sentence that leans on the one before it ("It is set to 1000 by default.") carries it
+  (`Statement.lead`), for the search, the definitions it names and the judge.
 - Evidence per statement: the definitions of the names it mentions, then the code the hybrid
   retriever and reranker find most related (code only, secrets masked).
 - Several statements share a call. The model is asked whether each is *incorrect*, verdict
-  first, with "unverifiable" allowed; an "incorrect" verdict must cite lines and is confirmed by
-  a second, narrower call. Its findings are medium confidence at most.
+  first, with "unverifiable" allowed; an "incorrect" verdict must cite lines outside tests and
+  is confirmed by a second, narrower call that reads the statement's whole paragraph, states both
+  sides, quotes the code and says whether it runs in the statement's case. The quote must be in
+  the excerpts shown and not only a comment, the case must match and the two sides must differ.
+  Its findings are medium confidence at most.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.
 

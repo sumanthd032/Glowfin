@@ -41,6 +41,13 @@ def supports_reasoning_effort(model: str) -> bool:
     return name.startswith(("gpt-oss", "o1", "o3", "o4", "gpt-5", "gemini-"))
 
 
+def takes_temperature(model: str) -> bool:
+    """Whether ``model`` accepts a temperature (OpenAI's reasoning models only take their
+    default)."""
+    name = model.lower().rsplit("/", 1)[-1]
+    return not name.startswith(("o1", "o3", "o4", "gpt-5"))
+
+
 def is_daily_limit(exc: Exception) -> bool:
     """Whether ``exc`` is a rate-limit error for a daily (not per-minute) quota."""
     return getattr(exc, "status_code", None) == 429 and bool(_DAILY_LIMIT_RE.search(str(exc)))
@@ -100,6 +107,8 @@ class OpenAIClient(BaseLLMClient):
             request["max_completion_tokens"] = self.max_tokens
         if self.stream_usage:
             request["stream_options"] = {"include_usage": True}
+        if self.temperature is not None and takes_temperature(self.model):
+            request["temperature"] = self.temperature
         if extra:
             request["extra_body"] = extra
         return request
@@ -108,10 +117,16 @@ class OpenAIClient(BaseLLMClient):
         try:
             return await self._client.chat.completions.create(**self._request(messages, system))
         except openai.BadRequestError as exc:
-            if not (self.stream_usage and "stream_options" in str(exc)):
+            if self.stream_usage and "stream_options" in str(exc):
+                logger.info(
+                    "%s doesn't report token usage in streams; continuing without", self.model
+                )
+                self.stream_usage = False
+            elif self.temperature is not None and "temperature" in str(exc):
+                logger.info("%s doesn't take a temperature; using its default", self.model)
+                self.temperature = None
+            else:
                 raise
-            logger.info("%s doesn't report token usage in streams; continuing without", self.model)
-            self.stream_usage = False
             return await self._client.chat.completions.create(**self._request(messages, system))
 
     async def stream(

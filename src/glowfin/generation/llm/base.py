@@ -65,6 +65,10 @@ class BaseLLMClient(ABC):
         # doing narrow, high-volume work (drift detection) set "low" to save tokens; backends
         # whose models don't take the hint ignore it.
         self.effort: str | None = None
+        # Sampling temperature for callers that want the same answer to the same question
+        # (drift verdicts: 0). None keeps the provider's default; a backend whose model rejects
+        # the setting drops it.
+        self.temperature: float | None = None
         # Tokens spent by this client so far (all calls), and by its most recent call.
         self.usage = Usage()
         self.last_usage = Usage()

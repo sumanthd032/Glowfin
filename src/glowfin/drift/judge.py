@@ -10,7 +10,14 @@ worthless:
 * several statements are judged in one call against the code most related to them (excerpts
   labelled ``C1``, ``C2``; statements ``S1``, ``S2``), which cuts calls several-fold;
 * every "incorrect" verdict must cite the lines that show it, and is then confirmed by a second,
-  narrower call before it is reported;
+  narrower call that has to say what the statement claims, quote the code that settles it and say
+  what that code does. The quote must be in the code shown (an invented line drops the finding),
+  and a confirmation whose two sides say the same thing is dropped too;
+* a statement that leans on the sentence before it ("It is set to 1000 by default.") is shown
+  with that sentence, and the second look sees its whole paragraph, since a later sentence may
+  limit it ("With this feature enabled, ... instead");
+* a contradiction that only test code or only a comment shows is dropped: a test checks its own
+  example, not the one in the docs, and a comment is documentation too;
 * verdicts are cached by statement, context, evidence text and model, so an unchanged
   re-run makes no calls and a run after edits only re-checks what the edits touched.
 """
@@ -24,6 +31,7 @@ from typing import TYPE_CHECKING, Any
 
 from glowfin.generation.citations import label
 from glowfin.generation.prompt import format_excerpt
+from glowfin.retrieval.router import is_test_path
 from glowfin.utils.cache import DiskCache
 from glowfin.utils.logger import get_logger
 
@@ -34,7 +42,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 3
+JUDGE_VERSION = 4
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -56,11 +64,23 @@ Reply with a JSON array only, one object per statement, verdict first:
 
 _CONFIRM_SYSTEM = """\
 A documentation statement was flagged as wrong about the code. Check it carefully and \
-independently. Answer "wrong": true only if the code clearly says something different from the \
-statement, so that a reader following the documentation would do or expect something the \
-code doesn't. If the code agrees, doesn't settle it, or the difference is only loose wording \
-(say "about a minute" for a 60-second timeout), answer false.
-Reply with JSON only: {"wrong": true | false, "reason": "one short sentence"}"""
+independently, in this order:
+1. "doc_says": what the statement claims and when it holds (by default, with an option or \
+feature on, for some input), in a few words. Read it within its paragraph, if one is given: \
+the sentences around it may say what it refers to or when it holds.
+2. "code_quote": the exact code that settles it, copied character for character (one line or a \
+short part of one), or "" if the code doesn't settle it. Quote code that runs, not a comment: \
+comments are documentation too and can be just as out of date.
+3. "code_does": what that code does and when it runs, in a few words.
+4. "same_case": true if that code runs in the case the statement is about, false if only in \
+another. Code that runs only when an option or feature is on says nothing about the default, \
+and the other way round.
+5. "wrong": true only if "same_case" is true and "doc_says" and "code_does" differ so that a \
+reader following the documentation would do or expect something the code doesn't. If they \
+agree, the code doesn't settle it, or the difference is only loose wording (say "about a \
+minute" for a 60-second timeout), false.
+Reply with JSON only: {"doc_says": "...", "code_quote": "...", "code_does": "...", \
+"same_case": true | false, "wrong": true | false, "reason": "one short sentence"}"""
 
 
 @dataclass
@@ -87,15 +107,18 @@ class Item:
         evidence = "\n".join(sorted(f"{e.file_path}\n{e.text}" for e in self.excerpts))
         s = self.statement
         parent = f"\n{s.parent}" if s.parent else ""
+        around = f"\n{s.lead}\n{s.paragraph}" if s.lead or s.paragraph else ""
         return DiskCache.make_key(
-            f"{JUDGE_VERSION}\n{s.doc_file}\n{s.context}{parent}\n{s.text}\n{evidence}"
+            f"{JUDGE_VERSION}\n{s.doc_file}\n{s.context}{parent}{around}\n{s.text}\n{evidence}"
         )
 
 
 def _where(s: Statement) -> str:
-    """Where a statement stands: its headings and, for a nested list item, the item above."""
+    """Where a statement stands: its headings, the list item above a nested item, and the
+    sentence it follows when it leans on it."""
     where = f", under {s.context!r}" if s.context else ""
-    return where + (f", in the list item {s.parent!r}" if s.parent else "")
+    where += f", in the list item {s.parent!r}" if s.parent else ""
+    return where + (f", following {s.lead!r}" if s.lead else "")
 
 
 class StatementJudge:
@@ -196,6 +219,12 @@ class StatementJudge:
             if judged.verdict == "incorrect":
                 if span is None:
                     judged.verdict, judged.reason = "unverifiable", "No evidence lines were cited."
+                elif is_test_path(span[0]):
+                    judged.verdict = "unverifiable"
+                    judged.reason = "Only test code was cited: a test checks its own example."
+                elif _only_comments(_cited_lines(span, excerpts)):
+                    judged.verdict = "unverifiable"
+                    judged.reason = "Only a comment was cited: comments are documentation too."
                 else:
                     judged = await self._confirm(judged, excerpts)
             out.append((index, judged))
@@ -205,17 +234,27 @@ class StatementJudge:
         """Second, narrow look at a statement the first pass called incorrect."""
         shown = [e for e in excerpts if e.file_path == judged.file] or excerpts[:1]
         s = judged.statement
+        paragraph = f"Its paragraph: {_window(s.paragraph, s.text)}\n\n" if s.paragraph else ""
         user = (
-            f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n"
+            f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n{paragraph}"
             "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in shown[:3])
         )
         self.calls += 1
         raw = await self.llm.complete([{"role": "user", "content": user}], _CONFIRM_SYSTEM)
-        data = _json_object(raw)
-        if data is not None and data.get("wrong") is True:
+        data = _fields(raw)
+        quote = _quote_of(data)
+        if data.get("wrong") is not True or data.get("same_case") is False:
+            reason = "Not confirmed on a second look."
+        elif (lines := _quoted_lines(quote, shown[:3])) is None:
+            reason = "Not confirmed: the second look did not quote the code shown."
+        elif _only_comments(lines):
+            reason = "Not confirmed: the second look quoted a comment, not code."
+        elif _same(str(data.get("doc_says") or ""), str(data.get("code_does") or "")):
+            reason = "Not confirmed: the second look found the code saying the same thing."
+        else:
             return judged
         judged.verdict = "unverifiable"
-        judged.reason = "Not confirmed on a second look."
+        judged.reason = reason
         return judged
 
 
@@ -273,6 +312,97 @@ def _evidence(text: str, excerpts: list[ContextExcerpt]) -> tuple[str, int, int]
     return None
 
 
+_LINE_NUMBER_RE = re.compile(r"^\s*\d+\s*\|", re.MULTILINE)  # "41 | " as excerpts are shown
+_SQUASH_RE = re.compile(r"[\s`'\"]+")
+# Comment lines: `//`, `/*`, ` * `, `# ` (not `#define` or `#[derive]`), `-- `, `<!--`, `;;`.
+_COMMENT_LINE_RE = re.compile(r"^\s*(?://|/\*|\*(?:\s|/|$)|#(?:\s|!|#|$)|--\s|<!--|;;)")
+_COMMENT_MARK_RE = re.compile(r"^\s*(?://+|/\*+|\*+(?=\s|/|$)|#+(?=\s|!|$)|--(?=\s)|<!--|;;)")
+_WORDS_RE = re.compile(r"[a-z0-9.]+")
+
+
+_PARAGRAPH_CHARS = 1200
+
+
+def _window(paragraph: str, sentence: str) -> str:
+    """The paragraph, or the part of a long one around ``sentence``."""
+    if len(paragraph) <= _PARAGRAPH_CHARS:
+        return paragraph
+    at = max(paragraph.find(sentence), 0)
+    start = max(0, at - _PARAGRAPH_CHARS // 3)
+    end = start + _PARAGRAPH_CHARS
+    return f"{'...' if start else ''}{paragraph[start:end]}{'...' if end < len(paragraph) else ''}"
+
+
+def _squash(text: str) -> str:
+    """Text without spacing, case, backticks or quote marks, which a quote may get wrong."""
+    return _SQUASH_RE.sub("", text).lower()
+
+
+def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[str] | None:
+    """The lines of the excerpts that ``quote`` comes from, or None if it isn't in them. The
+    quote may keep the line numbers the excerpts were shown with, differ in spacing or case, and
+    use ``...`` for left-out text."""
+    quote = _LINE_NUMBER_RE.sub("", quote)
+    # Comment markers at line starts don't count, so a quote over two comment lines matches
+    # with or without them.
+    quote = "\n".join(_COMMENT_MARK_RE.sub("", line) for line in quote.splitlines())
+    parts = [_squash(p) for p in re.split(r"\.\.\.|\u2026", quote)]
+    parts = [p for p in parts if p]
+    if sum(len(p) for p in parts) < 3:
+        return None
+    lines = [line for e in excerpts for line in e.lines]
+    code = ""
+    owner: list[int] = []  # the line each character of `code` comes from
+    for number, line in enumerate(lines):
+        squashed = _squash(_COMMENT_MARK_RE.sub("", line))
+        code += squashed
+        owner += [number] * len(squashed)
+    found: set[int] = set()
+    for part in parts:
+        at = code.find(part)
+        if at < 0:
+            return None
+        found.update(owner[at : at + len(part)])
+    return [lines[n] for n in sorted(found)]
+
+
+_CONFIRM_KEYS = frozenset({"doc_says", "code_does", "same_case", "wrong", "reason"})
+
+
+def _quote_of(data: dict[str, Any]) -> str:
+    """The second look's quote of the code: ``code_quote``, or a text field the model named
+    differently (``code_code``, ``quote``)."""
+    quote = data.get("code_quote")
+    if not quote:
+        others = (v for k, v in data.items() if k not in _CONFIRM_KEYS and isinstance(v, str))
+        quote = next((v for v in others if v.strip()), "")
+    return str(quote or "")
+
+
+def _cited_lines(span: tuple[str, int, int], excerpts: list[ContextExcerpt]) -> list[str]:
+    file, start, end = span
+    for e in excerpts:
+        if e.file_path == file and e.start_line <= start and end <= e.end_line:
+            return list(e.lines[start - e.start_line : end - e.start_line + 1])
+    return []
+
+
+def _only_comments(lines: list[str]) -> bool:
+    """Whether the non-blank ``lines`` are all comments."""
+    written = [line for line in lines if line.strip()]
+    return bool(written) and all(_COMMENT_LINE_RE.match(line) for line in written)
+
+
+def _same(doc_says: str, code_does: str) -> bool:
+    """The second look's own two sides say the same thing, so its "wrong" contradicts itself."""
+
+    def words(text: str) -> list[str]:
+        return [w for w in (w.strip(".") for w in _WORDS_RE.findall(text.lower())) if w]
+
+    doc = words(doc_says)
+    return bool(doc) and doc == words(code_does)
+
+
 def _json_list(raw: str) -> list[dict[str, Any]]:
     start = raw.find("[")
     if start < 0:
@@ -292,6 +422,26 @@ def _json_list(raw: str) -> list[dict[str, Any]]:
                 continue
         logger.warning("Could not parse every drift verdict; kept %d", len(data))
     return [d for d in data if isinstance(d, dict)]
+
+
+_FIELD_RE = re.compile(r'"(\w+)"\s*:\s*(.*?)\s*(?=,\s*"\w+"\s*:|$)', re.DOTALL)
+
+
+def _fields(raw: str) -> dict[str, Any]:
+    """A reply's JSON object, also when a value broke it with unescaped quotes
+    (``"code_quote": "STATIC_DIR = root / "static""``)."""
+    data = _json_object(raw)
+    if data is not None or "{" not in raw:
+        return data or {}
+    body = raw[raw.find("{") + 1 : raw.rfind("}")].strip()
+    fields: dict[str, Any] = {}
+    for match in _FIELD_RE.finditer(body):
+        key, value = match.group(1), match.group(2).strip()
+        if value in ("true", "false"):
+            fields[key] = value == "true"
+        elif len(value) >= 2 and value[0] == value[-1] == '"':
+            fields[key] = value[1:-1].replace('\\"', '"')
+    return fields
 
 
 def _json_object(raw: str) -> dict[str, Any] | None:

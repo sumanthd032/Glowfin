@@ -771,9 +771,11 @@ def redacts_secrets(state: AppState) -> bool:
 
 def _drift_llm(state: AppState) -> BaseLLMClient:
     """An LLM client for drift: many narrow verdict calls, so low reasoning effort keeps a full
-    run within free-tier daily token limits."""
+    run within free-tier daily token limits, and temperature 0 gives the same verdict for the
+    same evidence, so findings don't come and go between runs."""
     llm = state.llm_factory()
     llm.effort = "low"
+    llm.temperature = 0.0
     return llm
 
 

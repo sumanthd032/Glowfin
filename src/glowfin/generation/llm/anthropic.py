@@ -37,6 +37,8 @@ class AnthropicClient(BaseLLMClient):
         }
         if system is not None:
             kwargs["system"] = system
+        if self.temperature is not None:
+            kwargs["temperature"] = self.temperature
         async with self._client.messages.stream(**kwargs) as stream:
             async for text in stream.text_stream:
                 yield text

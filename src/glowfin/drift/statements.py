@@ -36,6 +36,15 @@ _CODE_SPAN_RE = re.compile(r"``(.+?)``|`([^`\n]+)`")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\"])")
 _IGNORE = "glowfin-ignore"
 _PARENT_CHARS = 200
+# A sentence that leans on the one before it ("It is set to 1000 by default.", "Combined with
+# the default ..., this means ...") means little alone; it carries that sentence with it.
+_LEANS_RE = re.compile(
+    r"^(?:it|its|this|that|these|those|they|their|them|such|so|thus|hence|therefore|"
+    r"otherwise|both|combined with|together with|in (?:that|this|which|either) case|"
+    r"as a result|in turn|the same)\b",
+    re.IGNORECASE,
+)
+_LEAD_CHARS = 400
 _GENERATED_MARK_RE = re.compile(
     r"<!--\s*(begin|start|end|stop)\b[^>]*\b(?:auto-?)?generated\b|"
     r"<!--\s*(?:auto-?)?generated\b[^>]*\b(begin|start|end|stop)\b",
@@ -139,6 +148,12 @@ class Statement:
     # The list item a nested item belongs to: "high: >= 0.75" means little without the
     # "Returns {score, verdict}" above it.
     parent: str = field(default="", compare=False)
+    # The sentences before it in its paragraph, when it leans on them ("It is set to 1000 by
+    # default." after the sentence naming the option).
+    lead: str = field(default="", compare=False)
+    # The whole paragraph, when it has other sentences: a later one may limit this one ("With
+    # this feature enabled, ... instead"). Shared by the paragraph's sentences.
+    paragraph: str = field(default="", compare=False, repr=False)
 
     @property
     def in_code_block(self) -> bool:
@@ -392,16 +407,38 @@ def _sentences(
     starts: list[tuple[int, int]] = []  # (character offset, line number)
     for number, line in paragraph:
         starts.append((len(text), number))
+        if line.endswith("\\") and not line.endswith("\\\\"):
+            line = line[:-1]  # a Markdown hard line break, not part of the sentence
         text += line + " "
     out: list[Statement] = []
     offset = 0
-    for piece in _SENTENCE_END_RE.split(text.strip()):
+    pieces = _SENTENCE_END_RE.split(text.strip())
+    whole = text.strip() if len(pieces) > 1 else ""
+    for piece in pieces:
         sentence = piece.strip()
         if not sentence:
             continue
         begin = text.find(sentence, offset)
         first = next((n for off, n in reversed(starts) if off <= begin), paragraph[0][0])
-        out.append(Statement(doc_file, first, sentence, where, code_spans(piece), parent=parent))
+        lead = ""
+        if out and _LEANS_RE.match(sentence):
+            before = out[-1]
+            # The sentence before, with what that one leans on, up to _LEAD_CHARS.
+            lead = f"{before.lead} {before.text}".strip() if before.lead else before.text
+            if len(lead) > _LEAD_CHARS:
+                lead = before.text
+        out.append(
+            Statement(
+                doc_file,
+                first,
+                sentence,
+                where,
+                code_spans(piece),
+                parent=parent,
+                lead=lead,
+                paragraph=whole,
+            )
+        )
         offset = begin + len(sentence)
     return out
 

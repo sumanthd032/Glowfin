@@ -181,3 +181,44 @@ A paragraph after the list.
     assert parents["Loads the model"] == ""
     assert parents["Its first part"] == "Step one"
     assert parents["A paragraph after the list."] == ""
+
+
+def test_a_sentence_leaning_on_the_one_before_carries_it() -> None:
+    doc = """# Limits
+
+-   `MAX_FORM_PARTS` controls how many fields can be parsed. It is set to 1000 by default.
+    Combined with the default `max_form_memory_size`, this means that a form
+    will occupy at most 500MB of memory.
+
+The timeout is 30 seconds. Retries are not limited.
+"""
+    leads = {s.text: s.lead for s in read_statements("a.md", doc)}
+    first = "`MAX_FORM_PARTS` controls how many fields can be parsed."
+    assert leads[first] == ""
+    assert leads["It is set to 1000 by default."] == first
+    # It leans on a sentence that leans too: both come with it.
+    combined = next(t for t in leads if t.startswith("Combined"))
+    assert leads[combined] == f"{first} It is set to 1000 by default."
+    assert leads["Retries are not limited."] == ""  # stands on its own
+
+
+def test_sentences_know_their_paragraph() -> None:
+    doc = """By default, every endpoint queries all data. This can cause high load.
+With the feature enabled, they apply a default range instead.
+
+A paragraph of one sentence.
+"""
+    statements = {s.text: s for s in read_statements("a.md", doc)}
+    paragraph = statements["This can cause high load."].paragraph
+    assert paragraph.startswith("By default") and paragraph.endswith("a default range instead.")
+    assert statements["By default, every endpoint queries all data."].paragraph == paragraph
+    assert statements["A paragraph of one sentence."].paragraph == ""
+
+
+def test_a_markdown_hard_line_break_ends_a_sentence() -> None:
+    doc = "It refers to the missing third value (so `[2]`).\\\nThe proper fix is to correct the data.\n"
+    texts = [s.text for s in read_statements("a.md", doc)]
+    assert texts == [
+        "It refers to the missing third value (so `[2]`).",
+        "The proper fix is to correct the data.",
+    ]

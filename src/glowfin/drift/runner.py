@@ -39,7 +39,8 @@ from glowfin.drift.judge import Item, StatementJudge
 from glowfin.drift.links import BrokenLink, check_links
 from glowfin.drift.project import Project
 from glowfin.drift.references import check_references
-from glowfin.drift.statements import Statement, read_statements
+from glowfin.drift.selection import CodeNames, choose
+from glowfin.drift.statements import Statement, code_spans, read_statements
 from glowfin.drift.values import (
     ValueIndex,
     ValueVerdict,
@@ -335,10 +336,12 @@ async def check_statements(
         on_findings(DriftRun(list(findings), statements=len(statements), notes=list(notes)))
     wanted = llm_filter or needs_llm
     candidates = [s for s in current if (s.doc_file, s.line) not in decided and wanted(s)]
-    candidates.sort(key=lambda s: not _DIGIT_RE.search(s.text))  # values and limits first
-    candidates = candidates[:max_llm_statements]
-    report("claims", 0, len(candidates))
     symbols = state.symbol_table(repo.id)
+    if llm_filter is None:  # documentation: the statements this code can settle, best first
+        candidates = choose(candidates, CodeNames(symbols), max_llm_statements)
+    else:  # statements the user asked about
+        candidates = candidates[:max_llm_statements]
+    report("claims", 0, len(candidates))
     items: list[Item] = []
     for i, statement in enumerate(candidates, start=1):
         excerpts = await _evidence(state, repo, statement, symbols)
@@ -449,7 +452,9 @@ async def _evidence(
 ) -> list[ContextExcerpt]:
     """The code a statement is about: definitions of the names it mentions, then what search
     and the reranker find most related (code only: docs can't be their own evidence)."""
-    query = ": ".join(t for t in (statement.context, statement.parent, statement.text) if t)
+    query = ": ".join(
+        t for t in (statement.context, statement.parent, statement.lead, statement.text) if t
+    )
     retriever = state.build_retriever(repo.id)
     candidates = await retriever.retrieve(query, top_k=20, code_only=True)
     chunks = []
@@ -464,9 +469,11 @@ async def _evidence(
             )
             chunks += [c for c, _ in scored]
     if symbols is not None:
+        # "It is set to 1000 by default." names nothing: the sentence it follows does.
+        spans = statement.code_spans or code_spans(statement.lead)
         ids = [
             d.chunk_id
-            for span in statement.code_spans
+            for span in spans
             for d in symbols.lookup(span.removesuffix("()").rsplit(".", 1)[-1])[:1]
             if d.chunk_id
         ]

@@ -53,16 +53,61 @@ async def test_correct_verdict_with_cited_lines() -> None:
     assert "    timeout = 30" in user
 
 
+def _second_look(wrong: bool = True, **changes: str) -> dict[str, object]:
+    reply: dict[str, object] = {
+        "doc_says": "timeout 60 seconds",
+        "code_quote": "timeout = 30",
+        "code_does": "timeout 30",
+        "wrong": wrong,
+        "reason": "It is 30.",
+    }
+    return {**reply, **changes}
+
+
 async def test_incorrect_is_confirmed_by_a_second_call() -> None:
-    llm = ScriptedLLM([_verdict("incorrect")], {"wrong": True, "reason": "It is 30."})
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look())
     judge = StatementJudge(llm)  # type: ignore[arg-type]
     (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
     assert judged.verdict == "incorrect" and judge.calls == 2
     assert "60 seconds" in llm.prompts[1][1]
 
 
+async def test_a_confirmed_contradiction_must_quote_the_code() -> None:
+    for reply in (
+        _second_look(code_quote="timeout = 60"),  # not in the code shown
+        _second_look(code_quote=""),
+        {"wrong": True, "reason": "It is 30."},  # no quote at all
+    ):
+        llm = ScriptedLLM([_verdict("incorrect")], reply)
+        (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
+        assert judged.verdict == "unverifiable", reply
+    # Quoted as shown in the prompt, with its line number, or with other spacing: still found.
+    for quote in ("5 |     timeout = 30", "`timeout=30`", "TIMEOUT = 30"):
+        llm = ScriptedLLM([_verdict("incorrect")], _second_look(code_quote=quote))
+        (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
+        assert judged.verdict == "incorrect", quote
+
+
+async def test_a_contradiction_whose_two_sides_agree_is_dropped() -> None:
+    reply = _second_look(doc_says="timeout is 30 seconds", code_does="Timeout is 30 seconds.")
+    llm = ScriptedLLM([_verdict("incorrect")], reply)
+    (judged,) = await StatementJudge(llm).judge([_item()])  # type: ignore[arg-type]
+    assert judged.verdict == "unverifiable"
+
+
+async def test_the_sentence_a_statement_leans_on_is_shown() -> None:
+    lead = "The `Settings.timeout` option limits a request."
+    statement = Statement("README.md", 3, "It defaults to 60 seconds.", "Settings", lead=lead)
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look())
+    await StatementJudge(llm).judge([Item(statement, [EXCERPT])])  # type: ignore[arg-type]
+    assert all(lead in user for _, user in llm.prompts)
+    # It is part of the question: the same sentence after another one is judged afresh.
+    other = Item(Statement("README.md", 3, "It defaults to 60 seconds.", "Settings"), [EXCERPT])
+    assert other.key != Item(statement, [EXCERPT]).key
+
+
 async def test_unconfirmed_incorrect_becomes_unverifiable() -> None:
-    llm = ScriptedLLM([_verdict("incorrect")], '{"wrong": false, "reason": "Agrees."}')
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(wrong=False))
     (judged,) = await StatementJudge(llm).judge([_item()])  # type: ignore[arg-type]
     assert judged.verdict == "unverifiable"
     assert judged.reason == "Not confirmed on a second look."
@@ -119,3 +164,120 @@ def test_a_reply_cut_short_keeps_the_verdicts_it_has() -> None:
     broken = '[{"id": "S1", "verdict": "correct"}, {"id": "S2", "reason": "says "x""}]'
     assert [d["id"] for d in _json_list(broken)] == ["S1"]
     assert _json_list("no verdicts") == []
+
+
+async def test_a_contradiction_resting_on_a_comment_or_another_case_is_dropped() -> None:
+    commented = ContextExcerpt(
+        "config.py",
+        4,
+        7,
+        "Settings",
+        "class",
+        "python",
+        (
+            "class Settings:",
+            "    # The timeout is 60 seconds",
+            "    # unless retries are off.",
+            "    timeout = 30",
+        ),
+    )
+    item = Item(Statement("README.md", 3, "The timeout is 30 seconds.", "Settings"), [commented])
+    # Comments are documentation too: one on one line, over two lines, or with its marker.
+    for quote in (
+        "The timeout is 60 seconds",
+        "is 60 seconds unless retries",
+        "# The timeout is 60",
+    ):
+        reply = _second_look(code_quote=quote, doc_says="timeout 30", code_does="timeout 60")
+        llm = ScriptedLLM([_verdict("incorrect", "[C1:5-6]")], reply)
+        (judged,) = await StatementJudge(llm).judge([item])  # type: ignore[arg-type]
+        assert judged.verdict == "unverifiable" and "comment" in judged.reason, quote
+    # Code that runs in another case (an option, a feature switched on) says nothing here.
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(same_case=False))  # type: ignore[arg-type]
+    (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
+    assert judged.verdict == "unverifiable"
+
+
+async def test_a_contradiction_only_tests_show_is_dropped() -> None:
+    in_tests = ContextExcerpt(
+        "tests/test_config.py",
+        4,
+        5,
+        "test_timeout",
+        "function",
+        "python",
+        ("def test_timeout():", "    assert Settings(timeout=60).timeout == 60"),
+    )
+    llm = ScriptedLLM([_verdict("incorrect")])
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    item = Item(Statement("README.md", 3, "The timeout is 30 seconds."), [in_tests])
+    (judged,) = await judge.judge([item])
+    assert judged.verdict == "unverifiable" and judge.calls == 1  # no second look needed
+
+
+async def test_the_second_look_reads_the_whole_paragraph() -> None:
+    paragraph = "By default the timeout is 60 seconds. With `fast` on, it is 30 seconds instead."
+    statement = Statement(
+        "README.md", 3, "By default the timeout is 60 seconds.", "Settings", paragraph=paragraph
+    )
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(wrong=False))
+    await StatementJudge(llm).judge([Item(statement, [EXCERPT])])  # type: ignore[arg-type]
+    assert f"Its paragraph: {paragraph}" in llm.prompts[1][1]
+    assert "Its paragraph" not in llm.prompts[0][1]  # the first pass doesn't pay for it
+
+
+async def test_a_contradiction_citing_only_a_comment_is_dropped() -> None:
+    commented = ContextExcerpt(
+        "cursor.go",
+        10,
+        13,
+        "formValues",
+        "method",
+        "go",
+        (
+            "// formValues returns the parameters, except start and end,",
+            "// which the caller sets.",
+            "func (c *cursor) formValues() url.Values {",
+            "\treturn url.Values{}",
+        ),
+    )
+    llm = ScriptedLLM([_verdict("incorrect", "[C1:10-11]")])
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    item = Item(Statement("api.md", 3, "A cursor holds start and end."), [commented])
+    (judged,) = await judge.judge([item])
+    assert judged.verdict == "unverifiable" and "comment" in judged.reason
+    assert judge.calls == 1
+
+
+async def test_a_second_look_with_broken_json_still_counts() -> None:
+    code = ContextExcerpt(
+        "server.py",
+        1,
+        2,
+        "",
+        "module",
+        "python",
+        ('"""Served from ``src/app/static/``."""', 'STATIC = root / "static"'),
+    )
+    item = Item(Statement("README.md", 3, "It serves dist/."), [code])
+    # Unescaped quotes inside a value break the JSON; the fields are still read.
+    broken = (
+        '```json\n{"doc_says": "serves dist/", "code_quote": "STATIC = root / "static"", '
+        '"code_does": "serves static/", "same_case": true, "wrong": true, "reason": "No."}\n```'
+    )
+    llm = ScriptedLLM([_verdict("incorrect", "[C1:2-2]")], broken)
+    (judged,) = await StatementJudge(llm).judge([item])  # type: ignore[arg-type]
+    assert judged.verdict == "incorrect"
+    # A quote that drops the code's backticks or quote marks still matches.
+    reply = _second_look(code_quote="root / static", doc_says="dist", code_does="static")
+    llm = ScriptedLLM([_verdict("incorrect", "[C1:2-2]")], reply)
+    (judged,) = await StatementJudge(llm).judge([item])  # type: ignore[arg-type]
+    assert judged.verdict == "incorrect"
+
+
+async def test_a_quote_under_a_misspelled_key_still_counts() -> None:
+    reply = _second_look()
+    reply["code_code"] = reply.pop("code_quote")
+    llm = ScriptedLLM([_verdict("incorrect")], reply)
+    (judged,) = await StatementJudge(llm).judge([_item("The timeout is 60 seconds.")])  # type: ignore[arg-type]
+    assert judged.verdict == "incorrect"

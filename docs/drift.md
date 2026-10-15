@@ -148,16 +148,31 @@ something Glowfin doesn't read (a theme, a shortcode), so a person should look.
 
 What the first three checks can't settle goes to an LLM, set up for precision:
 
+- a run asks about the statements this repository's code can settle, best first, without spending
+  tokens to choose them: statements naming this repository's functions, classes or modules (not
+  another project's, such as a web server's options or a framework's methods), or sitting under a
+  heading or list item that does, then statements stating a value or a behaviour (a default, a
+  limit, what something returns or raises). Narration ("Here is an example:"), advice ("Use `x`
+  instead") and version history ("New in 2.0") count against a statement, and the picks are
+  spread over the documentation files, so one long guide doesn't take the whole run;
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;
 - each statement is shown with the definitions of the names it mentions and the code most related
   to it, and several statements share one call. Under a heading that names one source file
   ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement come first,
-  since a sentence like "returns the score" there means that file's function, and a nested list
-  item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict");
-- an "incorrect" verdict must cite the lines that show it, and a second, narrower call confirms
-  it before it is reported;
-- verdicts are cached by statement, evidence and model, so an unchanged run makes no LLM calls,
+  since a sentence like "returns the score" there means that file's function, a nested list
+  item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict"),
+  and a sentence that leans on the one before it ("It is set to 1000 by default.") is read with
+  that sentence;
+- an "incorrect" verdict must cite the lines that show it, in the code rather than its tests (a
+  test checks its own example, not the one in the docs). A second, narrower call then reads the
+  statement within its whole paragraph, since a later sentence may limit it ("With this feature
+  enabled, ... instead"), and has to say what the statement claims, quote the code that settles
+  it, say what that code does and whether it runs in the case the statement is about. A quote
+  that isn't in the code shown or is only a comment, code from another case, or two sides that
+  say the same thing drop the finding;
+- verdicts are asked for at temperature 0, so the same evidence gets the same verdict, and are
+  cached by statement, evidence and model, so an unchanged run makes no LLM calls,
   and a run after edits only re-checks what the edits touched.
 
 A model's reading of prose is never hard evidence, so these findings are at most medium
@@ -543,12 +558,14 @@ Gemini 3.5 Flash-Lite:
 | Unchanged | 0 |
 
 `[drift] max_llm_statements` (default 60) caps how many statements one run sends to the LLM.
-Statements with numbers go first, since values and limits are what goes stale most often.
+The statements this repository's code is most likely to settle go first (see
+[Statements](#statements)).
 `glowfin usage` shows the tokens spent per day and model.
 
 ## How well it works
 
-Three benchmarks measure the checks. All of them are in `tests/eval/`.
+Four benchmarks measure the checks. All of them are in `tests/eval/` except the last, which is
+run by hand.
 
 **Real repositories, no changes** (`drift_realworld.py`). The checks that need no LLM run on 16
 well-known projects in Go, Python, Rust, Java, Ruby, JavaScript and C: kueue, cluster-api,
@@ -581,3 +598,11 @@ own docs (changed defaults, renamed environment variables, functions and command
 script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite the
 checks together find all nine with no false alarms, and also flag lines of that copy's docs that
 were already wrong (checked by hand): one to three of the three, depending on the run.
+
+**The LLM check on large projects.** On Flask, Gson, ripgrep and Prometheus, with Gemini 3.5
+Flash-Lite and the default 60 statements per run, the code settles 91 of the 237 statements
+asked about (supported or contradicted; 41 of 160 when statements were picked by "has a number").
+Two are reported as contradicted, and both are real: ripgrep's FAQ lists four `--colors` types
+while the code has had a fifth, `highlight`, since 2025, and Prometheus' recording rules page
+says `promtool check rules` prints the parsed rules, while it prints how many it found. Each
+project takes about 45,000 tokens and 100 seconds.

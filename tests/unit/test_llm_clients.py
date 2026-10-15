@@ -172,3 +172,32 @@ async def test_servers_that_reject_stream_usage_still_answer() -> None:
     assert "stream_options" not in completions.requests[1]
     assert completions.requests[1]["max_tokens"] == 2048
     assert not client.stream_usage
+
+
+async def test_a_temperature_is_sent_where_the_model_takes_one() -> None:
+    client = OpenAIClient("key", "gemini-3.5-flash-lite", base_url="http://localhost:1/v1")
+    completions = _install(client, [_Stream([_chunk("ok")]), _Stream([_chunk("ok")])])
+    await client.complete([{"role": "user", "content": "hi"}])
+    assert "temperature" not in completions.requests[0]  # the provider's default unless set
+    client.temperature = 0.0
+    await client.complete([{"role": "user", "content": "hi"}])
+    assert completions.requests[1]["temperature"] == 0.0
+    # OpenAI's reasoning models only take their default.
+    reasoning = OpenAIClient("key", "o3-mini")
+    reasoning.temperature = 0.0
+    assert "temperature" not in reasoning._request([{"role": "user", "content": "hi"}], None)
+
+
+async def test_servers_that_reject_a_temperature_still_answer() -> None:
+    client = OpenAIClient("key", "local-model", base_url="http://localhost:1/v1")
+    client.temperature = 0.0
+    request = httpx.Request("POST", "http://localhost:1/v1/chat/completions")
+    rejected = openai.BadRequestError(
+        "Unsupported value: 'temperature' does not support 0 with this model.",
+        response=httpx.Response(400, request=request),
+        body=None,
+    )
+    completions = _install(client, [rejected, _Stream([_chunk("ok")])])
+    assert await client.complete([{"role": "user", "content": "hi"}]) == "ok"
+    assert "temperature" not in completions.requests[1]
+    assert client.temperature is None

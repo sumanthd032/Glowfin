@@ -8,7 +8,7 @@ backend: no API key, no network calls leave the machine. It suits air-gapped use
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -34,7 +34,9 @@ class OllamaClient(BaseLLMClient):
         payload: list[Message] = list(messages)
         if system:
             payload = [{"role": "system", "content": system}, *payload]
-        body = {"model": self.model, "messages": payload, "stream": True}
+        body: dict[str, Any] = {"model": self.model, "messages": payload, "stream": True}
+        if self.temperature is not None:
+            body["options"] = {"temperature": self.temperature}
         async with (
             httpx.AsyncClient(timeout=None) as client,
             client.stream("POST", f"{self.base_url}/api/chat", json=body) as response,
