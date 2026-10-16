@@ -36,13 +36,17 @@ from glowfin.drift.docset import (
 )
 from glowfin.drift.evidence import (
     COMMON_ANCHOR_HITS,
+    NON_CODE_KINDS,
     anchors_of,
     definitions_for,
     focus,
+    is_product_code,
+    lines_around,
     listed_values,
     quoted,
     rank_anchor_hits,
     rare_anchors,
+    setting_anchors,
     words_of,
 )
 from glowfin.drift.findings import DriftFinding
@@ -76,7 +80,24 @@ if TYPE_CHECKING:
 logger = get_logger("drift.runner")
 
 # Docs about process rather than behaviour: checked for stale references, not sent to the LLM.
-_PROCESS_DOCS = ("contributing", "security", "code_of_conduct", "code-of-conduct", "support")
+# Guidelines for contributors ("Always include `metav1.TypeMeta`") are rules for new code, not
+# statements about the code there is.
+_PROCESS_DOCS = (
+    "contributing",
+    "security",
+    "code_of_conduct",
+    "code-of-conduct",
+    "support",
+    "governance",
+    "coding_guidelines",
+    "coding-guidelines",
+    "style_guide",
+    "style-guide",
+    "styleguide",
+)
+_PROCESS_FOLDERS = frozenset(
+    {"community", "contributing", "contribution_guidelines", "contributors", "governance"}
+)
 _DIGIT_RE = re.compile(r"\d")
 _LINK_RE = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
 _WORD_RE = re.compile(r"[A-Za-z]{2,}")
@@ -87,6 +108,15 @@ _EVIDENCE_CHUNKS = 3
 _EVIDENCE_LINES = 40  # the most lines of one chunk shown, around what the statement names
 _ANCHOR_CHUNKS = 2  # chunks holding the statement's exact text
 _LISTING_CHUNKS = 1  # code holding most of the values it lists, as strings
+_SETTING_CHUNKS = 1  # code filling in a setting a statement about defaults names
+_CALLER_LINES = 16  # lines shown around each call of cited code
+# A name assigned in cited lines (`const changed = ...`, `x := ...`, `let x = ...`, `x = ...`).
+_ASSIGNED_RE = re.compile(
+    r"^\s*(?:(?:const|let|var|val|auto|my|final)\s+(?:mut\s+)?)?([A-Za-z_]\w{3,})\s*"
+    r"(?::\s*[\w<>\[\], .]+?)?\s*:?=(?![=>])"
+)
+_USE_SEARCH_LINES = 80  # how far below the cited lines a use is looked for
+_USE_CONTEXT = 4  # lines shown on each side of it
 _DEFINITION_CHUNKS = 2  # definitions of the names it mentions
 DEFAULT_MAX_LLM_STATEMENTS = 60
 
@@ -375,7 +405,13 @@ async def check_statements(
     run.llm_remembered = len(checked)
     # The LLM budget goes to statements no earlier run settled, best first; one whose verdict on
     # this very evidence is cached costs nothing, so it doesn't count.
-    judge = StatementJudge(llm, cache)
+
+    async def around(file: str, start: int, end: int) -> list[ContextExcerpt]:
+        found = await _callers_of(state, repo, symbols, file, start, end)
+        found += await asyncio.to_thread(_uses_after, root, file, start, end)
+        return redact_excerpts(found)[0] if redact else found
+
+    judge = StatementJudge(llm, cache, around=around)
     total = min(len(unknown), max_llm_statements)
     report("claims", 0, total)
     items: list[Item] = []
@@ -485,8 +521,8 @@ class OfflineState:
 
 def needs_llm(statement: Statement) -> bool:
     """Whether a statement states something concrete enough to check (and is worth a call)."""
-    name = statement.doc_file.rsplit("/", 1)[-1].lower()
-    if name.startswith(_PROCESS_DOCS):
+    *folders, name = statement.doc_file.lower().split("/")
+    if name.startswith(_PROCESS_DOCS) or _PROCESS_FOLDERS.intersection(folders):
         return False
     text = statement.text
     if statement.block in _EXAMPLE_BLOCKS:
@@ -534,6 +570,22 @@ async def _evidence(
         if ids:
             chunks += await asyncio.to_thread(store.get_by_ids, ids)
     rare: list[str] = []
+    settings = setting_anchors(statement)
+    if settings:
+        found = await asyncio.to_thread(
+            store.search_literals, settings, COMMON_ANCHOR_HITS + 1, where="category = 'code'"
+        )
+        found = [c for c in found if is_product_code(c.file_path)]
+        if 0 < len(found) <= COMMON_ANCHOR_HITS:
+            # Code that fills in defaults first (`defaults.go`, `SetDefaults`), then the shortest.
+            chunks += sorted(
+                found,
+                key=lambda c: (
+                    "default" not in f"{c.file_path} {c.symbol_name}".lower(),
+                    len(c.body),
+                ),
+            )[:_SETTING_CHUNKS]
+            rare += settings
     listed = listed_values(statement)
     if listed:
         groups = [quoted(v) for v in listed]
@@ -557,13 +609,68 @@ async def _evidence(
         chunks += [c for c, score in scored if score >= threshold]
     about_tests = is_test_path(statement.doc_file)
     chunks = [
-        c for c in chunks if c.category == "code" and (about_tests or not is_test_path(c.file_path))
+        c for c in chunks if c.category == "code" and is_product_code(c.file_path, about_tests)
     ]
     words = words_of(statement)
     unique = [
         focus(c, rare, words, _EVIDENCE_LINES) for c in {c.chunk_id: c for c in chunks}.values()
     ][: _EVIDENCE_CHUNKS + 2]
     return select_context(unique, max_tokens=_EVIDENCE_TOKENS, max_lines=_EVIDENCE_LINES)
+
+
+async def _callers_of(
+    state: Any, repo: RepoRecord, symbols: Any, file: str, start: int, end: int
+) -> list[ContextExcerpt]:
+    """The lines around the calls of the definition holding ``file:start-end``, outside tests:
+    a caller may handle what the definition leaves out (a missing file, a default)."""
+    if symbols is None:
+        return []
+    holding = [
+        d
+        for d in symbols.defs_in(file)
+        if d.start <= start and end <= d.end and d.chunk_id and d.kind not in NON_CODE_KINDS
+    ]
+    if not holding:
+        return []
+    target = max(holding, key=lambda d: d.start)  # the innermost
+    ids = symbols.callers(target.chunk_id, limit=4)
+    if not ids:
+        return []
+    store = state.build_retriever(repo.id).store
+    shown = []
+    for chunk in await asyncio.to_thread(store.get_by_ids, ids):
+        if is_test_path(chunk.file_path):
+            continue
+        calls = [
+            r.line for r in symbols.refs_by_chunk.get(chunk.chunk_id, ()) if r.name == target.name
+        ]
+        if calls:
+            shown.append(lines_around(chunk, calls[0], _CALLER_LINES))
+    return select_context(shown[:2], max_tokens=400, max_lines=_CALLER_LINES)
+
+
+def _uses_after(root: Path, file: str, start: int, end: int) -> list[ContextExcerpt]:
+    """Where a value the lines ``start``-``end`` of ``file`` compute is used next, when the
+    name holding it is specific (in a few lines of the file): what the code does with a flag
+    it computes may be what the statement is about."""
+    try:
+        lines = (root / file).read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    names = {m.group(1) for line in lines[start - 1 : end] if (m := _ASSIGNED_RE.match(line))}
+    shown: list[ContextExcerpt] = []
+    for name in sorted(names):
+        word = re.compile(rf"\b{re.escape(name)}\b")
+        if sum(1 for line in lines if word.search(line)) > 5:
+            continue  # `config`, `result`: used everywhere, says nothing
+        below = range(end, min(len(lines), end + _USE_SEARCH_LINES))
+        use = next((i for i in below if word.search(lines[i])), None)
+        if use is None:
+            continue
+        lo, hi = max(end, use - _USE_CONTEXT), min(len(lines), use + _USE_CONTEXT + 1)
+        language = Path(file).suffix.lstrip(".")
+        shown.append(ContextExcerpt(file, lo + 1, hi, name, "use", language, tuple(lines[lo:hi])))
+    return shown[:1]
 
 
 async def _anchor_hits(store: Any, anchors: list[str]) -> tuple[list[IndexChunk], list[str]]:

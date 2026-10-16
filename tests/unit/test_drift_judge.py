@@ -5,7 +5,14 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from glowfin.drift.judge import Item, StatementJudge, _evidence
+from glowfin.drift.judge import (
+    _DEFEND_SYSTEM,
+    Item,
+    StatementJudge,
+    _evidence,
+    _fields,
+    _quote_of,
+)
 from glowfin.drift.statements import Statement
 from glowfin.generation.prompt import ContextExcerpt
 from glowfin.utils.cache import DiskCache
@@ -22,15 +29,27 @@ EXCERPT = ContextExcerpt(
 
 
 class ScriptedLLM:
+    """Replies in order. The last look (asked whether the documentation is right) answers from
+    ``defend`` when given, else agrees it is wrong, quoting what the second look quoted."""
+
     model = "fake-model"
 
-    def __init__(self, *replies: object) -> None:
+    def __init__(self, *replies: object, defend: list[dict[str, object]] | None = None) -> None:
         self.replies = [r if isinstance(r, str) else json.dumps(r) for r in replies]
+        self.defend = list(defend or [])
         self.prompts: list[tuple[str | None, str]] = []
+        self._quote = ""
 
     async def complete(self, messages: list[dict[str, str]], system: str | None = None) -> str:
         self.prompts.append((system, messages[0]["content"]))
-        return self.replies.pop(0)
+        if system == _DEFEND_SYSTEM:
+            if self.defend:
+                return json.dumps(self.defend.pop(0))
+            return json.dumps({"verdict": "wrong", "code_quote": self._quote, "reason": "So."})
+        reply = self.replies.pop(0)
+        if "{" in reply and "[" not in reply.split("{", 1)[0]:  # a second look's object
+            self._quote = _quote_of(_fields(reply))
+        return reply
 
 
 def _item(text: str = "The timeout is 30 seconds.", line: int = 3) -> Item:
@@ -68,8 +87,72 @@ async def test_incorrect_is_confirmed_by_a_second_call() -> None:
     llm = ScriptedLLM([_verdict("incorrect")], _second_look())
     judge = StatementJudge(llm)  # type: ignore[arg-type]
     (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
-    assert judged.verdict == "incorrect" and judge.calls == 2
+    assert judged.verdict == "incorrect" and judge.calls == 3  # first pass, second and last look
     assert "60 seconds" in llm.prompts[1][1]
+
+
+async def test_a_contradiction_stands_only_if_asked_the_opposite_it_still_holds() -> None:
+    # Asked whether the documentation is right, the last look may find it could be.
+    for reply in (
+        {"verdict": "right", "code_quote": "timeout = 30", "reason": "Close enough."},
+        {"verdict": "unsure", "code_quote": "", "reason": "Can't tell."},
+        {"verdict": "wrong", "code_quote": "", "reason": "No quote."},
+        {"verdict": "wrong", "code_quote": "timeout = 99", "reason": "Not in the code."},
+    ):
+        llm = ScriptedLLM([_verdict("incorrect")], _second_look(), defend=[reply])
+        judge = StatementJudge(llm)  # type: ignore[arg-type]
+        (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
+        assert judged.verdict == "unverifiable" and judge.calls == 3, reply
+    # The opposite question, with the code in the opposite order.
+    assert llm.prompts[2][0] == _DEFEND_SYSTEM
+
+
+async def test_the_last_look_sees_all_the_code_found() -> None:
+    defaults = ContextExcerpt(
+        "defaults.py",
+        1,
+        2,
+        "set_defaults",
+        "function",
+        "python",
+        ("def set_defaults(cfg):", "    cfg.timeout = cfg.timeout or 60"),
+    )
+    item = Item(
+        Statement("README.md", 3, "The timeout is 60 seconds.", "Settings"), [EXCERPT, defaults]
+    )
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look())
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    await judge.judge([item])
+    assert "cfg.timeout or 60" not in llm.prompts[1][1]  # the second look: the cited file
+    assert "cfg.timeout or 60" in llm.prompts[2][1]  # the last look: everything
+
+
+async def test_the_later_looks_see_the_code_calling_the_cited_lines() -> None:
+    caller = ContextExcerpt(
+        "loader.py",
+        50,
+        53,
+        "load",
+        "function",
+        "python",
+        (
+            "    if path.exists():",
+            "        cfg = Settings.from_disk(path)",
+            "    else:",
+            "        cfg = Settings()",
+        ),
+    )
+    asked: list[tuple[str, int, int]] = []
+
+    async def around(file: str, start: int, end: int) -> list[ContextExcerpt]:
+        asked.append((file, start, end))
+        return [caller]
+
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(wrong=False))
+    judge = StatementJudge(llm, around=around)  # type: ignore[arg-type]
+    await judge.judge([_item("A missing file falls back to the defaults.")])
+    assert asked == [("config.py", 5, 5)]
+    assert "Settings.from_disk(path)" in llm.prompts[1][1]
 
 
 async def test_a_contradiction_resting_only_on_what_the_code_shown_lacks_is_dropped() -> None:

@@ -186,6 +186,26 @@ def test_each_run_asks_about_statements_not_checked_yet(
     )
 
 
+def test_where_a_value_the_cited_lines_compute_is_used_next(tmp_path: Path) -> None:
+    from glowfin.drift.runner import _uses_after
+
+    source = [
+        "def resolve(config):",
+        "    config = run_hooks(config)",
+        "    devtools_changed = config.devtools != before",
+        *[f"    step_{n}(config)" for n in range(20)],
+        "    if devtools_changed:",
+        "        warn('devtools cannot be changed from a hook')",
+        "    return config",
+    ]
+    (tmp_path / "config.py").write_text("\n".join(source) + "\n")
+    (shown,) = _uses_after(tmp_path, "config.py", 2, 3)
+    assert "    if devtools_changed:" in shown.lines and shown.start_line > 3
+    assert any("cannot be changed" in line for line in shown.lines)
+    # `config` is used on most lines: where it is used next says nothing.
+    assert _uses_after(tmp_path, "config.py", 2, 2) == []
+
+
 def test_a_change_to_the_code_shown_asks_again(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _run(root, CountingLLM(), monkeypatch, cap=5)
     (root / "config.py").write_text(CODE.replace("retries = 2", "retries = 3"))

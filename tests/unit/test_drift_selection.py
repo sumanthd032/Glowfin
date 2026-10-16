@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import dataclasses
+
 from glowfin.drift.selection import CodeNames, choose, priority
 from glowfin.drift.statements import Statement, code_spans
 from glowfin.storage.symbols import DefRow, SymbolTable
@@ -15,6 +17,8 @@ def _names() -> CodeNames:
             DefRow("src/flask/app.py", "make_response", "Flask", "method", 30, 40, None),
             DefRow("src/flask/globals.py", "current_app", "", "function", 1, 3, None),
             DefRow("src/flask/helpers.py", "get", "", "function", 1, 3, None),
+            DefRow("src/flask/helpers.py", "lock", "", "function", 5, 9, None),
+            DefRow("src/flask/helpers.py", "toml", "", "function", 10, 12, None),
             DefRow("tests/test_basic.py", "test_helper", "", "function", 1, 3, None),
             DefRow("docs/config.rst", "Defaults", "", "section", 1, 3, None),
         ],
@@ -39,6 +43,8 @@ def test_names_of_this_repositorys_code_count_and_other_projects_do_not() -> Non
     assert not names.ours("test_helper")  # tests don't count
     assert not names.ours("Defaults")  # a docs heading isn't code
     assert not names.ours("timedelta(days=31)")  # not a name
+    assert not names.ours("flask.lock")  # a file, though `flask` is ours and so is `lock`
+    assert not names.ours("app.toml")
 
 
 def test_checkable_statements_about_this_code_rank_first() -> None:
@@ -67,6 +73,7 @@ def test_instructions_hedges_and_the_readers_situation_count_against_a_statement
         "Possibly ``make_response`` only accepts a tuple.",
         "You have called ``make_response``, but it only accepts a tuple.",
         "If you are using ``make_response``, it only accepts a tuple.",
+        "Always include ``make_response`` because it only accepts a tuple.",
     ):
         assert priority(_s(text), names) == priority(fact, names) - 2, text
 
@@ -109,3 +116,18 @@ def test_a_sentence_repeated_in_several_places_is_asked_about_once() -> None:
     statements = [_s(repeated, doc="docs/a.rst", line=n) for n in (1, 9, 20)]
     chosen = choose(statements, names, limit=10)
     assert [(s.doc_file, s.line) for s in chosen] == [("docs/a.rst", 1)]
+
+
+def test_how_it_used_to_be_counts_against_a_statement() -> None:
+    names = _names()
+    now = _s("``make_response`` only accepts a tuple.")
+    before = _s("Traditionally, ``make_response`` only accepts a tuple.")
+    assert priority(before, names) == priority(now, names) - 1
+    later = dataclasses.replace(
+        now,
+        paragraph="Traditionally, responses were lists. ``make_response`` only accepts a tuple.",
+    )
+    assert priority(later, names) == priority(now, names) - 1
+    always = _s("``make_response`` always returns a tuple.")
+    assert priority(_s("Always returns a tuple from ``make_response``."), names) >= 2
+    assert priority(always, names) >= priority(now, names)

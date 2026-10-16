@@ -91,6 +91,13 @@ still read when the new names are absent.
   earlier run settled. Each verdict is kept with the code lines it was judged on and reused
   while they are unchanged, so repeated runs work through all of a large project's
   documentation, and each report carries every verdict known so far.
+- A contradiction the LLM reports now has to survive the opposite question ("is this statement
+  right?", with the code in reverse order), and the confirming calls see the code calling the
+  cited lines and where a value they compute is used next. Contributor guidelines, advice
+  ("Always include ...") and paragraphs about the past ("Traditionally, ...") are no longer
+  treated as statements about the current code, and code that builds the docs site is no
+  longer used as evidence. A statement about defaults is shown the code that fills the setting
+  in.
 - An LLM error for a used-up daily quota says when it clears and how to switch models, instead
   of "wait and try again".
 - Settings without editing files: `PUT /api/settings` saves the LLM backend, model, endpoint,

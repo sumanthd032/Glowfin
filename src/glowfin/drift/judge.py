@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 5
+JUDGE_VERSION = 6
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -93,6 +93,19 @@ Reply with JSON only: {"doc_says": "...", "code_quote": "...", "code_does": "...
 "same_case": true | false, "only_absent": true | false, "wrong": true | false, \
 "reason": "one short sentence"}"""
 
+# The last look asks the opposite question, so a model's lean towards agreeing with "this is
+# wrong" can't carry a finding through.
+_DEFEND_SYSTEM = """You check a project's documentation against its code. Is the documentation statement right \
+about this code? Read it within its paragraph, if one is given. Consider every way it could be \
+right: the default case, code that calls the code shown and handles the situation, values set \
+elsewhere, wording that is loose but not misleading.
+- "right": the code shown agrees with it, or could agree with it.
+- "wrong": code shown does something that rules it out, so a reader following the \
+documentation would do or expect something the code doesn't.
+- "unsure": the code shown doesn't settle it.
+Reply with JSON only: {"verdict": "right" | "wrong" | "unsure", "code_quote": "the exact code \
+that settles it, copied character for character, or \"\"", "reason": "one short sentence"}"""
+
 
 @dataclass
 class Judged:
@@ -135,9 +148,16 @@ def _where(s: Statement) -> str:
 class StatementJudge:
     """Judges documentation statements against code excerpts, in batches, with a cache."""
 
-    def __init__(self, llm: BaseLLMClient, cache: DiskCache | None = None) -> None:
+    def __init__(
+        self,
+        llm: BaseLLMClient,
+        cache: DiskCache | None = None,
+        around: Callable[[str, int, int], Awaitable[list[ContextExcerpt]]] | None = None,
+    ) -> None:
         self.llm = llm
         self.cache = cache
+        # More code for a cited span (file, start, end): where the cited code is called from.
+        self.around = around
         self.calls = 0
         self.error: Exception | None = None  # why the LLM stopped answering, if it did
 
@@ -249,33 +269,70 @@ class StatementJudge:
         return out
 
     async def _confirm(self, judged: Judged, excerpts: list[ContextExcerpt]) -> Judged:
-        """Second, narrow look at a statement the first pass called incorrect."""
-        shown = [e for e in excerpts if e.file_path == judged.file] or excerpts[:1]
+        """Second, narrow look at a statement the first pass called incorrect, then a last
+        look asking the opposite question. Both see the cited file's excerpts and the code
+        that calls the cited lines, which may handle what the statement describes; the last
+        look sees all the code found too."""
+        shown = [e for e in excerpts if e.file_path == judged.file][:3] or excerpts[:1]
+        if self.around is not None and judged.file and judged.start and judged.end:
+            callers = await self.around(judged.file, judged.start, judged.end)
+            shown += [e for e in callers if e not in shown][:3]
         s = judged.statement
         paragraph = f"Its paragraph: {_window(s.paragraph, s.text)}\n\n" if s.paragraph else ""
         user = (
             f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n{paragraph}"
-            "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in shown[:3])
+            "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in shown)
         )
         self.calls += 1
         raw = await self.llm.complete([{"role": "user", "content": user}], _CONFIRM_SYSTEM)
         data = _fields(raw)
-        quote = _quote_of(data)
-        if data.get("wrong") is not True or data.get("same_case") is False:
-            reason = "Not confirmed on a second look."
-        elif data.get("only_absent") is True:
-            reason = "Not confirmed: the code shown only doesn't show it; other code may do it."
-        elif (found := _quoted_lines(quote, shown[:3])) is None:
-            reason = "Not confirmed: the second look did not quote the code shown."
-        elif _only_documentation(found, shown[:3]):
-            reason = "Not confirmed: the second look quoted a comment or docstring, not code."
-        elif _same(str(data.get("doc_says") or ""), str(data.get("code_does") or "")):
-            reason = "Not confirmed: the second look found the code saying the same thing."
-        else:
+        reason = _unconfirmed(data, shown)
+        if reason is None:
+            # The opposite question, with all the code found, in the opposite order: what makes
+            # the statement right may be in a file the contradiction didn't cite (a default
+            # filled in elsewhere).
+            every = shown + [e for e in excerpts if e not in shown]
+            flipped = (
+                f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n{paragraph}"
+                "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in reversed(every))
+            )
+            self.calls += 1
+            raw = await self.llm.complete([{"role": "user", "content": flipped}], _DEFEND_SYSTEM)
+            reason = _undefended(_fields(raw), every)
+        if reason is None:
             return judged
         judged.verdict = "unverifiable"
         judged.reason = reason
         return judged
+
+
+def _unconfirmed(data: dict[str, Any], shown: list[ContextExcerpt]) -> str | None:
+    """Why the second look's reply doesn't confirm the contradiction (None if it does)."""
+    quote = _quote_of(data)
+    if data.get("wrong") is not True or data.get("same_case") is False:
+        return "Not confirmed on a second look."
+    if data.get("only_absent") is True:
+        return "Not confirmed: the code shown only doesn't show it; other code may do it."
+    if (found := _quoted_lines(quote, shown)) is None:
+        return "Not confirmed: the second look did not quote the code shown."
+    if _only_documentation(found, shown):
+        return "Not confirmed: the second look quoted a comment or docstring, not code."
+    if _same(str(data.get("doc_says") or ""), str(data.get("code_does") or "")):
+        return "Not confirmed: the second look found the code saying the same thing."
+    return None
+
+
+def _undefended(data: dict[str, Any], shown: list[ContextExcerpt]) -> str | None:
+    """Why the last look's reply doesn't keep the contradiction (None if it does)."""
+    if data.get("verdict") != "wrong":
+        return (
+            "Not confirmed: asked whether the documentation is right, the last look said it may be."
+        )
+    if (found := _quoted_lines(_quote_of(data), shown)) is None or _only_documentation(
+        found, shown
+    ):
+        return "Not confirmed: the last look did not quote code that rules it out."
+    return None
 
 
 def _batches(pending: list[tuple[int, Item]]) -> list[list[tuple[int, Item]]]:
@@ -386,7 +443,9 @@ def _quoted_lines(quote: str, excerpts: list[ContextExcerpt]) -> list[int] | Non
     return sorted(found)
 
 
-_CONFIRM_KEYS = frozenset({"doc_says", "code_does", "same_case", "only_absent", "wrong", "reason"})
+_CONFIRM_KEYS = frozenset(
+    {"doc_says", "code_does", "same_case", "only_absent", "wrong", "reason", "verdict"}
+)
 
 
 def _quote_of(data: dict[str, Any]) -> str:

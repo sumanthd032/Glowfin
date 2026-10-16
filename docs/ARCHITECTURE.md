@@ -513,9 +513,12 @@ app shows them within seconds.
   strings). `selection.py` scores them with no LLM: +3 for naming this repository's code (a
   name defined here, reached through its own modules or types, not another project's), +2 when
   only the headings, the list item or the sentence it leans on do, +1 each for a value and a
-  behaviour word (default, returns, raises, at most...), and against narration, advice and
-  version history. Those scoring at least 2 go, best first and spread over the doc files, each
-  text once. Statements the user asks about (`glowfin check`) skip the scoring.
+  behaviour word (default, returns, raises, at most...), and against narration, advice ("Use",
+  "Always include") and history (version notes, a paragraph opening with "Traditionally").
+  Those scoring at least 2 go, best first and spread over the doc files, each text once.
+  Contributor guides (`needs_llm`: CONTRIBUTING, coding and style guidelines, `community/`
+  folders) only get the name checks. Statements the user asks about (`glowfin check`) skip the
+  scoring.
 - `memo.py` keeps each verdict with the code lines it was judged on (path, range, digest of the
   lines, checked against the working tree). A later run reuses it while the statement, its
   surroundings and those lines are unchanged, and `[drift] max_llm_statements` caps only the
@@ -527,9 +530,13 @@ app shows them within seconds.
   one class are one place; a qualified name looks in its class, parameter types pick the
   overload), the code holding its rare exact texts (anchors: names as code writes them, flags as
   flag libraries declare them, a route's last segment, quoted messages; code lines ranked before
-  comments and docstrings), the code holding most of the values it lists as strings
-  (`ChunkStore.search_together`), then what the hybrid retriever and reranker find most related.
-  Code only (tests only for docs about tests), long chunks cut to the 40 lines around what the
+  comments and docstrings; `raise X` / `throw new X` for a statement about raising), for a
+  statement about defaults the code assigning the settings it names (`setting_anchors`:
+  `.name = ` and its exported Go form, code that sets defaults first), the code
+  holding most of the values it lists as strings (`ChunkStore.search_together`), then what the
+  hybrid retriever and reranker find most related. Product code only (`is_product_code`: no
+  tests unless the docs are about tests, nothing under a top-level `docs/`, `doc/`,
+  `documentation/` or `website/` folder), long chunks cut to the 40 lines around what the
   statement names, about 900 tokens in all, secrets masked.
 - Several statements share a call. The model is asked whether each is *incorrect*, verdict
   first, with "unverifiable" allowed; an "incorrect" verdict must cite lines outside tests and
@@ -537,9 +544,13 @@ app shows them within seconds.
   sides, quotes the code and says whether it runs in the statement's case. The quote must be in
   the excerpts shown and not only comments or docstrings (`documentation_lines`, also for
   excerpts that start inside one), the case must match, the code shown must rule the
-  statement out rather than merely not show it, and the two sides must differ. Replies
-  that aren't valid JSON are read verdict by verdict; statements a reply leaves out are asked
-  once more.
+  statement out rather than merely not show it, and the two sides must differ. The second call
+  also sees the callers of the cited definition (`_callers_of`: the lines around each call from
+  the symbol table, not tests) and the next use of a specific name the cited lines assign
+  (`_uses_after`). A last call (`_DEFEND_SYSTEM`) asks the opposite question, whether the
+  statement is right, with all the statement's evidence plus those excerpts in reverse order; only "wrong" with a quote from the code
+  shown keeps the finding. Replies that aren't valid JSON are read verdict by verdict;
+  statements a reply leaves out are asked once more.
   Its findings are medium confidence at most.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.

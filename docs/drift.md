@@ -153,17 +153,26 @@ What the first three checks can't settle goes to an LLM, set up for precision:
   another project's, such as a web server's options or a framework's methods), or sitting under a
   heading or list item that does, then statements stating a value or a behaviour (a default, a
   limit, what something returns or raises). Narration ("Here is an example:"), advice ("Use `x`
-  instead") and version history ("New in 2.0") count against a statement, and the picks are
-  spread over the documentation files, so one long guide doesn't take the whole run;
+  instead", "Always include `x`") and history ("New in 2.0", a paragraph opening with
+  "Traditionally, ...") count against a statement, and the picks are spread over the
+  documentation files, so one long guide doesn't take the whole run. Guides for contributors
+  (CONTRIBUTING, coding guidelines, style guides, a `community/` section) set rules for new code
+  rather than describe the code there is: they are checked for stale names, not sent to the LLM;
 - the question is "is this statement *incorrect*?", with the verdict first and "unverifiable"
   allowed. Asking whether docs and code are consistent makes models flag nearly everything;
 - each statement is shown with the definitions of the names it mentions (in the class it names,
   `Gson.fromJson`, and the overload taking the types it gives, `fromJson(Reader, TypeToken)`),
   the code holding the exact text it names (a flag as a flag library declares it, `"color"`;
   a route's last segment, `"/series"`), the code holding most of the values it lists as strings
-  ("one of `path`, `line`, `column` or `match`": where the code decides what each means), and
-  the code most related to it, cut to the lines around what it names. Only code is shown: tests
-  only for documentation about tests. Several statements share one call. Under a heading that names one source file
+  ("one of `path`, `line`, `column` or `match`": where the code decides what each means), where
+  the code raises what a statement says is raised (`raise Timeout`, `throw new Timeout`), where
+  the code fills in a setting a statement about defaults names ("enabled even when the
+  configuration has no `waitForPodsReady` section": `cfg.WaitForPodsReady = ...` in the code that
+  sets defaults, often far from where the setting is read), and
+  the code most related to it, cut to the lines around what it names. Only the code the docs
+  describe is shown: not tests (unless the documentation is about tests), and not the code that
+  builds the docs site (a `docs/` or `website/` folder's plugins and tables). Several statements
+  share one call. Under a heading that names one source file
   ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement come first,
   since a sentence like "returns the score" there means that file's function, a nested list
   item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict"),
@@ -178,7 +187,14 @@ What the first three checks can't settle goes to an LLM, set up for precision:
   prefix may set its own). A quote that isn't in the code shown or is only a comment or docstring
   (documentation too, and just as likely to be out of date), code from another case, a
   contradiction resting only on what the code shown lacks, or two sides that say the same thing
-  drop the finding;
+  drop the finding. This call also sees the code calling the cited lines (a caller may fall back
+  to a default the cited function doesn't) and where a value the cited lines compute is used
+  next (a flag computed there and acted on further down);
+- a last call asks the opposite question, "is this statement right?", with all the code found
+  for the statement in the opposite order, and is asked to consider defaults, callers, values
+  set elsewhere and loose wording. The finding stands only if this call too says the statement is wrong and quotes the
+  code that rules it out. Models lean towards agreeing with the question they are asked; a
+  contradiction that survives both questions is far more often real;
 - verdicts are asked for at temperature 0, so the same evidence gets the same verdict. A reply
   that isn't valid JSON is read verdict by verdict, and statements it leaves out are asked once
   more;
@@ -612,7 +628,10 @@ code could still define them (a file in a commands folder, a test that sets the 
 own docs (changed defaults, renamed environment variables, functions and commands, a deleted
 script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite the
 checks together find all nine with no false alarms, and also flag lines of that copy's docs that
-were already wrong (checked by hand): one to three of the three, depending on the run.
+were already wrong (checked by hand): one to three of the three, depending on the run. With the
+weaker Gemini 3.1 Flash-Lite they find all nine and all three, with no false alarms (one or two
+before the last look described in [Statements](#statements) was added), for about 74,000 tokens
+on the first run and none on an unchanged rerun.
 
 **The LLM check on large projects.** On Flask, Gson, ripgrep and Prometheus, with Gemini 3.5
 Flash-Lite and the default 60 statements per run, the code settles 91 of the 237 statements

@@ -33,7 +33,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from glowfin.drift.judge import documentation_lines
-from glowfin.drift.statements import code_spans
+from glowfin.drift.statements import code_spans, span_target
 from glowfin.retrieval.router import is_test_path
 
 if TYPE_CHECKING:
@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 
 # Definitions that aren't code: documentation headings, configuration keys, build targets.
 NON_CODE_KINDS = frozenset({"section", "config", "target", "stage", "cell", "markdown cell"})
+
+# Code in the documentation's own folder builds the docs (plugins, tables for the site): it
+# is documentation, not the code the docs describe.
+_DOC_TREE_RE = re.compile(r"^(?:docs?|documentation|website)/")
 
 MAX_ANCHORS = 6
 # An anchor found in more chunks than this is common in the code: it doesn't pick a chunk.
@@ -55,7 +59,18 @@ _ROUTE_RE = re.compile(r"(?:/[\w.{}<>:-]+)*/([A-Za-z][\w.-]*)/?")
 _CODE_LIKE_RE = re.compile(r"_|[a-z0-9][A-Z]|\.|::|#|\(\)$")
 _QUOTED_RE = re.compile(r"\"([^\"\n]{4,80})\"")
 _VALUE_RE = re.compile(r"^[A-Za-z][\w-]{0,30}$")
+_RAISES_RE = re.compile(r"\b(?:raise[sd]?|raising|throws?|thrown|throwing)\b", re.IGNORECASE)
+_TYPE_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9_]*$")
 MAX_LISTED = 8
+# A statement about what happens when a setting is left out ("enabled even when the config has no
+# `waitForPodsReady` section", "defaults to 30").
+_UNSET_RE = re.compile(
+    r"\b(?:by default|defaults?\b|defaulted|unset|not set|isn't set|omit(?:ted|s)?|missing|"
+    r"absent|even (?:when|if|without)|has no|have no)",
+    re.IGNORECASE,
+)
+_SETTING_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+MAX_SETTING_ANCHORS = 4
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,}")
 _STOPWORDS = frozenset(
     "that this with from when then than they them their there these those will would should "
@@ -66,8 +81,14 @@ _STOPWORDS = frozenset(
 
 def anchors_of(statement: Statement) -> list[str]:
     """The exact texts that place ``statement`` in the code (see the module docstring)."""
-    spans = statement.code_spans or code_spans(statement.lead)
+    spans = [span_target(s) for s in statement.code_spans or code_spans(statement.lead)]
     found: list[str] = []
+    if _RAISES_RE.search(statement.text):
+        # "raises Timeout": where the code raises it says when, the class definition doesn't.
+        for span in spans:
+            name = re.split(r"\.|::", span.strip().strip("~!:").removesuffix("()"))[-1]
+            if _TYPE_NAME_RE.match(name):
+                found += [f"raise {name}", f"throw new {name}"]
     for span in spans:
         text = span.strip().strip("'\"").lstrip("~!:").strip()
         call = _CALL_RE.match(text)
@@ -93,13 +114,29 @@ def anchors_of(statement: Statement) -> list[str]:
     return list(dict.fromkeys(found))[:MAX_ANCHORS]
 
 
+def setting_anchors(statement: Statement) -> list[str]:
+    """Where the code assigns the settings a statement about defaults names
+    (``.WaitForPodsReady = ``, ``self.timeout = ``): what happens when a setting is left out is
+    decided where it is filled in, often far from where it is read."""
+    if not _UNSET_RE.search(statement.text):
+        return []
+    found: list[str] = []
+    for span in statement.code_spans:
+        name = re.split(r"\.|::", span_target(span).strip().strip("'\"").removesuffix("()"))[-1]
+        if not _SETTING_RE.fullmatch(name):
+            continue
+        pascal = "".join(p[:1].upper() + p[1:] for p in name.split("_") if p)
+        found += [f".{form} = " for form in (name, pascal)]  # Python/JS/Go field, Go export
+    return list(dict.fromkeys(found))[:MAX_SETTING_ANCHORS]
+
+
 def definitions_for(statement: Statement, symbols: SymbolTable) -> list[str]:
     """Chunk ids of the code definitions of the names ``statement`` mentions (the names of the
     sentence it leans on when it names none): names only code would use, defined in at most
     three places, or any name defined in one place. Overloads in one class are one place; a
     qualified name (``Gson.fromJson``) looks in its class first, and a call written with its
     parameter types (``fromJson(Reader, TypeToken)``) picks the overload that takes them."""
-    spans = statement.code_spans or code_spans(statement.lead)
+    spans = [span_target(s) for s in statement.code_spans or code_spans(statement.lead)]
     ids: list[str] = []
     for span in spans:
         text = span.strip().strip("'\"").lstrip("~!:")
@@ -136,6 +173,12 @@ def quoted(value: str) -> tuple[str, str]:
     return f'"{value}"', f"'{value}'"
 
 
+def is_product_code(path: str, about_tests: bool = False) -> bool:
+    """Whether code at ``path`` can be evidence: not documentation tooling, and not a test
+    unless the documentation is about tests."""
+    return not _DOC_TREE_RE.match(path) and (about_tests or not is_test_path(path))
+
+
 def words_of(statement: Statement) -> set[str]:
     """The statement's own words (lowercase, four letters or more, no stopwords)."""
     return {w.lower() for w in _WORD_RE.findall(statement.text)} - _STOPWORDS
@@ -166,6 +209,20 @@ def code_lines(lines: Sequence[str]) -> list[str]:
     return [
         line for line, prose in zip(lines, documentation_lines(lines), strict=True) if not prose
     ]
+
+
+def lines_around(chunk: IndexChunk, line: int, count: int) -> IndexChunk:
+    """``chunk`` cut to ``count`` lines with ``line`` (a file line number) near the middle."""
+    lines = chunk.body.splitlines()
+    if len(lines) <= count:
+        return chunk
+    at = min(max(line - chunk.start_line - count // 2, 0), len(lines) - count)
+    return replace(
+        chunk,
+        body="\n".join(lines[at : at + count]),
+        start_line=chunk.start_line + at,
+        end_line=chunk.start_line + at + count - 1,
+    )
 
 
 def focus(chunk: IndexChunk, anchors: Sequence[str], words: set[str], max_lines: int) -> IndexChunk:

@@ -9,8 +9,11 @@ from glowfin.drift.evidence import (
     code_lines,
     definitions_for,
     focus,
+    is_product_code,
+    lines_around,
     listed_values,
     rank_anchor_hits,
+    setting_anchors,
     words_of,
 )
 from glowfin.drift.statements import Statement, code_spans
@@ -112,6 +115,49 @@ def test_overloads_in_one_class_are_one_place_and_parameter_types_pick_one() -> 
     assert definitions_for(_s("Prefer `Gson.fromJson`."), table) == ["g1"]
     # `parse` alone: a plain word in two classes.
     assert definitions_for(_s("Call `parse` first."), table) == []
+
+
+def test_statements_about_raising_look_for_where_the_code_raises() -> None:
+    raising = _s(
+        "If a request times out, a :exc:`~requests.exceptions.Timeout` exception is raised."
+    )
+    assert anchors_of(raising)[:2] == ["raise Timeout", "throw new Timeout"]
+    assert "raise Timeout" not in anchors_of(_s("The :exc:`Timeout` class holds the request."))
+
+
+def test_statements_about_defaults_look_for_where_the_setting_is_filled_in() -> None:
+    unset = _s("`waitForPodsReady` is enabled even when the configuration has no such section.")
+    assert setting_anchors(unset) == [".waitForPodsReady = ", ".WaitForPodsReady = "]
+    snake = _s("`read_timeout` defaults to 30 seconds.")
+    assert setting_anchors(snake) == [".read_timeout = ", ".ReadTimeout = "]
+    assert setting_anchors(_s("`read_timeout` is the time to wait for a reply.")) == []
+
+
+def test_a_titled_reference_means_its_target() -> None:
+    titled = _s(":meth:`Response.raise_for_status() <requests.Response.raise_for_status>` raises.")
+    assert anchors_of(titled)[-1] == "raise_for_status"
+    table = SymbolTable(
+        [DefRow("requests/models.py", "raise_for_status", "Response", "method", 1, 9, "r1")], [], []
+    )
+    assert definitions_for(titled, table) == ["r1"]
+
+
+def test_documentation_tooling_and_tests_are_not_evidence() -> None:
+    assert is_product_code("pydantic/main.py")
+    assert not is_product_code("docs/plugins/conversion_table.py")
+    assert not is_product_code("website/scripts/build.ts")
+    assert not is_product_code("tests/test_main.py")
+    assert is_product_code("tests/test_main.py", about_tests=True)
+    assert is_product_code("src/docs/render.py")  # a module named docs inside the code
+
+
+def test_lines_around_a_call() -> None:
+    body = "\n".join(f"line {n}" for n in range(100, 140))
+    cut = lines_around(_chunk(body, start=100), 130, 8)
+    assert (cut.start_line, cut.end_line) == (126, 133)
+    assert cut.body.splitlines()[4] == "line 130"
+    near_end = lines_around(_chunk(body, start=100), 139, 8)
+    assert near_end.end_line == 139 and len(near_end.body.splitlines()) == 8
 
 
 def test_values_a_statement_lists_together() -> None:

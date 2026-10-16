@@ -32,7 +32,7 @@ from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING
 
 from glowfin.drift.evidence import NON_CODE_KINDS
-from glowfin.drift.statements import Statement, code_spans
+from glowfin.drift.statements import Statement, code_spans, span_target
 
 if TYPE_CHECKING:
     from glowfin.storage.symbols import SymbolTable
@@ -63,6 +63,8 @@ _NARRATION_RE = re.compile(
     re.IGNORECASE,
 )
 _ADVICE_RE = re.compile(
+    # "Always include ...", "Never use ...": a rule for the reader ("Always returns" is not).
+    r"^(?:always|never)\s+[a-z]+(?<!s)\b|"
     r"^(?:use|keep|make sure|ensure|try|don't|do not|avoid|be (?:sure|careful|aware)|prefer|"
     r"install|run|add|set|call|import|create|write|define|register|pass|put|change|replace|open|"
     r"go to|click|check|read|look|debug|verify|configure|specify|refer to|consult|follow)\b|"
@@ -74,16 +76,28 @@ _ADVICE_RE = re.compile(
     re.IGNORECASE,
 )
 _HISTORY_RE = re.compile(
+    r"\b(?:traditionally|previously|historically|originally|in the past|used to)\b|"
     r"\b(?:as of|starting (?:with|from|in)|since (?:version|v?\d)|introduced in|added in|new in|"
     r"changed in|deprecated (?:in|since)|removed in|prior to|before (?:version|v?\d)|"
     r"versionadded|versionchanged)\b",
     re.IGNORECASE,
+)
+# A paragraph that opens on how things were ("Traditionally, a Workload is ...") describes the
+# past in every sentence, usually to set up what changed.
+_PAST_OPENING_RE = re.compile(
+    r"^\W*(?:traditionally|previously|historically|originally|formerly|in the past)\b", re.I
 )
 # A label before the sentence: "**Solution:** Use ...", "Note: ...".
 _LABEL_RE = re.compile(r"^\W*(?:\*\*|__)?[A-Z]\w*(?: \w+){0,2}:(?:\*\*|__)?\s+")
 _NAME_RE = re.compile(r"^[~.!]?[A-Za-z_]\w*(?:(?:\.|::|#)[A-Za-z_]\w*)*(?:\(\))?$")
 _PARTS_RE = re.compile(r"\.|::|#")
 _FILE_RE = re.compile(r"(?<![\w/.-])((?:[\w.-]+/)*[\w-]+\.[A-Za-z]{1,5})(?![\w/-])")
+# Endings that make a dotted name a file (`uv.lock`, `pyproject.toml`), not code (`mutex.lock()`
+# has its parentheses, `Path.lock` a capital).
+_FILE_ENDING_RE = re.compile(
+    r"^[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.(?:toml|lock|txt|json|ya?ml|cfg|ini|conf|md|rst|py|pyi|rs|go|"
+    r"js|mjs|ts|tsx|rb|java|kt|sh|ps1|cmd|bat|exe|html|css|xml|csv|env|whl|zip|gz|tar)$"
+)
 
 
 class CodeNames:
@@ -137,9 +151,9 @@ class CodeNames:
 
 
 def _span_parts(span: str) -> list[str]:
-    span = span.strip().strip("<>")
-    if not _NAME_RE.match(span):
-        return []  # `key: value`, `timedelta(days=31)`, a command: not a name
+    span = span_target(span).strip().strip("<>")
+    if not _NAME_RE.match(span) or _FILE_ENDING_RE.match(span):
+        return []  # `key: value`, `timedelta(days=31)`, a command, a file: not a name
     return [p for p in _PARTS_RE.split(span.lstrip("~!.").removesuffix("()")) if p]
 
 
@@ -181,7 +195,7 @@ def priority(statement: Statement, names: CodeNames) -> int:
         score -= 3
     if _ADVICE_RE.search(text):
         score -= 2
-    if _HISTORY_RE.search(text):
+    if _HISTORY_RE.search(text) or _PAST_OPENING_RE.match(statement.paragraph):
         score -= 1
     return score
 

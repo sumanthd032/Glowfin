@@ -96,6 +96,12 @@ def test_previous_release_is_the_tag_before_head(repo: Path) -> None:
         (Statement("README.md", 1, "It is a friendly tool for everyone."), False),
         (Statement("README.md", 1, "Version 2."), False),
         (Statement("CONTRIBUTING.md", 1, "Reviews take 3 days on average."), False),
+        (Statement("docs/coding_guidelines.md", 1, "The timeout is 30 seconds."), False),
+        (
+            Statement("site/community/contribution_guidelines/api.md", 1, "Timeouts are 30 s."),
+            False,
+        ),
+        (Statement("docs/communityguide.md", 1, "The timeout is 30 seconds."), True),
         (Statement("README.md", 1, "tool serve --port 8000", block="bash"), False),
         (Statement("README.md", 1, "tool serve  # listens on port 8000", block="bash"), True),
         (Statement("README.md", 1, "[Docs](docs/index.md) · [API v2](docs/api.md)"), False),

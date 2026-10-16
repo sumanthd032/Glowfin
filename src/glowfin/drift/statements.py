@@ -160,6 +160,16 @@ class Statement:
         return self.block is not None
 
 
+_TITLED_RE = re.compile(r"^(?:[^<>]*\S)\s+<([^<>\s]+)>$")
+
+
+def span_target(span: str) -> str:
+    """What a code span refers to: the target of a Sphinx reference written with a title
+    (``Response.raise_for_status() <requests.Response.raise_for_status>``), else the span."""
+    titled = _TITLED_RE.match(span.strip())
+    return titled.group(1) if titled else span
+
+
 def code_spans(text: str) -> tuple[str, ...]:
     return tuple((m.group(1) or m.group(2)).strip() for m in _CODE_SPAN_RE.finditer(text))
 
