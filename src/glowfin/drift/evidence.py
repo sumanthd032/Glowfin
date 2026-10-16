@@ -28,6 +28,7 @@ statement are in what is shown:
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -48,6 +49,12 @@ NON_CODE_KINDS = frozenset({"section", "config", "target", "stage", "cell", "mar
 # is documentation, not the code the docs describe.
 _DOC_TREE_RE = re.compile(r"^(?:docs?|documentation|website)/")
 
+_DOC_SUFFIXES = frozenset({"md", "mdx", "markdown", "rst", "adoc", "asciidoc", "txt"})
+_CODE_SUFFIXES = frozenset(
+    "py go rs js jsx mjs cjs ts tsx java kt rb php cs c h cc cpp hpp swift scala sh".split()
+)
+_MIN_DOC_FILES = 5
+
 MAX_ANCHORS = 6
 # An anchor found in more chunks than this is common in the code: it doesn't pick a chunk.
 COMMON_ANCHOR_HITS = 25
@@ -62,6 +69,11 @@ _VALUE_RE = re.compile(r"^[A-Za-z][\w-]{0,30}$")
 _RAISES_RE = re.compile(r"\b(?:raise[sd]?|raising|throws?|thrown|throwing)\b", re.IGNORECASE)
 _TYPE_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9_]*$")
 MAX_LISTED = 8
+# String literals on one line: a name inside one is mentioned (a log message), not used. Single
+# quotes only outside Rust, where they also mark lifetimes (`&'a str`).
+_DOUBLE_QUOTED_RE = re.compile(r'"(?:\\.|[^"\\\n])*"|`[^`\n]*`')
+_SINGLE_QUOTED_RE = re.compile(r"'(?:\\.|[^'\\\n])*'")
+_IDENTIFIER_RE = re.compile(r"[A-Za-z_][\w$]*")
 # A statement about what happens when a setting is left out ("enabled even when the config has no
 # `waitForPodsReady` section", "defaults to 30").
 _UNSET_RE = re.compile(
@@ -103,7 +115,11 @@ def anchors_of(statement: Statement) -> list[str]:
             continue
         route = _ROUTE_RE.fullmatch(text)
         if route:
-            found += [text, f'"/{route.group(1)}"']  # registered under a prefix: "/series"
+            if text.endswith("/"):
+                # A prefix (`/api/`): code registers paths as strings starting with it.
+                found += [f'"{text}', f"'{text}", text]
+            else:
+                found += [text, f'"/{route.group(1)}"']  # registered under a prefix: "/series"
             continue
         if _QUALIFIED_RE.fullmatch(text):
             text = re.split(r"\.|::|#", text)[-1]  # the name itself, however it is reached
@@ -173,10 +189,39 @@ def quoted(value: str) -> tuple[str, str]:
     return f'"{value}"', f"'{value}'"
 
 
-def is_product_code(path: str, about_tests: bool = False) -> bool:
-    """Whether code at ``path`` can be evidence: not documentation tooling, and not a test
-    unless the documentation is about tests."""
-    return not _DOC_TREE_RE.match(path) and (about_tests or not is_test_path(path))
+def doc_folders(files: Iterable[str]) -> frozenset[str]:
+    """Top-level folders that hold mostly documentation (mdBook's ``guide/``, a Hugo ``site/``):
+    the code in them builds the docs or is an example in them."""
+    docs: Counter[str] = Counter()
+    code: Counter[str] = Counter()
+    for path in files:
+        top, sep, rest = path.partition("/")
+        if not sep:
+            continue
+        suffix = rest.rsplit(".", 1)[-1].lower() if "." in rest else ""
+        if suffix in _DOC_SUFFIXES:
+            docs[top] += 1
+        elif suffix in _CODE_SUFFIXES:
+            code[top] += 1
+    return frozenset(
+        t
+        for t, n in docs.items()
+        # Test folders full of Markdown fixtures stay tests (shown for docs about tests).
+        if n >= _MIN_DOC_FILES and n >= code[t] and not is_test_path(f"{t}/x.py")
+    )
+
+
+def is_product_code(
+    path: str, about_tests: bool = False, docs: frozenset[str] = frozenset()
+) -> bool:
+    """Whether code at ``path`` can be evidence: not in the documentation's own folders
+    (``docs``, see :func:`doc_folders`), and not a test unless the documentation is about
+    tests."""
+    return (
+        not _DOC_TREE_RE.match(path)
+        and path.partition("/")[0] not in docs
+        and (about_tests or not is_test_path(path))
+    )
 
 
 def words_of(statement: Statement) -> set[str]:
@@ -192,16 +237,29 @@ def rare_anchors(anchors: Iterable[str], counts: dict[str, int]) -> list[str]:
 def rank_anchor_hits(
     hits: Sequence[IndexChunk], anchors: Iterable[str], counts: dict[str, int]
 ) -> list[IndexChunk]:
-    """Chunks holding the statement's rare anchors: most distinct anchors in code lines first,
-    then in any line, then the shortest (where they are most of what the chunk is about).
-    ``counts`` is how many chunks of the code hold each anchor."""
+    """Chunks holding the statement's rare anchors: most distinct anchors in code lines first
+    (names counted where the code uses them, not inside its strings: a log message naming a
+    type says little about what the code does with it), then in any line, then the shortest
+    (where they are most of what the chunk is about). ``counts`` is how many chunks of the code
+    hold each anchor."""
     rare = rare_anchors(anchors, counts)
 
-    def key(chunk: IndexChunk) -> tuple[int, int, int]:
+    def key(chunk: IndexChunk) -> tuple[int, int, int, int]:
         code = "\n".join(code_lines(chunk.body.splitlines()))
-        return (-sum(a in code for a in rare), -sum(a in chunk.body for a in rare), len(chunk.body))
+        used = _without_strings(code, chunk.language)
+        return (
+            -sum((a in used) if _IDENTIFIER_RE.fullmatch(a) else (a in code) for a in rare),
+            -sum(a in code for a in rare),
+            -sum(a in chunk.body for a in rare),
+            len(chunk.body),
+        )
 
     return sorted((c for c in hits if any(a in c.body for a in rare)), key=key)
+
+
+def _without_strings(code: str, language: str) -> str:
+    code = _DOUBLE_QUOTED_RE.sub('""', code)
+    return code if language == "rust" else _SINGLE_QUOTED_RE.sub("''", code)
 
 
 def code_lines(lines: Sequence[str]) -> list[str]:

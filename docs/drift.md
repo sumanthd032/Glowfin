@@ -163,21 +163,24 @@ What the first three checks can't settle goes to an LLM, set up for precision:
 - each statement is shown with the definitions of the names it mentions (in the class it names,
   `Gson.fromJson`, and the overload taking the types it gives, `fromJson(Reader, TypeToken)`),
   the code holding the exact text it names (a flag as a flag library declares it, `"color"`;
-  a route's last segment, `"/series"`), the code holding most of the values it lists as strings
-  ("one of `path`, `line`, `column` or `match`": where the code decides what each means), where
+  a route's last segment, `"/series"`; a path prefix as the start of a string, `"/api/`), the
+  code holding most of the values it lists as strings ("one of `path`, `line`, `column` or
+  `match`": where the code decides what each means), where
   the code raises what a statement says is raised (`raise Timeout`, `throw new Timeout`), where
   the code fills in a setting a statement about defaults names ("enabled even when the
   configuration has no `waitForPodsReady` section": `cfg.WaitForPodsReady = ...` in the code that
   sets defaults, often far from where the setting is read), and
-  the code most related to it, cut to the lines around what it names. Only the code the docs
-  describe is shown: not tests (unless the documentation is about tests), and not the code that
-  builds the docs site (a `docs/` or `website/` folder's plugins and tables). Several statements
-  share one call. Under a heading that names one source file
-  ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement come first,
-  since a sentence like "returns the score" there means that file's function, a nested list
-  item is read with the item above it ("high: >= 0.75" under "Returns the score and verdict"),
-  and a sentence that leans on the one before it ("It is set to 1000 by default.") is read with
-  that sentence;
+  the code most related to it, cut to the lines around what it names. Code that uses a name
+  comes before code that only mentions it in a message. Only the code the docs describe is
+  shown: not tests (unless the documentation is about tests), and not the code in the
+  documentation's own folders (a `docs/` or `website/` folder, or any top-level folder holding
+  mostly documentation, such as mdBook's `guide/`): plugins that build the site, tables for it,
+  example projects. Several statements share one call. Under a heading that names one source
+  file ("### scorer.py: Grounding scorer"), the parts of that file closest to the statement
+  come first, since a sentence like "returns the score" there means that file's function, a
+  nested list item is read with the item above it ("high: >= 0.75" under "Returns the score and
+  verdict"), and a sentence that leans on the one before it ("It is set to 1000 by default.") is
+  read with that sentence;
 - an "incorrect" verdict must cite the lines that show it, in the code rather than its tests (a
   test checks its own example, not the one in the docs). A second, narrower call then reads the
   statement within its whole paragraph, since a later sentence may limit it ("With this feature
@@ -191,10 +194,11 @@ What the first three checks can't settle goes to an LLM, set up for precision:
   to a default the cited function doesn't) and where a value the cited lines compute is used
   next (a flag computed there and acted on further down);
 - a last call asks the opposite question, "is this statement right?", with all the code found
-  for the statement in the opposite order, and is asked to consider defaults, callers, values
-  set elsewhere and loose wording. The finding stands only if this call too says the statement is wrong and quotes the
-  code that rules it out. Models lean towards agreeing with the question they are asked; a
-  contradiction that survives both questions is far more often real;
+  for the statement, and is asked to consider defaults, callers, values set elsewhere and loose
+  wording. It is asked twice, with the code in both orders, and the finding stands only if both
+  answers say the statement is wrong and quote the code that rules it out. Models lean towards
+  agreeing with the question they are asked, and a small model's answer can turn on which code
+  it reads first; a contradiction that survives all of these questions is far more often real;
 - verdicts are asked for at temperature 0, so the same evidence gets the same verdict. A reply
   that isn't valid JSON is read verdict by verdict, and statements it leaves out are asked once
   more;
@@ -629,8 +633,9 @@ own docs (changed defaults, renamed environment variables, functions and command
 script, a changed port), and a clean copy checks for false alarms. With Gemini 3.5 Flash-Lite the
 checks together find all nine with no false alarms, and also flag lines of that copy's docs that
 were already wrong (checked by hand): one to three of the three, depending on the run. With the
-weaker Gemini 3.1 Flash-Lite they find all nine and all three, with no false alarms (one or two
-before the last look described in [Statements](#statements) was added), for about 74,000 tokens
+weaker Gemini 3.1 Flash-Lite they find all nine and two of the three, with one false alarm
+(two before the last look described in [Statements](#statements) was added): "Mounts all API
+routers under `/api/`", where each router sets the prefix itself. That costs about 74,000 tokens
 on the first run and none on an unchanged rerun.
 
 **The LLM check on large projects.** On Flask, Gson, ripgrep and Prometheus, with Gemini 3.5
@@ -640,3 +645,15 @@ Two are reported as contradicted, and both are real: ripgrep's FAQ lists four `-
 while the code has had a fifth, `highlight`, since 2025, and Prometheus' recording rules page
 says `promtool check rules` prints the parsed rules, while it prints how many it found. Each
 project takes about 45,000 tokens and 100 seconds.
+
+On twelve more projects (cobra, requests, mdBook, jekyll, uv, cluster-api, fastapi, vite,
+pydantic, curl, argo-cd and kueue), with the weaker Gemini 3.1 Flash-Lite, an earlier version of
+this check reported 11 contradictions among the 660 statements it asked about, and all 11 were
+wrong when checked by hand: a caller falling back to a default the cited function doesn't set, a
+default filled in by another file, a flag computed in one place and acted on further down, a
+coding guideline, a paragraph about how things used to work, code that builds the docs site.
+Each led to one of the rules above. Run again on the five projects that had them, it reported 2
+contradictions among 299 statements, both wrong too; with the changes they then led to (code
+that uses a name ranked above code that only logs it, the last look asked in both orders), one
+is found to be correct and the other is dropped, while the ripgrep and Prometheus errors are
+still reported. Each of these projects takes 60,000 to 85,000 tokens per run on that model.

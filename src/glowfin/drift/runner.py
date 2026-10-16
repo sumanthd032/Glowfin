@@ -39,6 +39,7 @@ from glowfin.drift.evidence import (
     NON_CODE_KINDS,
     anchors_of,
     definitions_for,
+    doc_folders,
     focus,
     is_product_code,
     lines_around,
@@ -412,6 +413,7 @@ async def check_statements(
         return redact_excerpts(found)[0] if redact else found
 
     judge = StatementJudge(llm, cache, around=around)
+    doc_tree = doc_folders(workspace.tree.files)
     total = min(len(unknown), max_llm_statements)
     report("claims", 0, total)
     items: list[Item] = []
@@ -421,7 +423,7 @@ async def check_statements(
         if new >= max_llm_statements:
             left = len(unknown) - i
             break
-        excerpts = await _evidence(state, repo, statement, symbols)
+        excerpts = await _evidence(state, repo, statement, symbols, doc_tree)
         if not excerpts:
             continue
         item = Item(statement, redact_excerpts(excerpts)[0] if redact else excerpts)
@@ -539,7 +541,11 @@ def needs_llm(statement: Statement) -> bool:
 
 
 async def _evidence(
-    state: Any, repo: RepoRecord, statement: Statement, symbols: Any
+    state: Any,
+    repo: RepoRecord,
+    statement: Statement,
+    symbols: Any,
+    docs: frozenset[str] = frozenset(),
 ) -> list[ContextExcerpt]:
     """The code a statement is about (see :mod:`glowfin.drift.evidence`), best first: the file
     its heading names, the definitions of the names it mentions, the code holding the exact
@@ -575,7 +581,7 @@ async def _evidence(
         found = await asyncio.to_thread(
             store.search_literals, settings, COMMON_ANCHOR_HITS + 1, where="category = 'code'"
         )
-        found = [c for c in found if is_product_code(c.file_path)]
+        found = [c for c in found if is_product_code(c.file_path, docs=docs)]
         if 0 < len(found) <= COMMON_ANCHOR_HITS:
             # Code that fills in defaults first (`defaults.go`, `SetDefaults`), then the shortest.
             chunks += sorted(
@@ -597,9 +603,13 @@ async def _evidence(
             code = [c for c in found if not is_test_path(c.file_path)] or found
             chunks += sorted(code, key=lambda c: len(c.body))[:_LISTING_CHUNKS]
             rare += [text for group in groups for text in group]
+    about_tests = is_test_path(statement.doc_file)
     if anchors:
         hits, found_rare = await _anchor_hits(store, anchors)
-        chunks += hits[:_ANCHOR_CHUNKS]
+        # Tests and doc tooling are dropped below anyway: they mustn't take the places first.
+        chunks += [c for c in hits if is_product_code(c.file_path, about_tests, docs)][
+            :_ANCHOR_CHUNKS
+        ]
         rare += found_rare
     if candidates:
         scored = await asyncio.to_thread(
@@ -607,9 +617,10 @@ async def _evidence(
         )
         threshold = state.reranker.relevance_threshold
         chunks += [c for c, score in scored if score >= threshold]
-    about_tests = is_test_path(statement.doc_file)
     chunks = [
-        c for c in chunks if c.category == "code" and is_product_code(c.file_path, about_tests)
+        c
+        for c in chunks
+        if c.category == "code" and is_product_code(c.file_path, about_tests, docs)
     ]
     words = words_of(statement)
     unique = [

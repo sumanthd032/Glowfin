@@ -48,7 +48,7 @@ if TYPE_CHECKING:
 
 logger = get_logger("drift.judge")
 
-JUDGE_VERSION = 6
+JUDGE_VERSION = 7
 BATCH_STATEMENTS = 5
 BATCH_EXCERPTS = 8
 
@@ -288,17 +288,21 @@ class StatementJudge:
         data = _fields(raw)
         reason = _unconfirmed(data, shown)
         if reason is None:
-            # The opposite question, with all the code found, in the opposite order: what makes
-            # the statement right may be in a file the contradiction didn't cite (a default
-            # filled in elsewhere).
+            # The opposite question, with all the code found: what makes the statement right
+            # may be in a file the contradiction didn't cite (a default filled in elsewhere).
+            # Asked with the code in both orders, and both must find it wrong: a small model's
+            # answer can turn on which code it reads first.
             every = shown + [e for e in excerpts if e not in shown]
-            flipped = (
-                f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n{paragraph}"
-                "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in reversed(every))
-            )
-            self.calls += 1
-            raw = await self.llm.complete([{"role": "user", "content": flipped}], _DEFEND_SYSTEM)
-            reason = _undefended(_fields(raw), every)
+            for order in (every[::-1], every):
+                asked = (
+                    f"Statement (from {s.doc_file}:{s.line}{_where(s)}): {s.text}\n\n{paragraph}"
+                    "Code:\n\n" + "\n\n".join(format_excerpt(e) for e in order)
+                )
+                self.calls += 1
+                raw = await self.llm.complete([{"role": "user", "content": asked}], _DEFEND_SYSTEM)
+                reason = _undefended(_fields(raw), every)
+                if reason is not None:
+                    break
         if reason is None:
             return judged
         judged.verdict = "unverifiable"

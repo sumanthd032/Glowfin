@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import re
 import shutil
 import subprocess
 import sys
@@ -77,23 +78,48 @@ def make_copy(source: Path, target: Path, mutations: list[dict[str, Any]]) -> No
         _git(target, "commit", "-qm", "planted drift")
 
 
-def caught(mutation: dict[str, Any], findings: list[dict[str, Any]]) -> bool:
+_MARKUP_RE = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+|[`*_>#|]")
+
+
+def _plain(text: str) -> str:
+    return " ".join(_MARKUP_RE.sub(" ", text).lower().split())
+
+
+def _covers(finding: dict[str, Any], expected: dict[str, Any], docs: Path | None) -> bool:
+    """Whether ``finding`` is about the expected doc line: on it, or a statement starting on
+    the line before that runs onto it (checked in the docs under ``docs``). A neighbouring
+    list item or sentence doesn't count."""
+    line = int(finding["doc_line"])
+    if finding["doc_file"] != expected["file"]:
+        return False
+    if line == expected["line"]:
+        return True
+    if line != expected["line"] - 1 or docs is None:
+        return False
+    try:
+        lines = (docs / expected["file"]).read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return False
+    start = _plain(lines[expected["line"] - 1])[:30] if expected["line"] <= len(lines) else ""
+    return bool(start) and start in _plain(str(finding.get("claim") or ""))
+
+
+def caught(
+    mutation: dict[str, Any], findings: list[dict[str, Any]], docs: Path | None = None
+) -> bool:
     return any(
-        f["status"] in FLAGGED
-        and f["doc_file"] == e["file"]
-        and abs(int(f["doc_line"]) - e["line"]) <= 1
-        for e in mutation["expect"]
-        for f in findings
+        f["status"] in FLAGGED and _covers(f, e, docs) for e in mutation["expect"] for f in findings
     )
 
 
-def score(report: dict[str, Any], spec: dict[str, Any]) -> None:
-    """Fill in ``mutations``, ``summary`` and each run's ``unexplained`` from its findings."""
+def score(report: dict[str, Any], spec: dict[str, Any], docs: Path | None = None) -> None:
+    """Fill in ``mutations``, ``summary`` and each run's ``unexplained`` from its findings
+    (``docs``: a copy of the snapshot, whose documentation every run shares)."""
     known = spec.get("known_stale", [])
     runs = report["runs"]
 
     def is_known(finding: dict[str, Any]) -> bool:
-        return caught({"expect": known}, [finding])
+        return caught({"expect": known}, [finding], docs)
 
     clean_keys = {
         (f["doc_file"], f["doc_line"])
@@ -106,7 +132,7 @@ def score(report: dict[str, Any], spec: dict[str, Any]) -> None:
         if run is None:
             continue
         for mutation in mutation_set["mutations"]:
-            hit = caught(mutation, run["findings"])
+            hit = caught(mutation, run["findings"], docs)
             results.append(
                 {"set": mutation_set["name"], "mutation": mutation["name"], "caught": hit}
             )
@@ -115,7 +141,7 @@ def score(report: dict[str, Any], spec: dict[str, Any]) -> None:
             for f in run["findings"]
             if f["status"] in FLAGGED
             and not is_known(f)
-            and not any(caught(m, [f]) for m in mutation_set["mutations"])
+            and not any(caught(m, [f], docs) for m in mutation_set["mutations"])
             and (f["doc_file"], f["doc_line"]) not in clean_keys
         ]
     all_findings = [f for run in runs.values() for f in run["findings"]]
@@ -123,7 +149,7 @@ def score(report: dict[str, Any], spec: dict[str, Any]) -> None:
     report["summary"] = {
         "caught": sum(r["caught"] for r in results),
         "mutations": len(results),
-        "known_found": sum(caught({"expect": [k]}, all_findings) for k in known),
+        "known_found": sum(caught({"expect": [k]}, all_findings, docs) for k in known),
         "known": len(known),
         "clean_flagged": len(clean_keys),
         "unexplained_flagged": sum(len(r.get("unexplained", [])) for r in runs.values()),
@@ -182,8 +208,9 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
         run = await run_drift_on(state, root, f"drift-{mutation_set['name']}", tap)
         report["runs"][mutation_set["name"]] = run
         for mutation in mutation_set["mutations"]:
-            print(f"  [{'x' if caught(mutation, run['findings']) else ' '}] {mutation['name']}")
-    score(report, spec)
+            hit = caught(mutation, run["findings"], clean)
+            print(f"  [{'x' if hit else ' '}] {mutation['name']}")
+    score(report, spec, clean)
     return report
 
 
@@ -203,7 +230,8 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     if args.rescore:
         report = json.loads(args.rescore.read_text())
-        score(report, json.loads(MUTATIONS.read_text()))
+        clean = args.work_dir.expanduser() / "drift" / "clean"
+        score(report, json.loads(MUTATIONS.read_text()), clean if clean.is_dir() else None)
     elif not (args.base_url and args.model):
         parser.error("--base-url and --model are required (or --rescore REPORT)")
     else:

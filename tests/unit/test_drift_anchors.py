@@ -8,6 +8,7 @@ from glowfin.drift.evidence import (
     anchors_of,
     code_lines,
     definitions_for,
+    doc_folders,
     focus,
     is_product_code,
     lines_around,
@@ -53,6 +54,8 @@ def test_anchors_are_written_as_the_code_writes_them() -> None:
     ]
     # A route as a router registers it under a prefix.
     assert anchors_of(_s("`/api/v1/series` returns series.")) == ["/api/v1/series", '"/series"']
+    # A prefix: the code registers paths as strings starting with it.
+    assert anchors_of(_s("Mounts the routers under `/api/`.")) == ['"/api/', "'/api/", "/api/"]
     assert anchors_of(_s('It defaults to `15d` and logs "retention reached" once.')) == [
         "15d",
         "retention reached",
@@ -151,6 +154,22 @@ def test_documentation_tooling_and_tests_are_not_evidence() -> None:
     assert is_product_code("src/docs/render.py")  # a module named docs inside the code
 
 
+def test_folders_of_mostly_documentation_are_documentation() -> None:
+    files = [f"guide/src/{n}.md" for n in range(8)] + [
+        "guide/src/for_developers/wordcount/src/main.rs",
+        "crates/core/src/lib.rs",
+        "crates/core/README.md",
+        "README.md",
+    ]
+    docs = doc_folders(files)
+    assert docs == {"guide"}
+    assert not is_product_code("guide/src/for_developers/wordcount/src/main.rs", docs=docs)
+    assert is_product_code("crates/core/src/lib.rs", docs=docs)
+    # A few pages beside the code don't make a folder documentation.
+    assert doc_folders([f"pkg/{n}.md" for n in range(3)] + ["pkg/a.go"]) == frozenset()
+    assert doc_folders([f"tests/fixtures/{n}.md" for n in range(9)]) == frozenset()
+
+
 def test_lines_around_a_call() -> None:
     body = "\n".join(f"line {n}" for n in range(100, 140))
     cut = lines_around(_chunk(body, start=100), 130, 8)
@@ -196,6 +215,20 @@ def test_hits_with_the_rare_anchor_in_code_come_before_docstrings_and_comments()
     counts = {"required_methods": 2, "route": 40}
     ranked = rank_anchor_hits([docstring, common, code], ["required_methods", "route"], counts)
     assert ranked == [code, docstring]  # `route` is too common to pick a chunk
+
+
+def test_a_name_the_code_uses_ranks_above_the_name_in_a_message() -> None:
+    message = _chunk(
+        'fn run(stdin: Stdin) {\n    warn!("Error writing the RenderContext");\n}',
+        path="src/pre.rs",
+    )
+    used = _chunk(
+        "fn render(ctx: &RenderContext, stdin: Stdin) {\n    write(stdin, ctx);\n    done();\n}",
+        path="src/render.rs",
+    )
+    message.language = used.language = "rust"
+    counts = {"RenderContext": 3, "stdin": 3}
+    assert rank_anchor_hits([message, used], ["RenderContext", "stdin"], counts) == [used, message]
 
 
 def test_code_lines_leave_out_comments_and_docstrings() -> None:

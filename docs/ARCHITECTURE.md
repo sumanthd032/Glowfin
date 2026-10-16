@@ -529,15 +529,17 @@ app shows them within seconds.
 - Evidence per statement (`evidence.py`): the definitions of the names it mentions (overloads in
   one class are one place; a qualified name looks in its class, parameter types pick the
   overload), the code holding its rare exact texts (anchors: names as code writes them, flags as
-  flag libraries declare them, a route's last segment, quoted messages; code lines ranked before
+  flag libraries declare them, a route's last segment, a path prefix opening a string, quoted
+  messages; code lines ranked before
   comments and docstrings; `raise X` / `throw new X` for a statement about raising), for a
   statement about defaults the code assigning the settings it names (`setting_anchors`:
   `.name = ` and its exported Go form, code that sets defaults first), the code
   holding most of the values it lists as strings (`ChunkStore.search_together`), then what the
-  hybrid retriever and reranker find most related. Product code only (`is_product_code`: no
-  tests unless the docs are about tests, nothing under a top-level `docs/`, `doc/`,
-  `documentation/` or `website/` folder), long chunks cut to the 40 lines around what the
-  statement names, about 900 tokens in all, secrets masked.
+  hybrid retriever and reranker find most related. Anchor hits rank names used as code above
+  names inside string literals. Product code only (`is_product_code`: no tests unless the docs
+  are about tests, nothing under a top-level `docs/`, `doc/`, `documentation/` or `website/`
+  folder or a top-level folder of mostly documentation, `doc_folders`), long chunks cut to the
+  40 lines around what the statement names, about 900 tokens in all, secrets masked.
 - Several statements share a call. The model is asked whether each is *incorrect*, verdict
   first, with "unverifiable" allowed; an "incorrect" verdict must cite lines outside tests and
   is confirmed by a second, narrower call that reads the statement's whole paragraph, states both
@@ -548,9 +550,10 @@ app shows them within seconds.
   also sees the callers of the cited definition (`_callers_of`: the lines around each call from
   the symbol table, not tests) and the next use of a specific name the cited lines assign
   (`_uses_after`). A last call (`_DEFEND_SYSTEM`) asks the opposite question, whether the
-  statement is right, with all the statement's evidence plus those excerpts in reverse order; only "wrong" with a quote from the code
-  shown keeps the finding. Replies that aren't valid JSON are read verdict by verdict;
-  statements a reply leaves out are asked once more.
+  statement is right, with all the statement's evidence plus those excerpts, once in each
+  order; only "wrong" with a quote from the code shown, both times, keeps the finding. Replies
+  that aren't valid JSON are read verdict by verdict; statements a reply leaves out are asked
+  once more.
   Its findings are medium confidence at most.
 - Verdicts are cached (DiskCache `drift`) by statement, context, evidence and model. If the LLM
   stops answering, the run keeps what it has and the report carries a notice.

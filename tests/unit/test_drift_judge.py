@@ -87,7 +87,8 @@ async def test_incorrect_is_confirmed_by_a_second_call() -> None:
     llm = ScriptedLLM([_verdict("incorrect")], _second_look())
     judge = StatementJudge(llm)  # type: ignore[arg-type]
     (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
-    assert judged.verdict == "incorrect" and judge.calls == 3  # first pass, second and last look
+    # The first pass, the second look and the last look, asked with the code in both orders.
+    assert judged.verdict == "incorrect" and judge.calls == 4
     assert "60 seconds" in llm.prompts[1][1]
 
 
@@ -105,6 +106,15 @@ async def test_a_contradiction_stands_only_if_asked_the_opposite_it_still_holds(
         assert judged.verdict == "unverifiable" and judge.calls == 3, reply
     # The opposite question, with the code in the opposite order.
     assert llm.prompts[2][0] == _DEFEND_SYSTEM
+
+
+async def test_the_last_look_must_find_it_wrong_with_the_code_in_either_order() -> None:
+    wrong = {"verdict": "wrong", "code_quote": "timeout = 30", "reason": "It is 30."}
+    right = {"verdict": "right", "code_quote": "", "reason": "Could be."}
+    llm = ScriptedLLM([_verdict("incorrect")], _second_look(), defend=[wrong, right])
+    judge = StatementJudge(llm)  # type: ignore[arg-type]
+    (judged,) = await judge.judge([_item("The timeout is 60 seconds.")])
+    assert judged.verdict == "unverifiable" and judge.calls == 4
 
 
 async def test_the_last_look_sees_all_the_code_found() -> None:
