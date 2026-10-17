@@ -163,6 +163,105 @@ def test_go_builtins_and_other_modules_are_not_this_repositorys_code() -> None:
     assert calls[("model", "Duration")] is None  # another module, despite the `model` folder
 
 
+def test_a_go_package_folder_whose_name_repeats_is_found_by_the_module_path() -> None:
+    # Prometheus: `rules/` and `cmd/promtool/testdata/rules/` (and more) end in `rules`.
+    table = SymbolTable(
+        [
+            _d("rules/manager.go", "NewManager"),
+            _d("notifier/manager.go", "NewManager"),
+            _d("cmd/promtool/testdata/rules/gen.go", "helper"),
+            _d("web/api/rules/list.go", "list"),
+        ],
+        [
+            _r("cmd/prometheus/main.go", "NewManager", "rules"),
+            _r("cmd/prometheus/main.go", "NewManager", "notifier"),
+        ],
+        [
+            ("cmd/prometheus/main.go", "rules", "github.com/org/repo/rules", ""),
+            ("cmd/prometheus/main.go", "notifier", "github.com/org/repo/notifier", ""),
+            ("web/web.go", "api", "github.com/org/repo/web/api/rules", ""),
+        ],
+    )
+    calls = {r.qualifier: _resolved(table, r) for r in table.refs}
+    assert calls == {
+        "rules": "rules/manager.go:NewManager",
+        "notifier": "notifier/manager.go:NewManager",
+    }
+
+
+def test_go_method_calls_stay_within_the_packages_a_package_imports() -> None:
+    imports = [
+        # `env` is declared in suite_test.go, which imports envtest; the test file doesn't.
+        ("ctl/suite_test.go", "envtest", "github.com/org/repo/internal/envtest", ""),
+        ("ctl/a.go", "helpers", "github.com/org/repo/helpers", ""),
+    ]
+    table = SymbolTable(
+        [
+            _d("internal/envtest/env.go", "Cleanup", "method", "Environment"),
+            _d("cache/inmemory.go", "Flush", "method", "InMemoryCache"),
+            _d("promql/value.go", "Result", "type"),
+            _d("helpers/h.go", "Helper"),
+            _d("ctl/a.go", "Run"),
+        ],
+        [
+            _r("ctl/ctl_test.go", "Cleanup", "env"),
+            _r("ctl/ctl_test.go", "Cleanup", "t"),
+            _r("ctl/a.go", "Flush", "w"),
+            _r("ctl/a.go", "Result", "recorder"),
+        ],
+        imports,
+    )
+    calls = {(r.qualifier, r.name): _resolved(table, r) for r in table.refs}
+    assert calls == {
+        ("env", "Cleanup"): "internal/envtest/env.go:Environment.Cleanup",
+        ("t", "Cleanup"): None,  # testing.T's
+        ("w", "Flush"): None,  # the package doesn't import cache: another library's Flush
+        ("recorder", "Result"): None,  # `x.Result()` is a method call, never a type
+    }
+
+
+def test_a_go_modules_root_package_is_its_root_folder() -> None:
+    table = SymbolTable(
+        [_d("command.go", "Execute"), _d("doc/md.go", "GenMarkdown")],
+        [_r("doc/md_test.go", "Execute", "cobra"), _r("cmd/x/main.go", "GenMarkdown", "doc")],
+        [
+            ("doc/md_test.go", "cobra", "github.com/org/cobra", ""),
+            ("cmd/x/main.go", "doc", "github.com/org/cobra/doc", ""),
+            ("cmd/x/main.go", "x", "github.com/org/cobra/cmd/x", ""),
+        ],
+    )
+    assert table.module_files("github.com/org/cobra", "doc/md_test.go") == ["command.go"]
+    calls = {r.qualifier: _resolved(table, r) for r in table.refs}
+    assert calls == {"cobra": "command.go:Execute", "doc": "doc/md.go:GenMarkdown"}
+
+
+def test_the_languages_own_globals_and_std_methods_are_not_repository_code() -> None:
+    table = SymbolTable(
+        [
+            _d("src/plugin.ts", "parse", "method", "PluginContext"),
+            _d("src/Json.java", "exit", "method", "Runner"),
+            _d("src/haystack.rs", "is_file", "method", "Haystack"),
+            _d("src/haystack.rs", "as_deref", "method", "Username"),
+        ],
+        [
+            _r("src/fetch.ts", "parse", "JSON"),
+            _r("src/Main.java", "exit", "System"),
+            _r("src/walk.rs", "is_file", "path"),
+            _r("src/walk.rs", "as_deref", "self.subdirectory"),
+            _r("src/haystack.rs", "is_file", "haystack"),
+        ],
+        [],
+    )
+    calls = {(r.file, r.qualifier): _resolved(table, r) for r in table.refs}
+    assert calls == {
+        ("src/fetch.ts", "JSON"): None,
+        ("src/Main.java", "System"): None,
+        ("src/walk.rs", "path"): None,
+        ("src/walk.rs", "self.subdirectory"): None,
+        ("src/haystack.rs", "haystack"): "src/haystack.rs:Haystack.is_file",  # named after it
+    }
+
+
 def test_calls_on_the_methods_own_receiver_follow_its_type() -> None:
     def method(file: str, name: str, parent: str, start: int, end: int, signature: str) -> DefRow:
         return DefRow(file, name, parent, "method", start, end, None, signature)

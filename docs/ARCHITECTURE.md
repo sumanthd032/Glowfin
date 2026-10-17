@@ -230,12 +230,20 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
     shares the name;
   - an import of another project's code (Go's standard library or another module, a Python,
     Java or JS package the repository doesn't contain) never resolves to a definition here;
-    the repository's Go module paths are learned from its own imports;
+    the repository's Go module paths are learned from its own imports, and an import of a
+    module path maps to exactly that folder (the module's root package to the root);
   - a bare call never reaches a method in Go, Python, JS/TS or Rust (Go's `len(x)` is not a
     `len` method), and in Python and JS/TS it reaches other files only through imports (and
     pytest's `conftest.py`);
   - calls on literals, and methods every standard type has (`value.length()`,
-    `entry.getKey()`, `x.as_ref()`), link only when the object is named after the class;
+    `entry.getKey()`, `x.as_ref()`, `path.is_file()`), link only when the object is named
+    after the class;
+  - a method called on some object in Go reaches a method (never a type or function), of a
+    package that the caller's package is, or imports: `w.Flush()` on another library's writer
+    is not the repository's only `Flush`, and `t.Cleanup()` in a test is the testing
+    package's. A variable declared in another file of the package carries that file's imports;
+  - the language's own global objects (`JSON.parse()`, `Promise.all()`, `System.exit()`) never
+    reach the repository's code;
   - a shared last word is not a type's name (`listener` is not a `pipeListener`), a module is
     not an object (`flask.url_for()` is the module's function), and a type reached through
     another module (`io::Error::new`) is not this repository's `Error`;
@@ -243,6 +251,8 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
     common to follow on an unknown object
 - Go methods are named after their receiver type (`Command.AddCommand`), as other languages'
   methods are after their class
+- `call_sites` lists the calls that reach one definition, each with its line and the definition
+  it sits in; `calls_in` what one definition calls
 - Powers the exact-symbol search channel, graph neighbours, citation labels and the repo map
 
 ### repomap.json: Repo map

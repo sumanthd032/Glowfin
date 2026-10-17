@@ -177,6 +177,15 @@ still read when the new names are absent.
   names (a call to `get` no longer pulls in every function called `get`), and a caller or callee
   reaches the prompt only if the reranker finds it relevant to the question.
 - Citations name the exact definition they point into.
+- Call resolution is stricter where a method name alone decided it: in Go, a method called on some
+  object only reaches a method of a package the caller's package is or imports (not `t.Cleanup()`
+  in a test, not another library's `w.Flush()`, never a type), the language's own globals
+  (`JSON.parse()`, `System.exit()`) never reach repository code, and Rust standard methods such as
+  `as_deref` and `is_file` need an object named after the type. Over 16 large repositories this
+  drops about 3,300 links (44 of 46 hand-checked were wrong; the other two were interface calls
+  linked to their only implementation), and Go imports of a folder whose name repeats elsewhere
+  (`rules/` in Prometheus) or of a module's root package now resolve, adding about 280 links.
+  Diagrams, tours, `explain` and the drift checks' callers use the same resolution.
 - The embedder runs its 8-bit export by default: on the retrieval benchmark it finds the same
   answers as full precision while indexing 1.4x faster in 0.6 GB less memory. Indexing a
   repository from scratch is about 1.65x faster overall (Glowfin: 166 s to 100 s), re-indexing

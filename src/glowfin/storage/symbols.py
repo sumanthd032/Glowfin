@@ -84,9 +84,33 @@ BUILTIN_MEMBERS = frozenset(
         "to_vec", "push_str", "unwrap_or", "unwrap_or_else", "map_err", "and_then", "ok_or",
         "read_to_end", "read_to_string", "write_all", "write_str", "try_from", "try_into",
         "partial_cmp", "hash", "drop", "strip_prefix", "strip_suffix", "starts_with", "ends_with",
-        "split_once", "to_lowercase", "to_uppercase", "open",
+        "split_once", "to_lowercase", "to_uppercase", "open", "as_deref", "as_deref_mut",
+        "as_path", "as_os_str", "to_path_buf", "to_str", "file_name", "file_stem", "extension",
+        "is_file", "is_dir", "exists", "current_dir", "args", "arg", "envs", "spawn", "lines",
+        "cloned", "copied", "enumerate", "zip", "chain", "rev", "nth", "position", "or_insert",
+        "or_insert_with", "or_default", "get_mut", "as_slice", "into_inner",
     }
 )  # fmt: skip
+# Go tests' `t`, `b` and `tb`: a call on one is the testing package's (`t.Cleanup()`).
+_GO_TESTING_NAMES = frozenset({"t", "b", "tb"})
+# The language's own global objects, used without an import: `JSON.parse()`, `Math.max()`,
+# `System.exit()`. A call on one never reaches the repository's code.
+_GLOBAL_OBJECTS = {
+    "js": frozenset(
+        {
+            "JSON", "Math", "Object", "Array", "Promise", "Reflect", "Number", "String", "Date",
+            "console", "Intl", "Symbol", "Buffer", "process", "window", "document", "globalThis",
+            "navigator", "location", "localStorage", "sessionStorage", "performance", "Atomics",
+            "BigInt", "Proxy", "RegExp", "Error", "URL", "URLSearchParams", "crypto",
+        }
+    ),
+    "jvm": frozenset(
+        {
+            "System", "Math", "String", "Integer", "Long", "Double", "Float", "Boolean",
+            "Character", "Byte", "Short", "Thread", "Runtime", "StrictMath", "Class",
+        }
+    ),
+}  # fmt: skip
 _TYPE_KINDS = frozenset({"class", "struct", "interface", "trait", "type", "enum"})
 _LITERAL_STARTS = ('"', "'", "`", "[", "{")
 # A Go method's receiver name and type: `func (db *DB) run(`, `func (l *List[T]) Len(`.
@@ -245,6 +269,9 @@ class SymbolTable:
         self._imported_cache: dict[tuple[str, str, str], set[str] | None] = {}
         self._go_module_roots: list[str] | None = None
         self._file_edges: Counter[tuple[str, str]] | None = None
+        self._refs_by_file: dict[str, list[RefRow]] | None = None
+        self._type_names = {d.name for d in defs if d.kind in _TYPE_KINDS}
+        self._go_reach: dict[tuple[str, str], bool] = {}
 
     # --- lookups --------------------------------------------------------------------------------
 
@@ -261,6 +288,45 @@ class SymbolTable:
     def defs_in(self, file: str) -> list[DefRow]:
         """Every definition in ``file``, in source order."""
         return self.by_file.get(file, [])
+
+    def enclosing(self, file: str, line: int) -> DefRow | None:
+        """The innermost definition in ``file`` whose lines hold ``line``."""
+        around = [d for d in self.by_file.get(file, []) if d.start <= line <= d.end]
+        return min(around, key=lambda d: (d.end - d.start, -d.start), default=None)
+
+    def call_sites(self, target: DefRow) -> list[tuple[RefRow, DefRow | None]]:
+        """Where ``target`` is called: each call (its file and line) that resolves to it, with
+        the definition the call sits in. Calls inside ``target`` itself are left out."""
+        refs = self.refs_by_name.get(target.name, [])
+        if len(refs) > _MAX_CALLER_REFS:
+            return []
+        key = (target.file, target.start)
+        sites = []
+        for ref in refs:
+            if ref.file == target.file and target.start <= ref.line <= target.end:
+                continue
+            found = self.resolve(ref)
+            if found is not None and (found.file, found.start) == key:
+                sites.append((ref, self.enclosing(ref.file, ref.line)))
+        return sites
+
+    def calls_in(self, source: DefRow) -> list[tuple[RefRow, DefRow]]:
+        """What ``source`` calls: the first call of each definition it resolves to, in line
+        order. Calls to ``source`` itself are left out."""
+        if self._refs_by_file is None:
+            self._refs_by_file = defaultdict(list)
+            for r in sorted(self.refs, key=lambda r: r.line):
+                self._refs_by_file[r.file].append(r)
+        seen = {(source.file, source.start)}
+        calls = []
+        for ref in self._refs_by_file.get(source.file, []):
+            if not source.start <= ref.line <= source.end:
+                continue
+            found = self.resolve(ref)
+            if found is not None and (found.file, found.start) not in seen:
+                seen.add((found.file, found.start))
+                calls.append((ref, found))
+        return calls
 
     def callees(self, chunk_id: str, limit: int = 6) -> list[str]:
         """Chunks defining what ``chunk_id`` calls, most-called first."""
@@ -356,6 +422,8 @@ class SymbolTable:
                 found = [d for d in candidates if d.file in files]
                 if len(found) == 1:
                     return found[0]
+            if root in _GLOBAL_OBJECTS.get(family or "", ()) and root not in self._type_names:
+                return None
             # An object named after its type: `gson.fromJson()` on a Gson, `db.head.Compact()`
             # on a Head, when exactly one type fits (not `flask.url_for()`: a module).
             if len(candidates) > 1 and root not in imported:
@@ -375,6 +443,11 @@ class SymbolTable:
             target = candidates[0]
             if ref.name in BUILTIN_MEMBERS and not _named_after(ref.qualifier, target.parent):
                 return None
+            if family == "go" and root not in imported:
+                if target.kind != "method" or not self._go_reaches(ref.file, target.file):
+                    return None  # `w.Flush()` on another package's type
+                if root in _GO_TESTING_NAMES and ref.file.endswith("_test.go"):
+                    return None  # `t.Cleanup()` is testing's
             return target
         receiver = family in _RECEIVER_FAMILIES
         if receiver:
@@ -425,6 +498,24 @@ class SymbolTable:
             return None  # other packages only as `pkg.Name`
         return candidates[0] if len(candidates) == 1 else None
 
+    def _go_reaches(self, from_file: str, def_file: str) -> bool:
+        """Whether Go code in ``from_file`` can call a method defined in ``def_file`` on some
+        value: the same package, or a package its package imports (a variable declared in
+        another of its files carries that file's imports). True as well when one of those
+        imports is this repository's but can't be placed, since it might be that one."""
+        here, there = posixpath.dirname(from_file), posixpath.dirname(def_file)
+        if here == there:
+            return True
+        key = (here, there)
+        if key not in self._go_reach:
+            self._go_reach[key] = any(
+                files is not None and (not files or def_file in files)
+                for file in self._dirs.get(here, [])
+                for module, original in self.imports.get(file, {}).values()
+                for files in (self.imported_files(module, original, file),)
+            )
+        return self._go_reach[key]
+
     def imported_files(self, module: str, original: str, from_file: str) -> set[str] | None:
         """Files a name imported in ``from_file`` comes from.
 
@@ -455,7 +546,7 @@ class SymbolTable:
         if family == "go":
             roots = self._go_roots()
             if roots:
-                return not any(module.startswith(root) for root in roots)
+                return not any((module + "/").startswith(root) for root in roots)
             return "." not in module.split("/", 1)[0]  # the standard library: `fmt`, `net/http`
         if family == "jvm":  # the package's folder; `common.TestTypes` is a class in `common`
             parts = module.split(".")
@@ -522,6 +613,12 @@ class SymbolTable:
             path = posixpath.join(anchor, *parts) if parts else anchor
             return [c for c in (f"{path}.py", f"{path}/__init__.py") if c in self.files]
         if "/" in module:  # Go package path: files in the directory with the longest suffix match
+            for root in self._go_roots():  # exact when it names one of the repository's modules
+                folder = module.removeprefix(root) if module.startswith(root) else None
+                if module + "/" == root:
+                    folder = ""  # the module's root package
+                if folder is not None and folder in self._dirs:
+                    return list(self._dirs[folder])
             segments = module.split("/")
             for size in range(len(segments), 0, -1):
                 suffix = "/".join(segments[-size:])
