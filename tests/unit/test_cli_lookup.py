@@ -1,4 +1,4 @@
-"""How CLI commands find the repository they are about: id, name, folder, URL or cwd."""
+"""How commands find the repository they are about: id, name, folder, URL or cwd."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from glowfin.cli import _common
-from glowfin.cli._common import AmbiguousRepoError, indexable, match_repo
+from glowfin.storage import lookup
+from glowfin.storage.lookup import AmbiguousRepoError, indexable, match_repo
 from glowfin.storage.metadata import RepoRecord
 
 
@@ -73,7 +73,7 @@ def test_matches_clone_urls_and_owner_repo(
 ) -> None:
     hosted = {str(tmp_path / "api"): "github.com/acme/api"}
     monkeypatch.setattr(
-        _common, "_repo_web_key", lambda repo: hosted.get(str(Path(repo.source).resolve()))
+        lookup, "_repo_web_key", lambda repo: hosted.get(str(Path(repo.source).resolve()))
     )
     for target in (
         "https://github.com/acme/api",

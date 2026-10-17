@@ -27,10 +27,8 @@ from glowfin.cli._common import (
     complete_repo,
     display_path,
     emit_json,
-    is_url,
-    match_repo,
-    repo_at,
 )
+from glowfin.storage.lookup import is_url, match_repo, repo_at
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
