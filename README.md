@@ -44,6 +44,9 @@ from the code.
   flags, files and environment variables that are gone, documented defaults that differ, and
   statements the code contradicts. The first two need no LLM at all; a GitHub Action runs it on
   pull requests.
+- **For coding agents too.** `glowfin mcp` gives Claude Code, Cursor, VS Code and other MCP
+  clients the same search, definitions with their call sites, checked answers, fact-checks and
+  drift report as tools. Search and lookup are local and cost no tokens.
 
 ## Quick install
 
@@ -68,6 +71,7 @@ glowfin chat                      # a conversation, with follow-up questions
 glowfin tour "how a request is authenticated"   # the code behind a feature, in reading order
 glowfin diagram handle_request    # its callers and callees, as a tree or Mermaid
 glowfin drift .                   # find stale documentation
+claude mcp add glowfin -- glowfin mcp   # let Claude Code (or any MCP client) use it
 glowfin serve                     # launch the web app at http://localhost:8000
 glowfin doctor                    # check the setup when something doesn't work
 ```
@@ -84,7 +88,7 @@ or use the GitHub Action; see [Documentation drift](docs/drift.md).
 | **Languages** | Python, Go, JavaScript, TypeScript, Rust, C, C++, Java, Ruby, PHP, C#, Kotlin, Swift, Bash, SQL, plus docs, config and build files and notebooks |
 | **LLM backends** | Groq (default, free tier) · Anthropic · OpenAI · any OpenAI-compatible server (Gemini, OpenRouter, LM Studio, vLLM) · Ollama (fully local) |
 | **Runs locally** | embeddings, BM25, reranking, NLI grounding, diagrams, all indexes (`~/.glowfin/`) |
-| **Interfaces** | CLI · web app (`glowfin serve`) · REST + SSE API · GitHub Action · Docker |
+| **Interfaces** | CLI · web app (`glowfin serve`) · MCP server for coding agents (`glowfin mcp`) · REST + SSE API · GitHub Action · Docker |
 
 Only the LLM call leaves your machine, and with Ollama nothing does. The local models are
 downloaded from Hugging Face on first use. Backend and retrieval settings are documented in
@@ -102,6 +106,7 @@ FastAPI server
     │               → reranker
     ├── Generation  chunks → grounded prompt → LLM → citation validator → grounding scorer
     ├── Explore     tours: stops in reading order → verified notes · diagrams: symbol table
+    ├── Agents      MCP server on stdio: the same search, symbols, answers and drift as tools
     └── Drift       docs → statements → stale names + documented values (no LLM)
                     → LLM judge (cached) → Markdown / JSON / SARIF / annotations
 ```
@@ -112,6 +117,7 @@ Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 - [Quickstart](docs/quickstart.md)
 - [Documentation drift](docs/drift.md)
+- [Coding agents (MCP)](docs/mcp.md)
 - [Configuration](docs/configuration.md)
 - [API reference](docs/api-reference.md)
 - [Architecture](docs/ARCHITECTURE.md)

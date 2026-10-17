@@ -31,6 +31,8 @@ and module diagrams drawn from the index without an LLM.
 - [Quickstart](quickstart.md): install, index a repo, ask a question, take a tour, draw a
   diagram, run a drift check.
 - [Documentation drift](drift.md): what drift checks find, reports, pull requests and CI.
+- [Coding agents (MCP)](mcp.md): use Glowfin from Claude Code, Cursor, VS Code and other
+  MCP clients.
 - [Configuration](configuration.md): every `.glowfin.toml` option and environment variable.
 - [API reference](api-reference.md): REST endpoints and the SSE event stream.
 - [Architecture](ARCHITECTURE.md): how ingestion, retrieval, generation and drift fit together.

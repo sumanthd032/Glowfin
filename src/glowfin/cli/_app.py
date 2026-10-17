@@ -14,6 +14,7 @@ REPOS = "Repositories"
 QUESTIONS = "Questions"
 EXPLORE = "Exploring the code"
 DOCS = "Documentation"
+INTEGRATIONS = "Integrations"
 SETUP = "Setup"
 
 # Rich's own "pretty exception" boxes dump every internal frame (file paths, library source)

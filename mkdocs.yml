@@ -32,6 +32,7 @@ nav:
   - Home: index.md
   - Quickstart: quickstart.md
   - Documentation drift: drift.md
+  - Coding agents (MCP): mcp.md
   - Configuration: configuration.md
   - API reference: api-reference.md
   - Architecture: ARCHITECTURE.md

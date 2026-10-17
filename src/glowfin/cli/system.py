@@ -12,7 +12,7 @@ from rich.markup import escape
 from rich.table import Table
 
 from glowfin.cli import _common
-from glowfin.cli._app import SETUP, app, config_app, console, err, models_app
+from glowfin.cli._app import INTEGRATIONS, SETUP, app, config_app, console, err, models_app
 from glowfin.cli._common import display_path, emit_json
 from glowfin.cli.doctor import doctor
 
@@ -47,6 +47,50 @@ def serve(
 
 
 app.command(rich_help_panel=SETUP)(doctor)
+
+
+@app.command(rich_help_panel=INTEGRATIONS)
+def mcp(
+    repo: str = typer.Option(
+        None,
+        "--repo",
+        "-r",
+        help="The repository tools use when a call names none. Default: the one the client's "
+        "workspace is in.",
+        show_default=False,
+    ),
+) -> None:
+    """Run as an MCP server on stdio, for Claude Code, Cursor, VS Code and other agents.
+
+    Add it to Claude Code with: claude mcp add glowfin -- glowfin mcp
+    """
+    from glowfin import __version__
+    from glowfin.mcp.protocol import Server, run_stdio
+    from glowfin.mcp.tools import INSTRUCTIONS, Engine, build
+    from glowfin.utils.logger import configure_logging
+
+    if sys.stdin.isatty():
+        err.print(
+            "This is a server for MCP clients, which start it themselves. To use it from "
+            "Claude Code, run: claude mcp add glowfin -- glowfin mcp\n"
+            "Waiting for a client on stdin (Ctrl-C to stop)."
+        )
+    configure_logging(os.environ.get("GLOWFIN_LOG_LEVEL", "INFO"), force=True)
+    engine = Engine(repo)
+
+    def make(write: Any) -> Server:
+        server = Server(
+            build(engine),
+            name="glowfin",
+            title="Glowfin",
+            version=__version__,
+            instructions=INSTRUCTIONS,
+            write=write,
+        )
+        engine.roots = lambda: server.roots
+        return server
+
+    run_stdio(make)
 
 
 # --- models ------------------------------------------------------------------------------------

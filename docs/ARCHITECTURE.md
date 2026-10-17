@@ -2,7 +2,7 @@
 
 ## System Overview
 
-Glowfin has four modes sharing the same storage layer:
+Glowfin has five modes sharing the same storage layer:
 
 | Mode | Trigger | Flow |
 |---|---|---|
@@ -10,6 +10,7 @@ Glowfin has four modes sharing the same storage layer:
 | **Ask** | `glowfin ask` / `chat` / `explain` or the app's question box | retrieve → generate → verify → stream |
 | **Explore** | `glowfin tour` / `diagram` or the app's "Tour a feature" / "Map the code" | retrieve or symbol table → order → notes (verified) or diagram |
 | **Drift** | `glowfin drift` / `check`, the GitHub Action or the app's "Doc drift" page | docs → statements → names, values, LLM judge → report |
+| **Agents** | `glowfin mcp`, started by Claude Code, Cursor, VS Code or another MCP client | the same search, symbols, answers, fact-checks and drift as tools |
 
 ```mermaid
 flowchart TB
@@ -65,8 +66,8 @@ flowchart TB
     Retrieve --> Gen
 ```
 
-> Both the web endpoints and the CLI construct the same `AppState` (`src/glowfin/api/engine.py`)
-> and call the same orchestration functions, so the CLI and server behave identically. When a
+> The web endpoints, the CLI and the MCP server construct the same `AppState` (`src/glowfin/api/engine.py`)
+> and call the same orchestration functions, so they behave identically. When a
 > `glowfin serve` of the same version is running on the same data folder, `glowfin ask` answers
 > through it (`cli/warm.py`) instead of loading the local models itself.
 
@@ -252,7 +253,7 @@ All data is stored in `~/.glowfin/` by default (`storage/paths.py`).
 - Go methods are named after their receiver type (`Command.AddCommand`), as other languages'
   methods are after their class
 - `call_sites` lists the calls that reach one definition, each with its line and the definition
-  it sits in; `calls_in` what one definition calls
+  it sits in; `calls_in` what one definition calls (for the MCP `find_symbol` tool)
 - Powers the exact-symbol search channel, graph neighbours, citation labels and the repo map
 
 ### repomap.json: Repo map
@@ -435,6 +436,39 @@ The answer is checked sentence by sentence while it streams:
   them (resolved calls plus imports)
 - Output as data (nodes, edges, notes) and as a Mermaid flowchart whose boxes link to the code;
   the web app lays the data out itself (dagre) and draws it as SVG
+
+## Agents: the MCP server
+
+`glowfin mcp` (`src/glowfin/mcp/`) serves Glowfin to coding agents over the Model Context
+Protocol: JSON-RPC 2.0 on stdin/stdout, one message per line. Guide: [mcp.md](mcp.md).
+
+### protocol.py: the protocol
+- `initialize` answers with the client's protocol version when Glowfin speaks it (2024-11-05 to
+  2025-11-25), else the newest; then `tools/list` and `tools/call`, `ping`, batches
+  (2025-03-26), `notifications/cancelled` and `notifications/progress`
+- Tool calls run as tasks, so a long one doesn't hold up others and can be cancelled; when the
+  client closes stdin, calls still running get a grace period to send their results, then are
+  cancelled (an indexing run stops cleanly at its next step)
+- Arguments are checked against the tool's input schema before it runs; a tool's failure is an
+  `isError` result the model can read, an unknown tool or method a JSON-RPC error
+- Progress values only increase and repeat messages are throttled per stage
+- The server asks for the client's roots (its workspace folders) when the client offers them,
+  and again when they change
+- `run_stdio` moves the process's own stdout to stderr before anything runs, so a stray print
+  or a library's progress bar can't corrupt the protocol stream; the log goes to stderr, which
+  clients show
+
+### tools.py: the tools
+- `Engine` loads the local models and the `AppState` on the first call (the server starts in a
+  fraction of a second) and finds the repository a call means: the `repo` argument, `--repo`,
+  the client's roots, then the folder it started in, using the CLI's lookup
+  (`storage/lookup.py`); it never falls back to another repository
+- `search_code` and `find_symbol` use retrieval and the symbol table with no LLM; `ask` streams
+  the same verified answer events as the web app and returns the answer, its check and its
+  citations; `check_statement` and `drift_report` use the drift engine
+- Results are Markdown for the model plus structured content (from 2025-06-18), with numbered
+  lines, permalinks, and a note when a file changed after it was indexed
+- `read_code` is confined to the repository folder (no `..`, no `.git`, no binaries, 2 MB)
 
 ---
 
@@ -671,6 +705,13 @@ HyDE. It stays available but off.
 Who calls what is already in the symbol table, so a diagram can be exact, instant and free. Where
 the table can't tell which definition a call means (a name defined in several places), the
 diagram says so and leaves the call out; an LLM would guess.
+
+### Why a hand-written MCP server?
+A stdio server that offers tools needs a small part of the protocol: a few JSON-RPC methods,
+progress, cancellation and roots. The official Python SDK brings a web stack (Starlette,
+uvicorn, an HTTP client), JWT and cryptography libraries and OpenTelemetry with it, which would
+undo much of the install-size work. The protocol layer is about 450 lines with its own tests,
+and it is checked against the official SDK's client.
 
 ### Why NLI for grounding scoring?
 NLI (Natural Language Inference) models are trained to determine whether a "hypothesis" is

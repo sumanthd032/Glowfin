@@ -144,7 +144,17 @@ a feature or jump to a definition or file. **Tours** and **Map** do what `glowfi
 any code you open has **Call flow** and **Ask about** buttons. Everything runs from one process
 on one port. Press `?` for the keyboard shortcuts.
 
-## 8. When something doesn't work
+## 8. Use it from your coding agent
+
+```bash
+claude mcp add glowfin -- glowfin mcp
+```
+
+Claude Code (and Cursor, VS Code or any other MCP client) can then search the code, look up
+definitions with their call sites, read code, ask checked questions, fact-check statements and
+read the drift report as tools. See [Coding agents (MCP)](mcp.md) for the other clients.
+
+## 9. When something doesn't work
 
 ```bash
 glowfin doctor          # settings, API key, local models, disk, indexes, web app
@@ -156,6 +166,7 @@ glowfin doctor --fix    # download missing models, rebuild out-of-date indexes
 
 ## Next steps
 
+- [Coding agents (MCP)](mcp.md)
 - [Configuration reference](configuration.md)
 - [API reference](api-reference.md)
 - [Architecture](ARCHITECTURE.md)

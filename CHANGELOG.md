@@ -158,6 +158,13 @@ still read when the new names are absent.
   each stop with its verified note, open the code beside it and download as CodeTour or
   Markdown. Diagrams open in a dialog (zoom, drag to pan, copy as Mermaid) and a box opens its
   code; the code panel has a **Call flow** button for the definition it shows.
+- `glowfin mcp`: an MCP server for coding agents (Claude Code, Cursor, VS Code, Claude Desktop
+  and other clients), on stdio. Tools: `search_code`, `find_symbol` (the definition, the lines
+  that call it and what it calls), `read_code`, `ask` (checked answers with citations),
+  `check_statement`, `drift_report`, `list_repositories` and `index_repository`. A call is
+  about the repository the client's workspace is in unless it names another; search and lookup
+  are local and cost no tokens. Setup: `claude mcp add glowfin -- glowfin mcp`; guide in
+  `docs/mcp.md`.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project
