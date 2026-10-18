@@ -198,6 +198,12 @@ runs:
         for name in GLOWFIN_LLM_BACKEND GLOWFIN_LLM_MODEL GLOWFIN_LLM_BASE_URL GLOWFIN_LLM_API_KEY; do
           [ -n "${!name}" ] || unset "$name"
         done
+        # The key goes in the variable the chosen backend reads (GROQ_API_KEY for groq, ...).
+        if [ -n "${GLOWFIN_LLM_API_KEY:-}" ]; then
+          code='from glowfin.config import get_config; from glowfin.user_config import KEY_VARS'
+          var=$("$GLOWFIN_PYTHON" -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
+          if [ -n "$var" ]; then export "$var=$GLOWFIN_LLM_API_KEY"; fi
+        fi
         if [ "$(git -C "$INPUT_PATH" rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
           echo "::notice::Shallow clone: renamed and removed names are found more reliably with actions/checkout fetch-depth 0."
         fi
