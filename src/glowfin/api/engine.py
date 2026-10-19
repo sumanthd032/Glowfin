@@ -15,8 +15,9 @@ import json
 import math
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from glowfin.config import Config, RetrievalConfig, get_config
@@ -43,6 +44,7 @@ from glowfin.generation.validator import (
 )
 from glowfin.ingestion.embedder import CodeEmbedder
 from glowfin.retrieval.expander import GraphExpander
+from glowfin.retrieval.glossary import Glossary, Term, build_glossary, with_terms
 from glowfin.retrieval.hybrid import HybridRetriever, rank_literal_hits
 from glowfin.retrieval.repomap import RepoMap
 from glowfin.retrieval.reranker import CrossEncoderReranker
@@ -93,6 +95,7 @@ class AppState:
     index_jobs: dict[str, tuple[asyncio.Task[None], threading.Event]] = field(default_factory=dict)
     # repo id -> (symbols.db modification time, loaded table); reloaded after a re-index.
     _symbols: dict[str, tuple[float, SymbolTable]] = field(default_factory=dict)
+    _glossaries: dict[str, tuple[tuple[int, float], Glossary]] = field(default_factory=dict)
 
     @property
     def data_dir(self) -> Any:
@@ -109,6 +112,29 @@ class AppState:
         if cached is None or cached[0] != stamp:
             cached = (stamp, SymbolStore(repo_id, self.data_dir).load())
             self._symbols[repo_id] = cached
+        return cached[1]
+
+    def glossary(self, repo_id: str) -> Glossary | None:
+        """The repo's vocabulary (see :mod:`glowfin.retrieval.glossary`), built once per index
+        build and per change to the repository's ``.glowfin.toml``."""
+        table = self.symbol_table(repo_id)
+        record = self.metadata.get_repo(repo_id)
+        if table is None or record is None:
+            return None
+        source = Path(record.source)
+        root = source if source.is_dir() else None
+        config = root / ".glowfin.toml" if root is not None else None
+        stamp = (id(table), config.stat().st_mtime if config and config.is_file() else 0.0)
+        cached = self._glossaries.get(repo_id)
+        if cached is None or cached[0] != stamp:
+            store = ChunkStore(repo_id, self.data_dir)
+
+            def search(texts: Sequence[str]) -> list[IndexChunk]:
+                return store.search_literals(list(texts), 2000, where="category = 'code'")
+
+            files = [f.path for f in self.metadata.list_files(repo_id)]
+            cached = (stamp, build_glossary(root, table, files, search))
+            self._glossaries[repo_id] = cached
         return cached[1]
 
     async def stop_indexing(self, repo_id: str | None = None, timeout: float = 60.0) -> None:
@@ -286,6 +312,7 @@ class RetrievedContext:
     chunks: list[IndexChunk]
     excerpts: list[ContextExcerpt]
     plan: QueryPlan | None = None
+    terms: list[Term] = field(default_factory=list)  # project terms the query used
 
 
 @dataclass(frozen=True)
@@ -337,6 +364,10 @@ async def retrieve_context(
     """
     retrieval = deepened(state.config.retrieval) if deep else state.config.retrieval
     config = state.config.model_copy(update={"retrieval": retrieval}) if deep else state.config
+    # The project's own terms ("KCP", "CQ") are searched as the names they stand for.
+    glossary = await asyncio.to_thread(state.glossary, repo_id)
+    terms = await asyncio.to_thread(glossary.find, query) if glossary is not None else []
+    query = with_terms(query, terms)
     plan = plan_query(query)
     retriever = state.build_retriever(repo_id, llm_client=llm, config=config)
     candidates = await retriever.retrieve(query, top_k=retrieval.top_k_dense, plan=plan)
@@ -354,7 +385,9 @@ async def retrieve_context(
         _, pinned = await asyncio.to_thread(focus_chunks, state, repo_id, focus)
         chunks = _merge_unique(pinned, chunks)[: max(retrieval.top_k_rerank, len(pinned))]
     excerpts = select_context(chunks, max_tokens=retrieval.max_context_tokens) if chunks else []
-    return RetrievedContext(candidates=candidates, chunks=chunks, excerpts=excerpts, plan=plan)
+    return RetrievedContext(
+        candidates=candidates, chunks=chunks, excerpts=excerpts, plan=plan, terms=terms
+    )
 
 
 # Reranker scores are logits; a chunk's weight for the question (docs and tests count less for
@@ -598,7 +631,8 @@ async def answer_events(
     followed_up = False
     attempts = generation.max_retries + 1
     attempt = 0
-    user = build_user_message(query, excerpts, turns)
+    notes = [term.note for term in context.terms]
+    user = build_user_message(query, excerpts, turns, notes)
     messages: list[dict[str, str]] = [{"role": "user", "content": user}]
     emitted_citations: set[tuple[str, int, int]] = set()
     symbols = state.symbol_table(repo.id)
@@ -651,7 +685,7 @@ async def answer_events(
                     context = retry
                     excerpts = prepare_excerpts(state, retry.excerpts)
                     yield _reading_status(excerpts)
-                    user = build_user_message(query, excerpts, turns)
+                    user = build_user_message(query, excerpts, turns, notes)
                     messages = [{"role": "user", "content": user}]
                     cache_key = _answer_key(llm.model, system, user)
                     attempt -= 1  # a new search, not a retry of the same one

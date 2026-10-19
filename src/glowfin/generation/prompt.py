@@ -155,11 +155,13 @@ def build_user_message(
     query: str,
     chunks: list[IndexChunk] | list[ContextExcerpt],
     history: list[tuple[str, str]] | None = None,
+    terms: list[str] | None = None,
 ) -> str:
     """The user message: the excerpts (labelled C1, C2, ...), earlier turns, then the question.
 
     ``history`` holds earlier ``(question, answer)`` pairs of the conversation, oldest first,
-    so a follow-up like "and where is it called?" can be understood.
+    so a follow-up like "and where is it called?" can be understood. ``terms`` say what the
+    project's own terms in the question stand for ("KCP means KubeadmControlPlane").
     """
     from glowfin.generation.citations import label
 
@@ -177,9 +179,10 @@ def build_user_message(
         earlier = (
             f"Earlier in this conversation (for context only, cite the excerpts):\n{turns}\n\n"
         )
+    glossary = f"In this project, {'; '.join(terms)}.\n" if terms else ""
     return (
         "Code excerpts from the repository (line numbers on the left):\n\n"
         f"{body}\n\n"
         "----\n"
-        f"{earlier}Question: {query}"
+        f"{earlier}{glossary}Question: {query}"
     )

@@ -165,6 +165,10 @@ still read when the new names are absent.
   about the repository the client's workspace is in unless it names another; search and lookup
   are local and cost no tokens. Setup: `claude mcp add glowfin -- glowfin mcp`; guide in
   `docs/mcp.md`.
+- A project's own terms and abbreviations ("KCP", "CQ", "admission check") are searched as the
+  code names they stand for, and answers are told what they mean. Glowfin reads them from a
+  `[glossary]` table in the repository's `.glowfin.toml`, from its glossary pages, and from the
+  code itself (what it calls variables of each type, or a type's initials).
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project

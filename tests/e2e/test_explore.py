@@ -166,3 +166,37 @@ def test_cli_tour(cli_state: tuple[Any, str], tmp_path: Path) -> None:
     plain = runner.invoke(cli.app, ["tour", "routing", "-r", repo_id, "--no-llm", "--json"])
     data = json.loads(plain.output)
     assert data["written"] is False and data["usage"] is None
+
+
+async def test_a_projects_terms_are_searched_as_the_names_they_mean(tmp_path: Path) -> None:
+    from glowfin.api.engine import retrieve_context
+
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    (tmp_path / "demo" / ".glowfin.toml").write_text(
+        '[glossary]\nRS = "resolve"\nnothing = "NoSuchName"\n'
+    )
+    context = await retrieve_context(state, repo_id, "what does RS strip?")
+    assert [(t.term, t.names) for t in context.terms] == [("RS", ("resolve",))]
+    assert "resolve" in context.chunks[0].symbol_name
+    # Edited config is read again without re-indexing.
+    (tmp_path / "demo" / ".glowfin.toml").write_text('[glossary]\nRS = "handle_route"\n')
+    later = await retrieve_context(state, repo_id, "what does RS strip?")
+    assert [t.names for t in later.terms] == [("handle_route",)]
+
+
+async def test_abbreviations_the_code_explains_are_used_without_a_glossary(
+    tmp_path: Path,
+) -> None:
+    from glowfin.api.engine import retrieve_context
+    from glowfin.retrieval.glossary import Glossary, Term
+
+    class FromCode(Glossary):  # lists no terms; the code explains RS when asked
+        def find(self, text: str) -> list[Term]:
+            return [Term("RS", ("resolve",), "code")] if "RS" in text else []
+
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    state.glossary = lambda repo_id: FromCode([])
+    context = await retrieve_context(state, repo_id, "what does RS strip?")
+    assert [t.note for t in context.terms] == ["RS means resolve"]

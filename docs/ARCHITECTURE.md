@@ -284,6 +284,19 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
 - Sets how much docs and config count against code: code is preferred for questions about
   behaviour, since docs may be out of date
 
+### glossary.py: The project's own terms
+- Maps the abbreviations and terms people use ("KCP", "CQ", "admission check") to the code names
+  they stand for, from the repository's `[glossary]` in `.glowfin.toml`, its glossary pages and
+  sections (an entry's backticked names, or its leading words joined into a type name), and
+  the code: the type whose variables, parameters and receivers carry that name
+  (`cq *ClusterQueue`; variants such as `ClusterQueueSnapshot` count for their base type), or
+  else the one type with those initials used three times more than any other. Abbreviations
+  that are words of the code's own names, general acronyms and defined names are left alone
+- Built once per index build (and per change to `.glowfin.toml`); abbreviations are worked out
+  from the code when first seen, at most four per text
+- `retrieve_context` searches a question with the names its terms stand for, and the answer
+  prompt gets one line saying what they mean; the issue navigator counts them as names
+
 ### hybrid.py: Four channels, weighted RRF
 - **Dense**: nearest neighbours of the question's embedding (top 20)
 - **Keywords**: BM25 over the `keywords` column plus boosted matches on `names` (top 20)

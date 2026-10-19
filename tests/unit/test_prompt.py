@@ -62,3 +62,14 @@ def test_user_message_carries_earlier_turns_before_the_question() -> None:
         history=[("what does f do?", "It adds numbers.")],
     )
     assert message.index("Q: what does f do?") < message.index("Question: and where is it called?")
+
+
+def test_user_message_says_what_the_projects_terms_mean() -> None:
+    message = build_user_message(
+        "Why does the KCP wait?",
+        select_context([_chunk("a.py", 1, 2)]),
+        terms=["KCP means KubeadmControlPlane"],
+    )
+    assert message.endswith(
+        "In this project, KCP means KubeadmControlPlane.\nQuestion: Why does the KCP wait?"
+    )

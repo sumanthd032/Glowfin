@@ -107,6 +107,35 @@ The names used before the rename to Glowfin (`REPOLENS_DATA_DIR`, `REPOLENS_LOG_
 
 `severity_threshold` from 0.1 had no effect and is now ignored.
 
+### `[glossary]`
+
+A project's own words for its code. Questions and issues say "KCP" or "admission check" where
+the code says `KubeadmControlPlane` and `AdmissionCheck`, and search by meaning doesn't know a
+project's abbreviations. A term in the glossary is searched as the names it stands for, and the
+answer prompt says what it means. Read from the indexed repository's own `.glowfin.toml`:
+
+```toml
+[glossary]
+KCP = "KubeadmControlPlane"
+"admission check" = ["AdmissionCheck", "AdmissionCheckController"]
+```
+
+Abbreviations (2 to 6 capitals) match as written, plural included (`KCPs`); other terms match in
+any case. A name the code doesn't define is ignored, with a warning in the log.
+
+Most projects need no `[glossary]`. Glowfin also reads:
+
+- **Glossary pages**: `GLOSSARY.md`, `glossary.md` and `terminology.md` anywhere, and a
+  "Glossary" or "Terminology" section in `README.md`, `CONTRIBUTING.md` or `AGENTS.md`. An entry
+  counts when its definition names code in backticks, or its leading words are a type
+  ("KCP: Kubeadm Control plane Provider" is `KubeadmControlPlane`).
+- **The code**: an abbreviation is the type whose variables the code names that way
+  (`cq *ClusterQueue`, `wl *Workload`), or else the one type with those initials that the code
+  uses far more than any other. Abbreviations the code uses as words of their own
+  (`TASFlavorSnapshot`) and general ones (API, HTTP, PR, CPU) are left alone.
+
+The `[glossary]` table wins over the pages, and the pages over the code.
+
 ### `[server]`
 
 | Key | Default | Purpose |
