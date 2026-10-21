@@ -172,6 +172,24 @@ out. When no LLM is available (no key, budget spent) the tour still arrives, wit
 after a `notice`. `codetour` is a [CodeTour](https://aka.ms/codetour) file and `markdown` the
 tour as Markdown with permalinks.
 
+### `POST /api/repos/{id}/issue`
+
+Body: `{"issue": "https://github.com/org/repo/issues/123", "steps": 6}`. `issue` is a GitHub
+issue or pull request link, or the issue's text (its first line is the title); `steps` is 1-12.
+No LLM is used.
+
+Returns `{repo, commit, issue: {title, url, number}, start, places, tests, test_files, missing,
+markdown}`. `start` (`{file, start, symbol}`) is where to begin. Each place is `{file, start,
+end, symbol, kind, signature, why, score, permalink}`, in reading order (callers before what
+they call); `why` lists what led to it (a stack frame, a name in the title, a file the issue
+mentions, a search match). Each test is `{file, line, name, covers, permalink}`, a test that
+calls one of the places (`covers` names it); `test_files` are test files named after the
+places' files. `missing` lists names and files the issue mentions that the repository doesn't
+have. `markdown` is the same as Markdown with permalinks.
+
+Errors: `409` when the repository isn't indexed or needs re-indexing; `502` when the link can't
+be read (not found, private, or rate-limited: paste the text instead).
+
 ## Settings, usage and models
 
 ### `GET /api/settings`

@@ -338,3 +338,121 @@ def _print_tour(data: dict[str, Any], link: Callable[[str, int], str]) -> None:
     console.print(
         "[dim]--out tour.tour saves it for VS Code's CodeTour, --out tour.md as Markdown.[/dim]"
     )
+
+
+# --- issue ---------------------------------------------------------------------------------------
+
+
+@app.command(rich_help_panel=EXPLORE)
+def issue(
+    issue: str = typer.Argument(
+        ...,
+        help="A GitHub issue or pull request link, the issue's text, or - to read the text "
+        "from stdin.",
+        show_default=False,
+    ),
+    repo: str = _REPO_OPTION,
+    steps: int = typer.Option(6, "--steps", min=1, max=12, help="How many places, at most."),
+    out: Path = typer.Option(
+        None, "--out", "-o", help="Save it as Markdown (.md).", show_default=False
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Print it as JSON."),
+) -> None:
+    """Where an issue lives in the code: the places to read, in order, and the tests to run.
+
+    Uses the issue's stack traces, the names and files it mentions and its text, with no LLM.
+    A link is fetched with the GitHub CLI when it is installed, else with GITHUB_TOKEN.
+    """
+    import sys
+
+    from glowfin.explore.issues import (
+        IssueFetchError,
+        fetch_issue,
+        is_issue_url,
+        issue_from_text,
+        issue_markdown,
+        issue_payload,
+        locate,
+    )
+
+    if out is not None and out.suffix.lower() not in {".md", ".markdown"}:
+        err.print("[red]Save it as .md (Markdown).[/red]")
+        raise typer.Exit(2)
+    text = sys.stdin.read() if issue == "-" else issue
+    if not text.strip():
+        err.print("[red]The issue is empty.[/red]")
+        raise typer.Exit(2)
+    if is_issue_url(text):
+        try:
+            with err.status("Reading the issue ..."):
+                found = fetch_issue(text.strip())
+        except IssueFetchError as exc:
+            err.print(f"[red]{escape(str(exc))}[/red]")
+            raise typer.Exit(1) from None
+    elif text.strip().startswith(("http://", "https://")) and "\n" not in text.strip():
+        err.print(
+            "[red]Only GitHub issue and pull request links can be read; paste the issue's text "
+            "instead.[/red]"
+        )
+        raise typer.Exit(2)
+    else:
+        found = issue_from_text(text)
+    state = _Engine().get()
+    record = _common.resolve_repo(repo, state.metadata, index=index_offer(state))
+    _check_ready(record)
+    with err.status("Finding the code ..."):
+        result = asyncio.run(locate(state, record, found, steps=steps))
+    data = issue_payload(state, record, result)
+    if json_out:
+        emit_json(data)
+        return
+    if out is not None:
+        out.write_text(issue_markdown(data), encoding="utf-8")
+        err.print(f"Wrote {escape(str(out))}")
+        return
+    _print_issue(data, _location_link(record, state.config.ui.editor))
+
+
+def _print_issue(data: dict[str, Any], link: Callable[[str, int], str]) -> None:
+    head = data["issue"]
+    title = f"#{head['number']}: {head['title']}" if head["number"] else head["title"]
+    console.print(Text("Issue ", style="bold").append(title, style="bold"))
+    if not data["places"]:
+        console.print(
+            f"\nNothing in {escape(data['repo'])} matches this issue. Try its key terms with "
+            "[bold]glowfin ask[/bold], or check that this is the right repository."
+        )
+        return
+    start = data["start"]
+    console.print(
+        Text("Start with ")
+        .append(start["symbol"], style="bold")
+        .append(" ")
+        .append(
+            f"{start['file']}:{start['start']}",
+            style=f"cyan link {link(start['file'], start['start'])}",
+        )
+    )
+    console.print("\n[bold]Reading path[/bold] [dim](callers before what they call)[/dim]")
+    for i, place in enumerate(data["places"], 1):
+        line = Text(f" {i}. ").append(place["symbol"], style="bold")
+        line.append(f" ({place['kind']}) ", style="dim")
+        where = f"{place['file']}:{place['start']}-{place['end']}"
+        line.append(where, style=f"cyan link {link(place['file'], place['start'])}")
+        console.print(line)
+        console.print(Padding(Text("; ".join(place["why"]), style="dim"), (0, 0, 0, 4)))
+    if data["tests"] or data["test_files"]:
+        console.print("\n[bold]Tests[/bold]")
+        for test in data["tests"]:
+            line = Text(" - ").append(test["name"], style="bold").append(" ")
+            where = f"{test['file']}:{test['line']}"
+            line.append(where, style=f"cyan link {link(test['file'], test['line'])}")
+            line.append(f"  calls {', '.join(test['covers'])}", style="dim")
+            console.print(line)
+        for file in data["test_files"]:
+            line = Text(" - ").append(file, style=f"cyan link {link(file, 1)}")
+            console.print(line.append("  tests the same file", style="dim"))
+    if data["missing"]:
+        names = ", ".join(data["missing"])
+        console.print(f"\n[dim]Named in the issue but not in this checkout: {escape(names)}[/dim]")
+    console.print("\n[dim]--out issue.md saves it as Markdown, --json as JSON.[/dim]")

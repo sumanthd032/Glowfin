@@ -450,6 +450,30 @@ The answer is checked sentence by sentence while it streams:
 - Output as data (nodes, edges, notes) and as a Mermaid flowchart whose boxes link to the code;
   the web app lays the data out itself (dagre) and draws it as SVG
 
+### issues.py: from an issue to the code
+- An issue comes as a link (read with the GitHub CLI when installed, else the REST API with
+  `GITHUB_TOKEN`; title, text and the first comments) or as pasted text
+- `extract_signals` reads, with no LLM: stack frames (Python, JVM, JavaScript, Go, Rust, Ruby
+  and `path:line`; Python's innermost frame is last, the others' first), links to lines of the
+  same repository (`/blob/<ref>/path#L10`), code names (in the title, in prose, called in code
+  blocks), file paths, and the words of error lines (searched as exact text). Trace lines, file
+  names, URLs, @mentions and domain names don't count as names; the project's glossary terms
+  count as the names they stand for
+- `FileIndex.find` maps a path as written elsewhere (absolute, another machine, an installed
+  package) to the file here: the longest matching suffix, which must include the file's folder
+  when it has one, and nothing when several files tie
+- Each candidate definition collects weighted evidence: its frame (the innermost frame in this
+  repository counts most), a linked line, a name (worth less the more files use it, from one
+  exact-text scan; a name narrowed by its class or module counts fully; a constant or setting
+  the symbol table doesn't hold is found where the code declares it), the issue's files (the
+  part of a named file that matches the issue best), and retrieval on the title and error text
+  (decaying with rank), plus a bonus when different kinds of evidence agree on its file. The
+  best few, tests left out and overlaps merged, are put in reading order (`reading_order` from
+  tours); the best is where to start
+- `related_tests`: the test functions that call the chosen definitions (from the symbol
+  table's call sites) and test files named after their files. Frames and paths under the
+  repository that the checkout doesn't have are reported as missing (often another version)
+
 ## Agents: the MCP server
 
 `glowfin mcp` (`src/glowfin/mcp/`) serves Glowfin to coding agents over the Model Context

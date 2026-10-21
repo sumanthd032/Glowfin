@@ -87,6 +87,7 @@ back to some other repository.
 | `read_code` | Numbered lines of a file in the repository, up to 400 at a time | Local |
 | `ask` | An answer from the code; every sentence cites `file:line` ranges and is checked against them, and it says so when the code doesn't answer the question | LLM |
 | `check_statement` | Checks one statement (from docs, an issue, a pull request, or the agent's own conclusion): supported, contradicted, names something that doesn't exist, or not settled, with the code that shows it | Local first, LLM if needed |
+| `locate_issue` | The code a GitHub issue (link or pasted text) is about: where to start, the places to read in order, the tests that call them, and names the issue mentions that the checkout doesn't have | Local; reads a linked issue from GitHub |
 | `drift_report` | Documentation that no longer matches the code. Returns the latest report, or runs the checks; `llm: true` also checks statements with the LLM | Local; LLM with `llm` |
 | `list_repositories` | What is indexed, and which repository the workspace is in | Local |
 | `index_repository` | Indexes a folder or clone URL, or updates an index after edits (only changed files are read again) | Local; clones over the network |
@@ -121,6 +122,8 @@ takes seconds.
   tokens in those excerpts are masked first (`[generation] redact_secrets`). With Ollama nothing
   leaves your machine.
 - `index_repository` with a URL clones that repository.
+- `locate_issue` with a link reads that issue and its first comments from GitHub (with the
+  GitHub CLI when it is installed, else with `GITHUB_TOKEN`). With pasted text it runs locally.
 - If the local models are missing, the first call downloads them from Hugging Face, once.
 - Whatever a tool returns is read by the agent's own model, as with any file the agent opens.
 

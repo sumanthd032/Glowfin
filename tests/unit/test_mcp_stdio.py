@@ -51,7 +51,7 @@ def test_glowfin_mcp_speaks_the_protocol_on_stdout_only(tmp_path: Path) -> None:
     assert sorted(by_id) == [1, 2, 3, 4]
     assert by_id[1]["result"]["protocolVersion"] == "2025-06-18"
     assert by_id[1]["result"]["serverInfo"]["name"] == "glowfin"
-    assert len(by_id[2]["result"]["tools"]) == 8
+    assert len(by_id[2]["result"]["tools"]) == 9
     assert by_id[3]["result"]["isError"] is True
     assert "`path` is required" in by_id[3]["result"]["content"][0]["text"]
     assert by_id[4]["result"] == {}

@@ -168,6 +168,54 @@ def test_cli_tour(cli_state: tuple[Any, str], tmp_path: Path) -> None:
     assert data["written"] is False and data["usage"] is None
 
 
+_ISSUE = (
+    "KeyError when routing an unknown path\n\n"
+    "Traceback (most recent call last):\n"
+    '  File "/home/me/app/main.py", line 9, in <module>\n'
+    '  File "/srv/demo/router.py", line 2, in handle_route\n'
+    '  File "/srv/demo/router.py", line 6, in resolve\n'
+    "KeyError: 'missing'\n\n"
+    "It worked before `pkg/old_router.py` was removed."
+)
+
+
+async def test_issue_maps_a_trace_to_the_code_in_reading_order(tmp_path: Path) -> None:
+    state = make_state(tmp_path, _TOUR)
+    repo_id = index_demo(state, tmp_path)
+    async with client_for(create_app(state=state)) as client:
+        response = await client.post(f"/api/repos/{repo_id}/issue", json={"issue": _ISSUE})
+        assert response.status_code == 200, response.text
+        data = response.json()
+        bad = await client.post(f"/api/repos/{repo_id}/issue", json={"issue": ""})
+    assert bad.status_code == 422
+    assert data["issue"] == {
+        "title": "KeyError when routing an unknown path",
+        "url": None,
+        "number": None,
+    }
+    assert data["start"] == {"file": "router.py", "start": 5, "symbol": "resolve"}  # innermost
+    assert [p["symbol"] for p in data["places"]] == ["handle_route", "resolve"]  # callers first
+    assert any("stack trace (router.py:6)" in why for why in data["places"][1]["why"])
+    assert data["missing"] == ["pkg/old_router.py"]  # the reporter's own main.py isn't listed
+    assert data["markdown"].startswith("# Where to look: KeyError when routing")
+
+
+def test_cli_issue(cli_state: tuple[Any, str], tmp_path: Path) -> None:
+    _, repo_id = cli_state
+    runner = CliRunner()
+    result = runner.invoke(cli.app, ["issue", "-", "-r", repo_id], input=_ISSUE)
+    assert result.exit_code == 0, result.output
+    assert "Start with resolve" in result.output and "router.py:5" in result.output
+
+    out = tmp_path / "where.md"
+    saved = runner.invoke(cli.app, ["issue", _ISSUE, "-r", repo_id, "-o", str(out)])
+    assert saved.exit_code == 0, saved.output
+    assert out.read_text().startswith("# Where to look:")
+
+    data = json.loads(runner.invoke(cli.app, ["issue", _ISSUE, "-r", repo_id, "--json"]).output)
+    assert data["start"]["symbol"] == "resolve"
+
+
 async def test_a_projects_terms_are_searched_as_the_names_they_mean(tmp_path: Path) -> None:
     from glowfin.api.engine import retrieve_context
 

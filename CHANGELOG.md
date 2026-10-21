@@ -165,6 +165,12 @@ still read when the new names are absent.
   about the repository the client's workspace is in unless it names another; search and lookup
   are local and cost no tokens. Setup: `claude mcp add glowfin -- glowfin mcp`; guide in
   `docs/mcp.md`.
+- `glowfin issue <link or text>`: where a GitHub issue lives in the code, with no LLM. It reads
+  the issue's stack traces, the names and files it mentions and its error messages, and lists
+  where to start, the places to read in order, the tests that call them, and what the issue
+  names that the checkout doesn't have. Also `POST /api/repos/{id}/issue` and the MCP tool
+  `locate_issue`. On 88 closed issues of 15 projects, where to start is in a file the fix
+  changed for 68% of them (searching the title: 53%); benchmark in `tests/eval/issue_eval.py`.
 - A project's own terms and abbreviations ("KCP", "CQ", "admission check") are searched as the
   code names they stand for, and answers are told what they mean. Glowfin reads them from a
   `[glossary]` table in the repository's `.glowfin.toml`, from its glossary pages, and from the

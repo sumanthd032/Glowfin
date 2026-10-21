@@ -426,6 +426,39 @@ async def test_check_statement_reports_the_verdict_and_the_code(
     assert result.data is not None and result.data["verdict"] == "contradicted"
 
 
+async def test_locate_issue_reads_links_and_pasted_text(
+    code_repo: tuple[Engine, RepoRecord], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import glowfin.explore.issues as issues
+
+    engine, _ = code_repo
+    seen: list[tuple[str, int]] = []
+
+    async def locate(state: Any, record: Any, issue: Any, steps: int = 6) -> Any:
+        seen.append((issue.title, steps))
+        return issue
+
+    def fetch(url: str) -> Any:
+        if url.endswith("/404"):
+            raise issues.IssueFetchError("Issue o/r#404 was not found.")
+        return issues.Issue(title="From GitHub", body="", comments=[], url=url, number=1)
+
+    monkeypatch.setattr(issues, "locate", locate)
+    monkeypatch.setattr(issues, "fetch_issue", fetch)
+    monkeypatch.setattr(issues, "issue_payload", lambda state, record, r: {"title": r.title})
+    monkeypatch.setattr(issues, "issue_markdown", lambda data: "# " + data["title"])
+
+    tools = Tools(engine)
+    pasted = await tools.locate_issue({"issue": "Crash in send_file\n\nTrace..."}, no_progress())
+    linked = await tools.locate_issue(
+        {"issue": "https://github.com/o/r/issues/1", "limit": 3}, no_progress()
+    )
+    assert (pasted.text, linked.text) == ("# Crash in send_file", "# From GitHub")
+    assert seen == [("Crash in send_file", 6), ("From GitHub", 3)]
+    with pytest.raises(ToolError, match="was not found"):
+        await tools.locate_issue({"issue": "https://github.com/o/r/issues/404"}, no_progress())
+
+
 # --- drift ------------------------------------------------------------------------------------
 
 
@@ -481,6 +514,7 @@ def test_every_tool_has_a_consistent_schema(tmp_path: Path) -> None:
         "read_code",
         "ask",
         "check_statement",
+        "locate_issue",
         "drift_report",
         "list_repositories",
         "index_repository",
@@ -493,6 +527,6 @@ def test_every_tool_has_a_consistent_schema(tmp_path: Path) -> None:
         required = {k: "x" for k in schema.get("required", [])}
         assert invalid_arguments({**required, **defaults}, schema) is None, tool.name
         assert tool.description and tool.title and len(tool.description) < 500
-    llm = {t.name for t in tools if t.open_world}
-    assert llm == {"ask", "check_statement", "drift_report", "index_repository"}
+    outside = {t.name for t in tools if t.open_world}  # an LLM or GitHub
+    assert outside == {"ask", "check_statement", "locate_issue", "drift_report", "index_repository"}
     assert [t.name for t in tools if not t.read_only] == ["index_repository"]

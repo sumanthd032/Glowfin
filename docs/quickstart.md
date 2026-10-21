@@ -106,6 +106,8 @@ glowfin tour "..." --no-llm                       # just the reading path, no to
 glowfin diagram handle_request                    # what calls it and what it calls
 glowfin diagram src/app/router.py:42 --mermaid    # the definition at that line, as Mermaid
 glowfin diagram --path src/app --out map.md       # how the files under src/app depend on each other
+glowfin issue https://github.com/org/repo/issues/123   # the code an issue is about, and its tests
+glowfin issue - < bug-report.txt                  # the same from an issue's text
 ```
 
 A tour searches for the code behind a feature, picks up to six definitions (`--steps` up to 12)
@@ -118,6 +120,13 @@ Diagrams come straight from the index, with no LLM: a call flow shows a definiti
 two levels of what it calls, and a module map shows the most central files and their
 dependencies. Calls to names defined in several places are left out rather than guessed. Every
 box links to its code in the Mermaid output, which GitHub renders in Markdown.
+
+`glowfin issue` maps an issue to the code, with no LLM. It reads the issue's stack traces (the
+innermost frame in this repository counts most), the names it puts in code spans, the files it
+mentions and its title, and lists where to start, the places to read in order, the tests that
+call them, and anything the issue names that this checkout doesn't have. A link is read with
+the GitHub CLI when it is installed, else with `GITHUB_TOKEN`; for other trackers, paste the
+text.
 
 ## 6. Check for documentation drift
 
@@ -151,8 +160,9 @@ claude mcp add glowfin -- glowfin mcp
 ```
 
 Claude Code (and Cursor, VS Code or any other MCP client) can then search the code, look up
-definitions with their call sites, read code, ask checked questions, fact-check statements and
-read the drift report as tools. See [Coding agents (MCP)](mcp.md) for the other clients.
+definitions with their call sites, read code, ask checked questions, fact-check statements, find
+the code an issue is about and read the drift report as tools. See
+[Coding agents (MCP)](mcp.md) for the other clients.
 
 ## 9. When something doesn't work
 

@@ -3,7 +3,8 @@
 ``/diagram/calls`` and ``/diagram/modules`` draw from the symbol table (no LLM tokens) and
 return nodes and edges for the app to lay out, plus the same diagram as Mermaid text.
 ``/tour`` streams a code tour over SSE: progress, then the tour with its CodeTour and Markdown
-exports.
+exports. ``/issue`` maps an issue (a GitHub link or its text) to the places to read and the
+tests around them, with no LLM.
 """
 
 from __future__ import annotations
@@ -131,3 +132,54 @@ async def tour(
     return EventSourceResponse(
         tour_events(state, repo, req.topic, steps=req.steps, fresh=req.fresh)
     )
+
+
+class IssueRequest(BaseModel):
+    # A GitHub issue or pull request link, or the issue's text (title on the first line).
+    issue: str = Field(min_length=1, max_length=60_000)
+    steps: int = Field(6, ge=1, le=12)
+
+    @field_validator("issue")
+    @classmethod
+    def _non_empty(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("issue must not be empty")
+        return value.strip()
+
+
+@router.post("/{repo_id}/issue")
+async def locate_issue(
+    req: IssueRequest,
+    repo: RepoRecord = Depends(get_repo),
+    state: AppState = Depends(get_state),
+) -> dict[str, Any]:
+    """Where an issue lives in the code: the places in reading order, each with why it was
+    chosen, the tests that call them, and test files named after their files."""
+    from glowfin.api.engine import index_problem
+    from glowfin.explore.issues import (
+        IssueFetchError,
+        fetch_issue,
+        is_issue_url,
+        issue_from_text,
+        issue_markdown,
+        issue_payload,
+        locate,
+    )
+
+    if repo.status != "ready":
+        raise HTTPException(
+            status.HTTP_409_CONFLICT, f"Repo {repo.id!r} is not ready (status: {repo.status})"
+        )
+    problem = index_problem(state, repo)
+    if problem:
+        raise HTTPException(status.HTTP_409_CONFLICT, problem)
+    if is_issue_url(req.issue):
+        try:
+            issue = await asyncio.to_thread(fetch_issue, req.issue)
+        except IssueFetchError as exc:
+            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(exc)) from exc
+    else:
+        issue = issue_from_text(req.issue)
+    result = await locate(state, repo, issue, steps=req.steps)
+    data = await asyncio.to_thread(issue_payload, state, repo, result)
+    return {**data, "markdown": issue_markdown(data)}

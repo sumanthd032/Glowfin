@@ -1,10 +1,10 @@
 """The tools Glowfin offers over MCP, on the engine the CLI and the web app use.
 
 Free and local (no LLM, no tokens): ``list_repositories``, ``search_code``, ``find_symbol``,
-``read_code`` and ``drift_report`` (its default checks). Through the LLM configured in
-Glowfin, with Glowfin's own key and budget: ``ask`` (an answer whose every sentence cites the
-lines it comes from and is checked against them) and ``check_statement``. ``index_repository``
-indexes a folder or clone URL, or updates an index after edits.
+``read_code``, ``locate_issue`` and ``drift_report`` (its default checks). Through the LLM
+configured in Glowfin, with Glowfin's own key and budget: ``ask`` (an answer whose every
+sentence cites the lines it comes from and is checked against them) and ``check_statement``.
+``index_repository`` indexes a folder or clone URL, or updates an index after edits.
 
 Each tool answers in Markdown for the model to read, and with the same facts as structured
 data. A repository is named by name, id, folder or URL; without one, it is the repository the
@@ -45,6 +45,8 @@ They are local and cost no tokens.
 - ask gives an answer whose every sentence cites file:line ranges and is checked against them. \
 Use it for "how does X work / where is Y handled" in a large or unfamiliar codebase. It uses \
 the LLM configured in Glowfin (its own key and budget), not yours.
+- locate_issue maps a GitHub issue link or bug report to the code: where to start, the \
+definitions to read in order, and the tests that call them.
 - check_statement verifies one claim (from docs, an issue, a pull request, or your own \
 conclusion) against the code: supported, contradicted, or not settled.
 - drift_report lists documentation that names code that no longer exists or says what the \
@@ -672,6 +674,32 @@ class Tools:
             },
         )
 
+    async def locate_issue(self, args: dict[str, Any], progress: Progress) -> ToolResult:
+        from glowfin.explore.issues import (
+            IssueFetchError,
+            fetch_issue,
+            is_issue_url,
+            issue_from_text,
+            issue_markdown,
+            issue_payload,
+            locate,
+        )
+
+        state, record = await self.engine.repo(args.get("repo"))
+        text = str(args["issue"]).strip()
+        if is_issue_url(text):
+            await progress(1, 3, "Reading the issue")
+            try:
+                issue = await asyncio.to_thread(fetch_issue, text)
+            except IssueFetchError as exc:
+                raise ToolError(str(exc)) from None
+        else:
+            issue = issue_from_text(text)
+        await progress(2, 3, "Finding the code")
+        result = await locate(state, record, issue, steps=int(args.get("limit") or 6))
+        data = await asyncio.to_thread(issue_payload, state, record, result)
+        return ToolResult(issue_markdown(data), data)
+
     # --- documentation drift --------------------------------------------------------------------
 
     async def drift_report(self, args: dict[str, Any], progress: Progress) -> ToolResult:
@@ -969,6 +997,29 @@ def build(engine: Engine) -> list[Tool]:
             "the free checks can't settle it.",
             _schema({"statement": {"type": "string", "maxLength": 2000}, **repo}, ["statement"]),
             t.check_statement,
+            open_world=True,
+        ),
+        Tool(
+            "locate_issue",
+            "Locate an issue in the code",
+            "Where a GitHub issue (its link) or bug report (its text) lives in the code: the "
+            "definitions to read, in call order, each with why it was chosen (a stack trace "
+            "frame, a name it mentions, its description), and the tests that call them. Local, "
+            "no LLM; a link is read from GitHub.",
+            _schema(
+                {
+                    "issue": {
+                        "type": "string",
+                        "description": "A GitHub issue or pull request link, or the issue's "
+                        "title and text (title on the first line).",
+                        "maxLength": 60000,
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 12, "default": 6},
+                    **repo,
+                },
+                ["issue"],
+            ),
+            t.locate_issue,
             open_world=True,
         ),
         Tool(

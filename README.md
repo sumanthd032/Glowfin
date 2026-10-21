@@ -70,6 +70,7 @@ glowfin ask "how does routing work?"   # the repository is found from the curren
 glowfin chat                      # a conversation, with follow-up questions
 glowfin tour "how a request is authenticated"   # the code behind a feature, in reading order
 glowfin diagram handle_request    # its callers and callees, as a tree or Mermaid
+glowfin issue https://github.com/org/repo/issues/123   # the code an issue is about, and its tests
 glowfin drift .                   # find stale documentation
 claude mcp add glowfin -- glowfin mcp   # let Claude Code (or any MCP client) use it
 glowfin serve                     # launch the web app at http://localhost:8000
