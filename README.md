@@ -119,6 +119,7 @@ Full details in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 - [Quickstart](docs/quickstart.md)
 - [Documentation drift](docs/drift.md)
 - [Coding agents (MCP)](docs/mcp.md)
+- [GitHub bot](docs/github-bot.md)
 - [Configuration](docs/configuration.md)
 - [API reference](docs/api-reference.md)
 - [Architecture](docs/ARCHITECTURE.md)

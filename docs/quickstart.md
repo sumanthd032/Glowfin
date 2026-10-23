@@ -126,7 +126,8 @@ innermost frame in this repository counts most), the names it puts in code spans
 mentions and its title, and lists where to start, the places to read in order, the tests that
 call them, and anything the issue names that this checkout doesn't have. A link is read with
 the GitHub CLI when it is installed, else with `GITHUB_TOKEN`; for other trackers, paste the
-text.
+text. The [GitHub bot](github-bot.md) posts the same on an issue when someone comments
+`/glowfin where`.
 
 ## 6. Check for documentation drift
 

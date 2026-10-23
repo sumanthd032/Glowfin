@@ -474,6 +474,18 @@ The answer is checked sentence by sentence while it streams:
   table's call sites) and test files named after their files. Frames and paths under the
   repository that the checkout doesn't have are reported as missing (often another version)
 
+## The GitHub bot
+
+`bot/action.yml` (a composite Action) runs `python -m glowfin.bot` (`src/glowfin/bot.py`) on
+`issue_comment`, `discussion_comment` and, with `auto-locate`, `issues` events. A gate step reads
+the comment with `jq` and stops before installing anything unless it holds a `/glowfin` command.
+`parse_command` takes the first command at the start of a line outside code blocks and quotes;
+`target_of` turns the event into where to reply, skipping bots and the bot's own replies (a
+hidden marker); `may_use` applies the per-command policy (everyone, collaborators by
+`author_association`, nobody). The index and models are cached per commit with
+`actions/cache`, and `where` needs no LLM. Replies go through `gh` (REST for issues and pull
+requests, GraphQL for discussion threads); every `@` in them is escaped so nobody is notified.
+
 ## Agents: the MCP server
 
 `glowfin mcp` (`src/glowfin/mcp/`) serves Glowfin to coding agents over the Model Context

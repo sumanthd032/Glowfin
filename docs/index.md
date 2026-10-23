@@ -33,6 +33,7 @@ and module diagrams drawn from the index without an LLM.
 - [Documentation drift](drift.md): what drift checks find, reports, pull requests and CI.
 - [Coding agents (MCP)](mcp.md): use Glowfin from Claude Code, Cursor, VS Code and other
   MCP clients.
+- [GitHub bot](github-bot.md): `/glowfin` commands in issues, pull requests and discussions.
 - [Configuration](configuration.md): every `.glowfin.toml` option and environment variable.
 - [API reference](api-reference.md): REST endpoints and the SSE event stream.
 - [Architecture](ARCHITECTURE.md): how ingestion, retrieval, generation and drift fit together.

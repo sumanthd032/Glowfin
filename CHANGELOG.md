@@ -175,6 +175,11 @@ still read when the new names are absent.
   code names they stand for, and answers are told what they mean. Glowfin reads them from a
   `[glossary]` table in the repository's `.glowfin.toml`, from its glossary pages, and from the
   code itself (what it calls variables of each type, or a type's initials).
+- A GitHub bot (`bot/action.yml`): `/glowfin where`, `/glowfin ask <question>` and
+  `/glowfin check <statement>` in issues, pull requests and discussions, answered from the code
+  with permalinks to the lines, by the workflow's own token and no server. Who may run each
+  command is configurable; `auto-locate` answers every new issue. Guide in
+  `docs/github-bot.md`.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project

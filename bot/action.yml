@@ -1,0 +1,151 @@
+name: Glowfin bot
+description: >-
+  Answers /glowfin commands in issues, pull requests and discussions from the repository's own
+  code, with links to the exact lines: where an issue lives in the code, questions answered
+  with every sentence checked against the code it cites, and fact-checks.
+author: Sumanth D
+branding:
+  icon: message-circle
+  color: purple
+
+inputs:
+  path:
+    description: Repository directory (checked out with actions/checkout).
+    default: "."
+  where:
+    description: >-
+      Who may run "/glowfin where" (the code an issue is about; no LLM): everyone,
+      collaborators (the repository's owners, members and collaborators) or nobody.
+    default: everyone
+  ask:
+    description: >-
+      Who may run "/glowfin ask <question>" (uses the LLM): everyone, collaborators or nobody.
+    default: collaborators
+  check:
+    description: >-
+      Who may run "/glowfin check <statement>" (may use the LLM): everyone, collaborators or
+      nobody.
+    default: collaborators
+  auto-locate:
+    description: Reply to every new issue with where it lives in the code, unasked.
+    default: "false"
+  llm-backend:
+    description: groq, anthropic, openai, openai-compatible or ollama (empty keeps the default).
+    default: ""
+  llm-model:
+    description: Model name for the LLM backend (empty keeps the default).
+    default: ""
+  llm-base-url:
+    description: Base URL for an OpenAI-compatible server.
+    default: ""
+  llm-api-key:
+    description: API key for the LLM backend, for ask and check. Pass it from a secret.
+    default: ""
+  version:
+    description: >-
+      Glowfin version to install from PyPI. Empty installs the version this action was
+      checked out at.
+    default: ""
+  python-version:
+    description: Python version to run Glowfin with.
+    default: "3.12"
+
+runs:
+  using: composite
+  steps:
+    - name: Look for a command
+      id: gate
+      shell: bash
+      env:
+        AUTO: ${{ inputs.auto-locate }}
+      run: |
+        # Most comments aren't for the bot: decide before installing anything.
+        body=$(jq -r '.comment.body // ""' "$GITHUB_EVENT_PATH")
+        run=false
+        if [ "$GITHUB_EVENT_NAME" = "issues" ] && [ "$AUTO" = "true" ]; then run=true; fi
+        # dismiss, ignore and restore belong to the drift Action.
+        if printf '%s\n' "$body" | grep -E '^[[:space:]]*/glowfin([[:space:]]|$)' \
+          | grep -qvE '^[[:space:]]*/glowfin[[:space:]]+(dismiss|ignore|restore)([[:space:]]|$)'; then
+          run=true
+        fi
+        echo "run=$run" >> "$GITHUB_OUTPUT"
+
+    - name: Set up uv and Python
+      if: steps.gate.outputs.run == 'true'
+      uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4 # v10.1.0
+      with:
+        python-version: ${{ inputs.python-version }}
+
+    - name: Install Glowfin
+      if: steps.gate.outputs.run == 'true'
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        if [ -n "$VERSION" ]; then spec="glowfin==$VERSION"; else spec="$ACTION_PATH/.."; fi
+        uv tool install --quiet "$spec"
+        uv tool dir --bin >> "$GITHUB_PATH"
+        echo "GLOWFIN_PYTHON=$(uv tool dir)/glowfin/bin/python" >> "$GITHUB_ENV"
+
+    - name: Decide what the command needs
+      id: needs
+      if: steps.gate.outputs.run == 'true'
+      shell: bash
+      env:
+        WHERE: ${{ inputs.where }}
+        ASK: ${{ inputs.ask }}
+        CHECK: ${{ inputs.check }}
+        AUTO: ${{ inputs.auto-locate }}
+      run: |
+        args=(--where "$WHERE" --ask "$ASK" --check "$CHECK")
+        if [ "$AUTO" = "true" ]; then args+=(--auto-locate); fi
+        echo "index=$("$GLOWFIN_PYTHON" -m glowfin.bot --needs-index "${args[@]}")" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the index and models
+      if: steps.needs.outputs.index == 'true'
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.glowfin
+          ~/.cache/huggingface
+        key: glowfin-bot-${{ runner.os }}-${{ github.sha }}
+        restore-keys: glowfin-bot-${{ runner.os }}-
+
+    - name: Index the repository
+      if: steps.needs.outputs.index == 'true'
+      shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+      run: |
+        glowfin models pull
+        glowfin index "$INPUT_PATH"
+
+    - name: Answer
+      if: steps.gate.outputs.run == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_PATH: ${{ inputs.path }}
+        WHERE: ${{ inputs.where }}
+        ASK: ${{ inputs.ask }}
+        CHECK: ${{ inputs.check }}
+        AUTO: ${{ inputs.auto-locate }}
+        GLOWFIN_LLM_BACKEND: ${{ inputs.llm-backend }}
+        GLOWFIN_LLM_MODEL: ${{ inputs.llm-model }}
+        GLOWFIN_LLM_BASE_URL: ${{ inputs.llm-base-url }}
+        GLOWFIN_LLM_API_KEY: ${{ inputs.llm-api-key }}
+      run: |
+        # Empty settings mean "keep the default", not "set to empty".
+        for name in GLOWFIN_LLM_BACKEND GLOWFIN_LLM_MODEL GLOWFIN_LLM_BASE_URL GLOWFIN_LLM_API_KEY; do
+          [ -n "${!name}" ] || unset "$name"
+        done
+        # The key goes in the variable the chosen backend reads (GROQ_API_KEY for groq, ...).
+        if [ -n "${GLOWFIN_LLM_API_KEY:-}" ]; then
+          code='from glowfin.config import get_config; from glowfin.user_config import KEY_VARS'
+          var=$("$GLOWFIN_PYTHON" -c "$code; print(KEY_VARS.get(get_config().generation.llm_backend, ''))")
+          if [ -n "$var" ]; then export "$var=$GLOWFIN_LLM_API_KEY"; fi
+        fi
+        args=(--path "$INPUT_PATH" --where "$WHERE" --ask "$ASK" --check "$CHECK")
+        if [ "$AUTO" = "true" ]; then args+=(--auto-locate); fi
+        "$GLOWFIN_PYTHON" -m glowfin.bot "${args[@]}"
