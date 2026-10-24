@@ -55,6 +55,12 @@ _FTS_OPTIONS: dict[str, Any] = {
     "with_position": False,
 }
 _DELETE_BATCH = 200
+_FTS_COLUMNS = ("keywords", "names")
+
+
+def _build_fts(table: Any) -> None:
+    for column in _FTS_COLUMNS:
+        table.create_fts_index(column, replace=True, **_FTS_OPTIONS)
 
 
 class ChunkStore:
@@ -98,8 +104,7 @@ class ChunkStore:
         table = self._table()
         if table is None:
             table = self._db.create_table(self.table_name, data=rows)
-            for column in ("keywords", "names"):
-                table.create_fts_index(column, replace=True, **_FTS_OPTIONS)
+            _build_fts(table)
         else:
             table.add(rows)
         if embeddings is not None:
@@ -142,9 +147,20 @@ class ChunkStore:
 
     def optimize(self) -> None:
         """Fold appended rows into the indexes and compact deleted ones away."""
-        for table in (self._table(), self._open(self.vectors_name)):
-            if table is not None:
+        table = self._table()
+        if table is not None:
+            try:
                 table.optimize()
+            except Exception as exc:
+                # LanceDB before 0.38 (lance-index 7) can panic merging new rows into a
+                # full-text index (lance issue 8310). The rows are stored; a full-text index
+                # built anew holds them all, and nothing is left to merge.
+                logger.warning("Rebuilding the keyword index of %s (%r)", self.repo_id, exc)
+                _build_fts(table)
+                table.optimize()
+        vectors = self._open(self.vectors_name)
+        if vectors is not None:
+            vectors.optimize()
 
     # --- reading ----------------------------------------------------------------------------
 

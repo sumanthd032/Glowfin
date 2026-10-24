@@ -316,6 +316,8 @@ still read when the new names are absent.
 - `glowfin ask` exits with status 1 when no answer could be produced.
 - A failed HyDE expansion no longer prints a full traceback; use `--verbose` to see it.
 - CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
+- Indexing a changed repository could fail after a few updates with a LanceDB panic while
+  merging new rows into the keyword index. The keyword index is now rebuilt when that happens.
 
 ### Security
 - The local server only answers its own web app: requests with a foreign `Origin`,
