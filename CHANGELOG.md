@@ -180,6 +180,11 @@ still read when the new names are absent.
   with permalinks to the lines, by the workflow's own token and no server. Who may run each
   command is configurable; `auto-locate` answers every new issue. Guide in
   `docs/github-bot.md`.
+- `glowfin eval`: your rated answers as a check that costs no tokens. Each answer rated good in
+  the web app is searched for again, and the command reports whether the code it cited is
+  still among the code an answer would be written from (citations follow their definition when
+  the code moved); answers rated bad are listed to look at again. `--export` writes the good
+  ones as a retrieval benchmark suite.
 
 ### Changed
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project

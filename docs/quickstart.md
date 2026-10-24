@@ -90,11 +90,14 @@ glowfin ask "..." --json                # answer, citations and checks as JSON, 
 glowfin explain src/app/router.py:42    # the function at that line, explained
 glowfin guide --out GUIDE.md            # a verified tour of the repository
 glowfin usage                           # tokens used today, per model
+glowfin eval                            # is the code your good answers cited still found?
 glowfin index . --ref v1.2.0            # index an older version to ask about it
 ```
 
 Questions from `ask`, `chat` and `explain` are saved as conversations, which the web app shows
-too. While `glowfin serve` is running, `glowfin ask` answers through it, so the local models
+too, with buttons to rate each answer. `glowfin eval` searches again for every answer you rated
+good and reports whether the code it cited is still found, with no tokens: run it after an
+upgrade or a change of settings. While `glowfin serve` is running, `glowfin ask` answers through it, so the local models
 don't have to load again (`--local` answers in the command itself).
 
 ## 5. Find your way around

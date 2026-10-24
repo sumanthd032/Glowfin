@@ -643,3 +643,95 @@ def usage(
     console.print(
         "[dim]Counted = in + out - cached: what providers like Groq count against limits.[/dim]"
     )
+
+
+@app.command("eval", rich_help_panel=QUESTIONS)
+def eval_ratings(
+    repo: str = _REPO_OPTION,
+    export: Path = typer.Option(
+        None,
+        "--export",
+        help="Also write the good answers as a retrieval benchmark suite (.json).",
+        show_default=False,
+    ),
+    json_out: bool = typer.Option(False, "--json", help="Print the results as JSON."),
+) -> None:
+    """Check that the code your good answers cited is still found (no LLM).
+
+    Rate answers in the web app. Each answer rated good is searched for again, and its cited
+    code should still be among the code an answer is written from. Run it after an upgrade, a
+    re-index or a change of settings; answers rated bad are listed to look at again.
+    """
+    from glowfin.feedback import rated_answers, replay, suite, summary
+
+    if export is not None and export.suffix.lower() != ".json":
+        err.print("[red]Export to a .json file.[/red]")
+        raise typer.Exit(2)
+    state = _Engine().get()
+    record = _common.resolve_repo(repo, state.metadata, index=index_offer(state))
+    _check_ready(record)
+    answers = rated_answers(state.metadata, record.id)
+    good = [a for a in answers if a.rating == "up" and not a.follow_up]
+    bad = [a for a in answers if a.rating == "down"]
+    skipped = sum(a.rating == "up" and a.follow_up for a in answers)
+    with err.status(f"Searching again for {len(good)} questions ..."):
+        replays = asyncio.run(replay(state, record, good))
+    totals = summary(replays, bad, skipped)
+    if export is not None:
+        export.write_text(json.dumps(suite(record, replays), indent=1) + "\n", encoding="utf-8")
+        err.print(f"Wrote {escape(str(export))} ({totals['replayed']} questions)")
+    if json_out:
+        emit_json(
+            {
+                "repo": record.name,
+                "commit": record.head_sha,
+                "summary": totals,
+                "good": [
+                    {
+                        "question": r.answer.question,
+                        "targets": [f"{f}:{s}-{e}" for f, s, e in r.targets],
+                        "found": r.found,
+                        "rank": r.rank,
+                        "in_context": r.in_context,
+                        "code_gone": not r.targets,
+                        "top": r.top,
+                    }
+                    for r in replays
+                ],
+                "bad": [{"question": a.question, "note": a.note} for a in bad],
+            }
+        )
+        return
+    if not answers:
+        console.print(
+            f"No rated answers for {escape(record.name)} yet. Rate answers in the web app "
+            "(glowfin serve); each one rated good becomes a check here."
+        )
+        return
+    console.print(f"[bold]Your rated answers for {escape(record.name)}[/bold]")
+    if totals["replayed"]:
+        n = totals["replayed"]
+        console.print(f"  cited code still shown to the LLM: {totals['in_context']} of {n}")
+        console.print(f"  among the 3 best search results:   {totals['top3']} of {n}")
+        console.print(f"  found by the search at all:        {totals['found']} of {n}")
+    missed = [r for r in replays if r.targets and not r.in_context]
+    if missed:
+        console.print("\n[bold]No longer shown to the LLM[/bold]")
+        for r in missed:
+            console.print(f" - {escape(r.answer.question[:90])}")
+            cited = ", ".join(f"{f}:{s}-{e}" for f, s, e in r.targets[:3])
+            console.print(
+                f"   [dim]cited {escape(cited)}; found now: {escape(', '.join(r.top))}[/dim]"
+            )
+    notes = []
+    if totals["code_gone"]:
+        notes.append(f"{totals['code_gone']} good answers cite code that is gone")
+    if skipped:
+        notes.append(f"{skipped} follow-up questions are not searched again on their own")
+    if notes:
+        console.print(f"\n[dim]{escape('; '.join(notes))}.[/dim]")
+    if bad:
+        console.print(f"\n[bold]Rated bad[/bold] [dim]({len(bad)}, to look at again)[/dim]")
+        for a in bad:
+            note = f" [dim]({escape(a.note)})[/dim]" if a.note else ""
+            console.print(f" - {escape(a.question[:90])}{note}")
