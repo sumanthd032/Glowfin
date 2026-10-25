@@ -49,7 +49,9 @@ if TYPE_CHECKING:
     from glowfin.generation.prompt import ContextExcerpt
     from glowfin.generation.validator import Citation, CitationValidator, Span
 
-_LOOK_FOR_RE = re.compile(r"look\s*for\s*:\s*(.+)", re.IGNORECASE)
+# The names may follow on the same line or one per line, as a list.
+_LOOK_FOR_RE = re.compile(r"look\s*for\s*:\s*(.+)", re.IGNORECASE | re.DOTALL)
+_LIST_MARK_RE = re.compile(r"^\s*(?:[-*\u2022]|\d+[.)])\s+")
 # The not-found marker as models sometimes rewrite it: "Not found in codebase.", "**Not found in
 # this codebase**", even with a citation after it. A reply that opens this way found nothing.
 _NOT_FOUND_RE = re.compile(
@@ -163,7 +165,7 @@ class SentenceStream:
         if not match:
             return []
         listed = _ANY_BRACKETED.sub("", match.group(1))  # citations some models add anyway
-        names = [n.strip(" `'\".") for n in re.split(r"[,;]", listed)]
+        names = [_LIST_MARK_RE.sub("", n).strip(" `'\".*") for n in re.split(r"[,;\n]", listed)]
         return [n for n in names if n][:3]
 
     @property

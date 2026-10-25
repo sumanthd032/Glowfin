@@ -89,6 +89,13 @@ def test_sentence_stream_recognises_not_found(tmp_path: Path) -> None:
     assert stream.look_for == ["retry_policy", "Backoff", "cfg.toml"]
 
 
+def test_names_to_look_for_can_be_listed_one_per_line(tmp_path: Path) -> None:
+    stream = SentenceStream(_excerpts(), CitationValidator(tmp_path), [])
+    stream.feed("NOT_FOUND_IN_CODEBASE\nLook for:\n- `load_app`\n2. ScriptInfo\n* cli.py")
+    assert stream.finish() == []
+    assert stream.look_for == ["load_app", "ScriptInfo", "cli.py"]
+
+
 def test_a_rewritten_not_found_marker_is_not_taken_for_an_answer(tmp_path: Path) -> None:
     (tmp_path / "cfg.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
     excerpts = _excerpts()

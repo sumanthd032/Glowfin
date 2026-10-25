@@ -54,7 +54,7 @@ from glowfin.storage.health import index_problem as stored_index_problem
 from glowfin.storage.metadata import MetadataStore, RepoRecord
 from glowfin.storage.paths import embedding_cache_dir, repomap_path, symbols_db_path
 from glowfin.storage.pipeline import IndexingPipeline
-from glowfin.storage.symbols import SymbolStore, SymbolTable
+from glowfin.storage.symbols import DefRow, SymbolStore, SymbolTable
 from glowfin.utils.cache import DiskCache
 from glowfin.utils.logger import get_logger
 
@@ -526,6 +526,103 @@ def _merge_unique(first: list[IndexChunk], rest: list[IndexChunk]) -> list[Index
     return first + [c for c in rest if c.chunk_id not in seen]
 
 
+# When the model can't answer, it names up to three things that would ("Look for: ..."). The
+# definitions of those not shown yet join the excerpts (this many per name at most: a common name
+# defined in many places is left to the search), and the model is told where the others are.
+MAX_NAMED_DEFINITIONS = 2
+
+
+def _shows(excerpt: ContextExcerpt, file: str, line: int) -> bool:
+    return excerpt.file_path == file and excerpt.start_line <= line <= excerpt.end_line
+
+
+def _is_path(name: str) -> bool:
+    return "/" in name or bool(re.search(r"\.[a-z]{1,5}$", name))
+
+
+def named_definitions(
+    symbols: SymbolTable | None, names: Sequence[str], excerpts: Sequence[ContextExcerpt]
+) -> list[DefRow]:
+    """The definitions of ``names`` that no excerpt shows: in the files already shown when the
+    name is defined there, else wherever it is defined unless that is many places. Code first."""
+    if symbols is None:
+        return []
+    shown_files = {e.file_path for e in excerpts}
+    found: list[DefRow] = []
+    for name in names:
+        if _is_path(name):
+            continue
+        defs = [d for d in symbols.lookup(name) if d.chunk_id]
+        if not defs or any(_shows(e, d.file, d.start) for d in defs for e in excerpts):
+            continue
+        near = [d for d in defs if d.file in shown_files]
+        picked = near or (defs if len(defs) <= MAX_NAMED_DEFINITIONS else [])
+        found += sorted(picked, key=lambda d: is_test_path(d.file))[:MAX_NAMED_DEFINITIONS]
+    return found
+
+
+def where_named(
+    symbols: SymbolTable | None, names: Sequence[str], excerpts: Sequence[ContextExcerpt]
+) -> list[str]:
+    """Where the excerpts show each of ``names``: its definition, else the first line that uses
+    it (attributes, settings and other projects' names have no definition here)."""
+    from glowfin.generation.citations import label
+
+    notes: list[str] = []
+    for name in names:
+        if _is_path(name):
+            shown = [label(i) for i, e in enumerate(excerpts) if e.file_path.endswith(name)]
+            if shown:
+                notes.append(f"`{name}` is {' and '.join(shown[:2])}")
+            continue
+        defs = symbols.lookup(name) if symbols is not None else []
+        spots = [
+            f"{label(i)} at line {d.start}"
+            for d in defs
+            for i, e in enumerate(excerpts)
+            if _shows(e, d.file, d.start)
+        ]
+        if spots:
+            notes.append(f"`{name}` is defined in {' and '.join(spots[:2])}")
+            continue
+        word = re.compile(rf"(?<![\w$]){re.escape(name.rsplit('.', 1)[-1])}(?![\w$])")
+        use = next(
+            (
+                (i, e.start_line + k)
+                for i, e in enumerate(excerpts)
+                for k, line in enumerate(e.lines)
+                if word.search(line)
+            ),
+            None,
+        )
+        if use is not None:
+            notes.append(f"`{name}` appears in {label(use[0])} at line {use[1]}")
+    return notes
+
+
+def follow_up_chunks(
+    named: list[IndexChunk],
+    context: RetrievedContext,
+    excerpts: Sequence[ContextExcerpt],
+    pointed: Sequence[str],
+    retry: RetrievedContext,
+) -> list[IndexChunk]:
+    """The chunks for a second try: the definitions the model asked for, the shown code its
+    names point at, the new search's results, then the rest of the first context."""
+    from glowfin.generation.citations import label
+
+    held = [
+        chunk
+        for i, e in enumerate(excerpts)
+        if any(f"{label(i)} " in note or note.endswith(label(i)) for note in pointed)
+        for chunk in context.chunks
+        if chunk.file_path == e.file_path and chunk.start_line == e.start_line
+    ]
+    merged = _merge_unique(named, held)
+    merged = _merge_unique(merged, retry.chunks)
+    return _merge_unique(merged, context.chunks)
+
+
 _OVERVIEW_FILES = 6
 
 
@@ -680,12 +777,33 @@ async def answer_events(
                 retry = await retrieve_context(
                     state, repo.id, f"{searched} {' '.join(names)}", deep=deep
                 )
-                known = {c.chunk_id for c in context.chunks}
-                if retry.chunks and not {c.chunk_id for c in retry.chunks} <= known:
-                    context = retry
-                    excerpts = prepare_excerpts(state, retry.excerpts)
+                # The model often names code it was already shown (the class, but not the method
+                # that answers), or code a search for the whole question ranks too low. Its
+                # definitions are added, and the model is told where its names are.
+                asked = stream.look_for
+                defs = named_definitions(symbols, asked, excerpts)
+                named = await asyncio.to_thread(
+                    ChunkStore(repo.id, state.data_dir).get_by_ids,
+                    [d.chunk_id for d in defs if d.chunk_id],
+                )
+                pointed = where_named(symbols, asked, excerpts)
+                merged = follow_up_chunks(named, context, excerpts, pointed, retry)
+                budget = (
+                    deepened(state.config.retrieval) if deep else state.config.retrieval
+                ).max_context_tokens
+                second = prepare_excerpts(state, select_context(merged, max_tokens=budget))
+                hints = where_named(symbols, asked, second)
+                if hints or {e.span for e in second} != {e.span for e in excerpts}:
+                    context = RetrievedContext(
+                        candidates=retry.candidates,
+                        chunks=merged,
+                        excerpts=second,
+                        plan=retry.plan,
+                        terms=context.terms,
+                    )
+                    excerpts = second
                     yield _reading_status(excerpts)
-                    user = build_user_message(query, excerpts, turns, notes)
+                    user = build_user_message(query, excerpts, turns, notes, look_again=hints)
                     messages = [{"role": "user", "content": user}]
                     cache_key = _answer_key(llm.model, system, user)
                     attempt -= 1  # a new search, not a retry of the same one

@@ -46,17 +46,21 @@ excerpts and cite the fewest lines that support the sentence. The only exception
 identifiers in `backticks`.
 4. Answer the question that was asked, in the language it was asked in. Don't describe unrelated \
 code, and don't mention the excerpts, the citations or these rules.
-5. If the excerpts don't contain the answer, reply with exactly {NOT_FOUND_MARKER} on the first \
-line and, on a second line starting "Look for:", up to three names of functions, classes, files \
-or settings that would answer it.
-6. If the excerpts answer only part of the question, answer that part, then end with one \
-sentence starting "Not shown:" that says in plain words, without a citation, which part of the \
-question they don't show (for example: "Not shown: how the number of shards changes while \
-running."). It is only for parts of the question itself, never for implementation details, set-up \
-or callers the question didn't ask about. Never fill that part in from other code or from memory.
+5. If none of the excerpts holds the code the question is about, reply with exactly \
+{NOT_FOUND_MARKER} on the first line and, on a second line starting "Look for:", up to three names \
+of functions, classes, files or settings that would answer it.
+6. If the excerpts hold that code but not everything the question asks, answer from what the code \
+shows. A question asking why, how safe or how fast is answered with what the code does that bears \
+on it (what it calls, stores, caches or checks, and when), even if no comment states the reason; \
+a premise the code doesn't show (a bottleneck, a guarantee, an intent) is neither confirmed nor \
+assumed. Then end with one sentence starting "Not shown:" that says in plain words, without a \
+citation, which part of the question the excerpts don't show (for example: "Not shown: how the \
+number of shards changes while running."). It is only for parts of the question itself, never \
+for implementation details, set-up or callers the question didn't ask about. Never fill that \
+part in from other code or from memory.
 """
 # Bump when the prompt changes, so cached answers made with an older prompt are not reused.
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -156,12 +160,15 @@ def build_user_message(
     chunks: list[IndexChunk] | list[ContextExcerpt],
     history: list[tuple[str, str]] | None = None,
     terms: list[str] | None = None,
+    look_again: list[str] | None = None,
 ) -> str:
     """The user message: the excerpts (labelled C1, C2, ...), earlier turns, then the question.
 
     ``history`` holds earlier ``(question, answer)`` pairs of the conversation, oldest first,
     so a follow-up like "and where is it called?" can be understood. ``terms`` say what the
     project's own terms in the question stand for ("KCP means KubeadmControlPlane").
+    ``look_again`` says where the excerpts show the names the model looked for on a first try
+    that found no answer ("`load_app` is defined in C2 at line 333").
     """
     from glowfin.generation.citations import label
 
@@ -180,9 +187,15 @@ def build_user_message(
             f"Earlier in this conversation (for context only, cite the excerpts):\n{turns}\n\n"
         )
     glossary = f"In this project, {'; '.join(terms)}.\n" if terms else ""
+    again = (
+        f"\n\nThe code this question is about may be in the excerpts: {'; '.join(look_again)}. "
+        "If it is, answer from what that code does, as rule 6 says."
+        if look_again
+        else ""
+    )
     return (
         "Code excerpts from the repository (line numbers on the left):\n\n"
         f"{body}\n\n"
         "----\n"
-        f"{earlier}{glossary}Question: {query}"
+        f"{earlier}{glossary}Question: {query}{again}"
     )

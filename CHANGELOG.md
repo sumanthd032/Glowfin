@@ -288,6 +288,12 @@ still read when the new names are absent.
   standard output stays valid.
 
 ### Fixed
+- Questions asking why, how safe or how fast something is were often answered "Not found"
+  even with the code in front of the model, because no comment stated the reason. Glowfin now
+  answers from what the code does and says in a "Not shown:" note what it doesn't show. When
+  the model still finds nothing, the definitions it names are added to the excerpts (the
+  method of a class whose other parts were shown, say) and it is told where its names are
+  before trying once more. Names to look for may also be listed one per line.
 - Indexing a repository again by id (the web app's Index again, `glowfin index <name>` or a
   clone URL) renamed it after its folder; it now keeps its name.
 - Log lines went to stdout, mixing with JSON and report output; they go to stderr, and CLI
