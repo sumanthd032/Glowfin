@@ -268,12 +268,20 @@ runs:
             text = text[:60000] + "\n\n... (truncated: the full report is in the job summary)\n"
         open(body, "w", encoding="utf-8").write(f"{marker}\n{text}")
         PY
+        # Pull requests from forks get a read-only token: say so and leave the report in the
+        # job summary rather than failing the job over the comment.
+        errors="$RUNNER_TEMP/glowfin-comment.err"
+        post() {
+          if ! gh api "$@" > /dev/null 2> "$errors"; then
+            echo "::notice::Couldn't update the pull request comment ($(tail -n 1 "$errors")). The report is in the job summary."
+          fi
+        }
         existing=$(gh api --paginate "repos/$REPO/issues/$PR/comments" \
-          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" | head -n 1)
+          --jq ".[] | select(.body | startswith(\"$marker\")) | .id" 2> /dev/null | head -n 1 || true)
         if [ -n "$existing" ]; then
-          gh api -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@"$body" > /dev/null
+          post -X PATCH "repos/$REPO/issues/comments/$existing" -F body=@"$body"
         elif [ "$LISTED" != "0" ]; then
-          gh api -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$body" > /dev/null
+          post -X POST "repos/$REPO/issues/$PR/comments" -F body=@"$body"
         fi
 
     - name: Suggest fixes on the pull request

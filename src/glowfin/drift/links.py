@@ -36,7 +36,14 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import unquote
 
-from glowfin.drift.statements import _FENCE_RE, _GENERATED_MARK_RE, _IGNORE, _set_aside_markup
+from glowfin.drift.statements import (
+    _FENCE_RE,
+    _GENERATED_MARK_RE,
+    _set_aside_markup,
+    ignore_markers,
+    ignores_whole_file,
+    marker_stands_alone,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -143,7 +150,7 @@ class BrokenLink:
 
 def read_links(doc_file: str, text: str) -> list[DocLink]:
     """The relative links of one Markdown file, outside code, comments and ignored lines."""
-    if not doc_file.endswith(MARKDOWN) or f"{_IGNORE}-file" in text:
+    if not doc_file.endswith(MARKDOWN) or ignores_whole_file(text):
         return []
     raw = text.splitlines()
     lines = _set_aside_markup(doc_file, raw)
@@ -167,16 +174,15 @@ def read_links(doc_file: str, text: str) -> list[DocLink]:
         if marker:
             generated = (marker.group(1) or marker.group(2) or "").lower() in {"begin", "start"}
             continue
-        if f"{_IGNORE}-start" in line:
-            ignoring = True
-            continue
-        if f"{_IGNORE}-end" in line:
-            ignoring = False
+        markers = ignore_markers(line)
+        if "-start" in markers or "-end" in markers:
+            # A start and an end on the same line skip just that line.
+            ignoring = "-start" in markers and "-end" not in markers
             continue
         if generated or ignoring:
             continue
-        if _IGNORE in line:
-            ignore_next = not line.replace(f"<!-- {_IGNORE} -->", "").strip()
+        if "" in markers:
+            ignore_next = marker_stands_alone(line)
             continue
         if ignore_next and line.strip():
             ignore_next = False

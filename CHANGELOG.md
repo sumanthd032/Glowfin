@@ -299,6 +299,12 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- Docs that mention `glowfin-ignore-file` in inline code or a code block (as docs about the
+  markers do) were skipped entirely by the docs check; markers now count only as comments
+  (`<!-- glowfin-ignore -->`, or `.. glowfin-ignore` in reStructuredText, now supported too). A
+  start and an end marker on one line skip just that line instead of the rest of the file.
+- The GitHub Action no longer fails a pull request from a fork because its read-only token
+  can't post the report comment; it leaves a notice and the report stays in the job summary.
 - Indexing a folder inside a Git checkout now applies the checkout's `.gitignore` files and
   records its commit, as indexing the checkout's root does.
 - Folder rules in ignore files (`dist/`) now stop the walk at that folder outside Git, instead

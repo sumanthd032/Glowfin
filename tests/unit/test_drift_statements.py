@@ -82,6 +82,28 @@ def test_inline_ignore_marker_skips_only_its_line() -> None:
     assert [s.text for s in read_statements("a.md", text)] == ["And this."]
 
 
+def test_markers_written_as_code_are_not_markers() -> None:
+    # Docs about the markers show them in inline code and code blocks.
+    text = (
+        "Add `<!-- glowfin-ignore-file -->` to skip a file.\n\n"
+        "```html\n<!-- glowfin-ignore-start -->\n```\n\n"
+        "The `run_all` helper starts every job.\n"
+    )
+    texts = [s.text for s in read_statements("a.md", text)]
+    assert "The `run_all` helper starts every job." in texts
+
+
+def test_a_start_and_end_marker_on_one_line_skip_only_that_line() -> None:
+    text = "Skip <!-- glowfin-ignore-start --> me <!-- glowfin-ignore-end -->\nKeep this.\n"
+    assert [s.text for s in read_statements("a.md", text)] == ["Keep this."]
+
+
+def test_restructuredtext_comments_are_markers() -> None:
+    text = "Title\n=====\n\n.. glowfin-ignore\n\nSkip this.\n\nKeep this.\n"
+    assert [s.text for s in read_statements("a.rst", text)] == ["Keep this."]
+    assert read_statements("b.rst", ".. glowfin-ignore-file\n\nAnything.\n") == []
+
+
 def test_images_and_html_are_not_statements() -> None:
     text = '![logo](logo.png)\n<p align="center">\n<img src="x.png">\n</p>\n\nReal text.\n'
     assert [s.text for s in read_statements("a.md", text)] == ["Real text."]

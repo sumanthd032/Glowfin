@@ -34,7 +34,14 @@ _LIST_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 _TABLE_SEPARATOR_RE = re.compile(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$")
 _CODE_SPAN_RE = re.compile(r"``(.+?)``|`([^`\n]+)`")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`(\"])")
-_IGNORE = "glowfin-ignore"
+# The markers that keep lines out of the checks: an HTML comment (Markdown) or a comment line
+# (reStructuredText). The marker's text in inline code or a code block, as docs about the
+# markers write it, is not a marker.
+_MARKER_RE = re.compile(
+    r"<!--\s*glowfin-ignore(-file|-start|-end)?\s*-->"
+    r"|^\s*\.\.\s+glowfin-ignore(-file|-start|-end)?\s*$"
+)
+_INLINE_CODE_RE = re.compile(r"(`+)(?:(?!\1).)+?\1")
 _PARENT_CHARS = 200
 # A sentence that leans on the one before it ("It is set to 1000 by default.", "Combined with
 # the default ..., this means ...") means little alone; it carries that sentence with it.
@@ -174,9 +181,38 @@ def code_spans(text: str) -> tuple[str, ...]:
     return tuple((m.group(1) or m.group(2)).strip() for m in _CODE_SPAN_RE.finditer(text))
 
 
+def ignore_markers(line: str) -> set[str]:
+    """The ignore markers on a line outside inline code: ``""`` (this line, or the next one when
+    the marker stands alone), ``"-file"``, ``"-start"`` and ``"-end"``."""
+    return {
+        m.group(1) or m.group(2) or "" for m in _MARKER_RE.finditer(_INLINE_CODE_RE.sub("", line))
+    }
+
+
+def marker_stands_alone(line: str) -> bool:
+    """Whether the line holds nothing but ignore markers (so they cover the next line)."""
+    return not _MARKER_RE.sub("", line).strip()
+
+
+def ignores_whole_file(text: str) -> bool:
+    """Whether the file carries a ``glowfin-ignore-file`` marker outside code."""
+    fence: str | None = None
+    for line in text.splitlines():
+        match = _FENCE_RE.match(line)
+        if fence is not None:
+            if match and match.group(1).startswith(fence[0]) and not match.group(2):
+                fence = None
+            continue
+        if match:
+            fence = match.group(1)
+        elif "-file" in ignore_markers(line):
+            return True
+    return False
+
+
 def read_statements(doc_file: str, text: str) -> list[Statement]:
     """Split one documentation file into statements (see the module docstring)."""
-    if f"{_IGNORE}-file" in text:
+    if ignores_whole_file(text):
         return []
     lines = _set_aside_markup(doc_file, text.splitlines())
     statements: list[Statement] = []
@@ -274,12 +310,11 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
             continue
         if generated:
             continue
-        if _IGNORE + "-start" in line:
+        markers = ignore_markers(line) if fence is None else set()
+        if "-start" in markers or "-end" in markers:
+            # A start and an end on the same line skip just that line.
             flush()
-            ignoring_block = True
-            continue
-        if _IGNORE + "-end" in line:
-            ignoring_block = False
+            ignoring_block = "-start" in markers and "-end" not in markers
             continue
         fence_match = _FENCE_RE.match(line)
         if fence is not None:
@@ -311,8 +346,8 @@ def read_statements(doc_file: str, text: str) -> list[Statement]:
             continue
         if ignoring_block:
             continue
-        if _IGNORE in line:
-            if not line.replace(f"<!-- {_IGNORE} -->", "").strip():
+        if "" in markers:
+            if marker_stands_alone(line):
                 ignore_next = True  # the marker stands alone: it covers the next line
             flush()
             continue
