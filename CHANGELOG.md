@@ -294,6 +294,13 @@ still read when the new names are absent.
   the model still finds nothing, the definitions it names are added to the excerpts (the
   method of a class whose other parts were shown, say) and it is told where its names are
   before trying once more. Names to look for may also be listed one per line.
+- Versions indexed with `--ref` were named after a clone's folder (an id) when the repository
+  was a clone, and lost the `@ref` part for a URL that wasn't indexed; they are now named
+  `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
+  `glowfin remove`, and indexing the same version again after its branch moved updates it
+  instead of adding a second repository with the same name.
+- Gemini's daily quota errors (`...PerDay...`) now switch to the fallback model like other
+  providers' daily limits.
 - Indexing a repository again by id (the web app's Index again, `glowfin index <name>` or a
   clone URL) renamed it after its folder; it now keeps its name.
 - Log lines went to stdout, mixing with JSON and report output; they go to stderr, and CLI

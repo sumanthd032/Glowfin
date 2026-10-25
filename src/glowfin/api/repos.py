@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import threading
 import uuid
 from dataclasses import asdict
@@ -17,7 +18,7 @@ from glowfin.api.deps import get_repo, get_state
 from glowfin.api.engine import AppState, sse
 from glowfin.api.security import is_safe_clone_url
 from glowfin.storage.pipeline import IndexProgress
-from glowfin.storage.snapshots import SnapshotError, checkout_ref
+from glowfin.storage.snapshots import SnapshotError, checkout_ref, is_snapshot
 from glowfin.storage.sources import (
     CloneError,
     clone_dir,
@@ -137,10 +138,25 @@ async def add_repo(req: AddRepoRequest, state: AppState = Depends(get_state)) ->
     repo_id = str(uuid.uuid4())
     source, name = await _resolve_source(state, req, repo_id)
     existing = state.metadata.find_repo_by_source(source) if req.path else None
+    replaced = None
+    if existing is None and req.path and req.ref:
+        # The same version again (a branch that moved on) updates that repository rather than
+        # adding a second one with its name; its previous snapshot goes.
+        existing = next(
+            (
+                r
+                for r in state.metadata.list_repos()
+                if r.name == name and is_snapshot(r.source, state.data_dir)
+            ),
+            None,
+        )
+        replaced = existing.source if existing is not None else None
     if existing is not None:
         repo_id, name = existing.id, req.name or existing.name
     if repo_id in state.index_jobs:
         raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
+    if replaced and replaced != source:
+        shutil.rmtree(replaced, ignore_errors=True)
     record = state.metadata.upsert_repo(repo_id, name, source, status="pending")
     _start_index(state, repo_id, source, name)
     return repo_dict(state, record)

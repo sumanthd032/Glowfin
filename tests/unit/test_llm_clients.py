@@ -120,6 +120,9 @@ async def test_per_minute_limits_are_not_a_reason_to_switch_models() -> None:
 def test_daily_limit_detection() -> None:
     assert is_daily_limit(_rate_limit("Limit on requests per day (RPD) reached"))
     assert not is_daily_limit(_rate_limit("tokens per minute (TPM)"))
+    # Gemini names its quotas in CamelCase.
+    assert is_daily_limit(_rate_limit("quotaId: GenerateRequestsPerDayPerProjectPerModel-FreeTier"))
+    assert not is_daily_limit(_rate_limit("quotaId: GenerateRequestsPerMinutePerProjectPerModel"))
     assert not is_daily_limit(ValueError("per day"))
 
 

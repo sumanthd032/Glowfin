@@ -312,3 +312,72 @@ def test_index_a_url_clones_once_then_pulls(
     assert "copy of the code Glowfin made is deleted" in " ".join(removed.stdout.split())
     assert not Path(first["source"]).exists()
     assert (tmp_path / "demo").is_dir()
+
+
+def _git(*args: str) -> None:
+    import subprocess
+
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        check=True,
+        capture_output=True,
+    )
+
+
+def _commit_all(folder: Path, message: str) -> None:
+    _git("-C", str(folder), "add", "-A")
+    _git("-C", str(folder), "commit", "-q", "-m", message)
+
+
+def test_a_version_of_a_url_is_named_after_it_and_removed_with_its_clone(
+    indexed: tuple[Any, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from glowfin.storage import sources
+
+    url = "https://github.com/acme/widget"
+
+    def fake_clone(remote: str, target: Path) -> None:
+        shutil.copytree(tmp_path / "demo", target)
+        _git("init", "-q", "-b", "main", str(target))
+        _commit_all(target, "first")
+
+    pulls: list[Path] = []
+    monkeypatch.setattr(sources, "clone_repository", fake_clone)
+    monkeypatch.setattr(sources, "update_clone", lambda source: pulls.append(source))
+
+    first = run("index", url, "--ref", "main", "--json")
+    assert first.exit_code == 0, first.output
+    version = json.loads(first.stdout)
+    clone = Path(get_config().data_dir) / "clones" / version["id"]
+    assert version["name"] == "widget@main" and clone.is_dir()
+
+    again = json.loads(run("index", url, "--ref", "main", "--json").stdout)
+    assert again["id"] == version["id"] and pulls == [clone]
+
+    removed = run("remove", "widget@main", "--yes")
+    assert removed.exit_code == 0, removed.output
+    assert not clone.exists() and not Path(version["source"]).exists()
+
+
+def test_a_branch_that_moved_updates_its_version(indexed: tuple[Any, str], tmp_path: Path) -> None:
+    project = tmp_path / "proj"
+    project.mkdir()
+    (project / "app.py").write_text("def start():\n    return 1\n")
+    _git("init", "-q", "-b", "main", str(project))
+    _commit_all(project, "first")
+
+    first = json.loads(run("index", str(project), "--ref", "main", "--json").stdout)
+    assert first["name"] == "proj@main"
+
+    (project / "app.py").write_text("def start():\n    return 2\n")
+    _commit_all(project, "second")
+    moved = run("index", str(project), "--ref", "main", "--json")
+    assert moved.exit_code == 0, moved.output
+    second = json.loads(moved.stdout)
+
+    assert second["id"] == first["id"] and second["source"] != first["source"]
+    assert not Path(first["source"]).exists()
+    names = [r["name"] for r in json.loads(run("list", "--json").stdout)]
+    assert names.count("proj@main") == 1

@@ -32,7 +32,7 @@ logger = get_logger("generation.llm.openai")
 DEFAULT_MAX_TOKENS = 2048
 # A 429 that names a daily limit ("tokens per day (TPD)", "requests per day") won't clear by
 # waiting a minute; a per-minute one will (and the SDK already retries those).
-_DAILY_LIMIT_RE = re.compile(r"per day|\bTPD\b|\bRPD\b|daily", re.IGNORECASE)
+_DAILY_LIMIT_RE = re.compile(r"per[\s_-]?day|\bTPD\b|\bRPD\b|daily", re.IGNORECASE)
 
 
 def supports_reasoning_effort(model: str) -> bool:

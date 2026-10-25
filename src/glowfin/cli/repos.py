@@ -7,6 +7,7 @@ search machinery, so they answer at once.
 from __future__ import annotations
 
 import shlex
+import shutil
 import subprocess
 import uuid
 from dataclasses import asdict
@@ -74,6 +75,7 @@ def index_target(
     A URL is cloned once into Glowfin's data folder; indexing it again pulls the latest
     commits first. Without a target, the repository the current folder is in is indexed.
     """
+    from glowfin.storage.snapshots import is_snapshot
     from glowfin.storage.sources import (
         CloneError,
         clone_dir,
@@ -84,18 +86,34 @@ def index_target(
         update_clone,
     )
 
+    def version_named(wanted: str) -> RepoRecord | None:
+        """The indexed version (a snapshot of a ref) called ``wanted``."""
+        return next(
+            (
+                r
+                for r in state.metadata.list_repos()
+                if r.name == wanted and is_snapshot(r.source, state.data_dir)
+            ),
+            None,
+        )
+
     repo_id: str | None = None
+    replaced: str | None = None  # a version's previous snapshot, deleted once re-indexed
+    given = name
     cwd = Path.cwd().resolve()
     if target is None:
         source = str(git_root(cwd) or cwd)
+        base = Path(source).name
     elif Path(target).expanduser().is_dir():
         source = str(Path(target).expanduser().resolve())
+        base = Path(source).name
     elif is_url(target):
         from glowfin.api.security import is_safe_clone_url
 
         if not is_safe_clone_url(target):
             raise _fail("Only https://, ssh:// and git@host:path URLs can be cloned.", 2)
         existing = match_repo(state.metadata.list_repos(), target, cwd)
+        base = existing.name if existing is not None else repo_name_from_url(target)
         if existing is not None:
             source, repo_id = existing.source, existing.id
             if is_clone(source, state.data_dir):
@@ -107,19 +125,31 @@ def index_target(
                         "indexing the copy already here.[/yellow]"
                     )
         else:
-            repo_id = str(uuid.uuid4())
+            # A version of a URL that isn't indexed itself is made from a clone named after the
+            # version's own id, so removing the version removes the clone too. Indexing that
+            # version again reuses the clone.
+            version = version_named(given or f"{base}@{ref}") if ref else None
+            repo_id = version.id if version is not None else str(uuid.uuid4())
             folder = clone_dir(state.data_dir, repo_id)
-            try:
-                with out.status(f"Cloning {escape(target)} ..."):
-                    clone_repository(target, folder)
-            except CloneError as exc:
-                raise _fail(str(exc)) from None
-            source, name = str(folder), name or repo_name_from_url(target)
+            if (folder / ".git").is_dir():
+                with out.status(f"Pulling the latest commits of {escape(target)} ..."):
+                    problem = update_clone(folder)
+                if problem:
+                    err.print(
+                        f"[yellow]Couldn't pull the latest commits ({escape(problem)}).[/yellow]"
+                    )
+            else:
+                try:
+                    with out.status(f"Cloning {escape(target)} ..."):
+                        clone_repository(target, folder)
+                except CloneError as exc:
+                    raise _fail(str(exc)) from None
+            source, name = str(folder), name or base
     else:
         existing = match_repo(state.metadata.list_repos(), target, cwd)
         if existing is None:
             raise _fail(f"{target} is neither a folder, a clone URL nor an indexed repository.")
-        source, repo_id = existing.source, existing.id
+        source, repo_id, base = existing.source, existing.id, existing.name
         if not Path(source).is_dir():
             raise _fail(f"{existing.name}'s folder {source} no longer exists.")
 
@@ -131,8 +161,17 @@ def index_target(
         except SnapshotError as exc:
             raise _fail(str(exc)) from None
         out.print(f"Indexing {escape(ref)} ({sha[:10]}) from a snapshot of {escape(source)}")
-        name = name or f"{Path(source).name}@{ref}"
-        source, repo_id = str(snapshot), None
+        name = given or f"{base}@{ref}"
+        # The same version again (a branch that moved on) updates that repository rather than
+        # adding a second one with its name. A version of a clone made for it keeps the clone's
+        # id; any other version is a repository of its own.
+        version = version_named(name)
+        if version is not None:
+            repo_id = version.id
+        elif repo_id is not None and state.metadata.get_repo(repo_id) is not None:
+            repo_id = None
+        replaced = version.source if version is not None else None
+        source = str(snapshot)
 
     from glowfin.storage.pipeline import IndexBusyError
 
@@ -152,6 +191,8 @@ def index_target(
         else:
             out.print("[yellow]Stopped before the index was updated.[/yellow]")
         raise typer.Exit(130) from None
+    if replaced and replaced != source and is_snapshot(replaced, state.data_dir):
+        shutil.rmtree(replaced, ignore_errors=True)
     if result.full_rebuild:
         what = f"built from scratch, {result.embedded_chunks:,} sections embedded"
     elif result.changed_files or result.removed_files:
