@@ -18,7 +18,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from git import Repo
+from git import Git
 
 from glowfin.utils.ignore import IGNORE_FILE, IgnoreFilter
 from glowfin.utils.logger import get_logger
@@ -223,11 +223,15 @@ class GitWalker:
 
 
 def _git_files(root: Path) -> list[str] | None:
-    """Tracked + untracked-but-not-ignored files under ``root``, or ``None`` outside git."""
-    if not (root / ".git").exists():
+    """Tracked + untracked-but-not-ignored files under ``root``, or ``None`` outside git.
+
+    ``root`` may be a folder inside a checkout: git then lists that folder's files, relative to
+    it, with every ``.gitignore`` above it applied.
+    """
+    if not any((folder / ".git").exists() for folder in (root, *root.parents)):
         return None
     try:
-        out = Repo(root).git.ls_files("--cached", "--others", "--exclude-standard", "-z")
+        out = Git(str(root)).ls_files("--cached", "--others", "--exclude-standard", "-z")
     except Exception as exc:  # not a repo, git missing, corrupt index...
         logger.debug("git ls-files failed in %s (%s); walking the filesystem", root, exc)
         return None

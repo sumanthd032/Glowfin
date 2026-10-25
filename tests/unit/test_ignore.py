@@ -56,6 +56,13 @@ def test_user_patterns_extend_defaults() -> None:
     assert flt.is_ignored("src/main.py") is False
 
 
+def test_folder_rules_match_folders() -> None:
+    flt = IgnoreFilter(["generated/"], use_defaults=False)
+    assert flt.is_ignored("generated/") and flt.is_ignored("src/generated/")
+    assert not flt.is_ignored("generated")  # a file of that name is not a folder
+    assert flt.is_ignored("generated/api.py")
+
+
 def test_negation_reincludes_a_path() -> None:
     flt = IgnoreFilter(["!keep.generated.go"])
     assert flt.is_ignored("other.generated.go") is True

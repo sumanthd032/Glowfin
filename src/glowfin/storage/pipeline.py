@@ -476,7 +476,7 @@ class IndexingPipeline:
     @staticmethod
     def _head_sha(root: Path) -> str | None:
         try:
-            return Repo(root).head.commit.hexsha
+            return Repo(root, search_parent_directories=True).head.commit.hexsha
         except (GitError, ValueError):
             return None
 

@@ -53,6 +53,30 @@ def test_walker_honours_gitignore_and_includes_untracked_files(git_repo: Path) -
     assert paths == {"app/main.py", "app/new_module.py"}
 
 
+def test_a_folder_inside_a_checkout_keeps_the_checkouts_gitignore(git_repo: Path) -> None:
+    _write(git_repo, "app/build/out.py", "def generated():\n    return 3\n")  # gitignored above
+    paths = {f.path for f in GitWalker(git_repo / "app", include_docs=False).walk()}
+    assert paths == {"main.py", "new_module.py"}
+
+
+def test_ignored_folders_are_not_walked_outside_git(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, "src/app.py", "def run():\n    return 1\n")
+    _write(tmp_path, "node_modules/lib/index.js", "function f() { return 1 }\n")
+    listed: list[str] = []
+    original = Path.iterdir
+
+    def iterdir(self: Path):  # type: ignore[no-untyped-def]
+        listed.append(self.name)
+        return original(self)
+
+    monkeypatch.setattr(Path, "iterdir", iterdir)
+    paths = {f.path for f in GitWalker(tmp_path, include_docs=False).walk()}
+    assert paths == {"src/app.py"}
+    assert "node_modules" not in listed
+
+
 def test_walker_includes_docs_and_config_by_default(git_repo: Path) -> None:
     _write(git_repo, "pyproject.toml", "[project]\nname = 'demo'\n")
     _write(git_repo, "Dockerfile", "FROM python:3.12\n")

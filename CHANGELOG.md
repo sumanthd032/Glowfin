@@ -299,6 +299,10 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- Indexing a folder inside a Git checkout now applies the checkout's `.gitignore` files and
+  records its commit, as indexing the checkout's root does.
+- Folder rules in ignore files (`dist/`) now stop the walk at that folder outside Git, instead
+  of reading every file in it and dropping them one by one.
 - Gemini's daily quota errors (`...PerDay...`) now switch to the fallback model like other
   providers' daily limits.
 - Indexing a repository again by id (the web app's Index again, `glowfin index <name>` or a

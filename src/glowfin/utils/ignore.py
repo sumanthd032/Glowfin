@@ -127,11 +127,17 @@ class IgnoreFilter:
 
     @staticmethod
     def _normalise(path: str | Path) -> str:
-        """Coerce to a forward-slash, repo-relative string without a leading ``./``."""
+        """Coerce to a forward-slash, repo-relative string without a leading ``./``.
+
+        A trailing slash is kept: it marks a folder, which folder-only rules (``dist/``) match.
+        """
+        folder = isinstance(path, str) and path.endswith("/")
         rel = Path(path).as_posix().lstrip("/")
         if rel.startswith("./"):
             rel = rel[2:]
-        return rel
+        if rel in ("", "."):
+            return ""
+        return rel + "/" if folder else rel
 
     @property
     def patterns(self) -> list[str]:
