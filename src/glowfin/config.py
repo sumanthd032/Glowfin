@@ -82,13 +82,15 @@ def _resolve_user_toml_path() -> Path | None:
 
 
 def _default_data_dir() -> Path:
-    """``~/.glowfin``, unless only a pre-rename ``~/.repolens`` exists.
+    """``~/.glowfin``, unless only a pre-rename ``~/.repolens`` holds indexes.
 
     Keeping the old directory in that case means indexes built before the rename stay usable
-    without a silent re-index (or a surprise move of the user's data).
+    without a silent re-index (or a surprise move of the user's data). What decides is where
+    the indexes are, not which folder exists: saving a setting creates ``~/.glowfin`` (the
+    settings live there too), and that must not switch the data to an empty folder.
     """
     current, legacy = _DATA_DIR.expanduser(), _LEGACY_DATA_DIR.expanduser()
-    if not current.exists() and legacy.is_dir():
+    if not (current / "metadata.db").exists() and (legacy / "metadata.db").exists():
         return legacy
     return current
 
@@ -121,7 +123,8 @@ class IndexConfig(BaseModel):
     include_docs: bool = True
     embedding_model: str = "jinaai/jina-embeddings-v2-small-en"
     max_chunk_tokens: int = Field(default=512, gt=0)
-    # Lines repeated between consecutive windows of a definition too long for one chunk.
+    # For definitions too long for one chunk: a window's last lines, at least this many tokens of
+    # them, are repeated at the start of the next window.
     chunk_overlap_tokens: int = Field(default=0, ge=0)
     ignore_file: str = ".glowfinignore"
     # Also make tests, fixtures and test data searchable by meaning. Off by default: in many

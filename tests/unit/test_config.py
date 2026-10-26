@@ -29,16 +29,28 @@ def test_default_data_dir_is_glowfin(tmp_path: Path) -> None:
     assert Config().data_dir == tmp_path / "home" / ".glowfin"
 
 
+def _with_indexes(folder: Path) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "metadata.db").write_bytes(b"")
+    return folder
+
+
 def test_pre_rename_data_dir_is_kept_when_it_is_the_only_one(tmp_path: Path) -> None:
-    legacy = tmp_path / "home" / ".repolens"
-    legacy.mkdir()
+    legacy = _with_indexes(tmp_path / "home" / ".repolens")
     assert Config().data_dir == legacy
 
 
-def test_new_data_dir_wins_once_it_exists(tmp_path: Path) -> None:
-    (tmp_path / "home" / ".repolens").mkdir()
+def test_saving_a_setting_does_not_switch_to_an_empty_data_dir(tmp_path: Path) -> None:
+    legacy = _with_indexes(tmp_path / "home" / ".repolens")
     (tmp_path / "home" / ".glowfin").mkdir()
-    assert Config().data_dir == tmp_path / "home" / ".glowfin"
+    (tmp_path / "home" / ".glowfin" / "config.toml").write_text('[ui]\neditor = "zed"\n')
+    assert Config().data_dir == legacy
+
+
+def test_new_data_dir_wins_once_it_holds_indexes(tmp_path: Path) -> None:
+    _with_indexes(tmp_path / "home" / ".repolens")
+    current = _with_indexes(tmp_path / "home" / ".glowfin")
+    assert Config().data_dir == current
 
 
 def test_env_vars_new_and_old_names(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

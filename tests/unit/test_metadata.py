@@ -76,3 +76,24 @@ def test_conversations_and_cascade_delete(tmp_path: Path) -> None:
     store.delete_repo("r")
     assert store.get_conversation("c1") is None
     assert store.list_messages("c1") == []
+
+
+def test_clones_and_snapshots_follow_a_moved_data_folder(tmp_path: Path) -> None:
+    import shutil
+
+    old = tmp_path / "old"
+    store = MetadataStore(old)
+    for kind in ("clones", "snapshots"):
+        (old / kind / f"{kind}-1").mkdir(parents=True)
+        store.upsert_repo(kind, kind, str(old / kind / f"{kind}-1"), status="ready")
+    store.upsert_repo("mine", "mine", str(tmp_path / "gone"), status="ready")
+
+    new = tmp_path / "new"
+    shutil.move(old, new)
+    moved = MetadataStore(new)
+    assert moved.get_repo("clones").source == str(new / "clones" / "clones-1")  # type: ignore[union-attr]
+    assert moved.list_repos()[-1].source  # every record still reads
+    snapshot = next(r for r in moved.list_repos() if r.id == "snapshots")
+    assert snapshot.source == str(new / "snapshots" / "snapshots-1")
+    # A folder of the user's own is never redirected.
+    assert moved.get_repo("mine").source == str(tmp_path / "gone")  # type: ignore[union-attr]

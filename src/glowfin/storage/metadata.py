@@ -621,12 +621,25 @@ class MetadataStore:
             for row in rows
         ]
 
-    @staticmethod
-    def _to_repo(row: sqlite3.Row) -> RepoRecord:
+    def _relocated(self, source: str) -> str:
+        """A clone or snapshot Glowfin made, at its place in this data folder.
+
+        Their full paths are stored, so after the data folder moves (or is restored elsewhere)
+        they would point at the old place; the copy under this folder is used instead.
+        """
+        path = Path(source)
+        if len(path.parts) < 2 or path.parts[-2] not in ("clones", "snapshots"):
+            return source
+        moved = self.db_path.parent / path.parts[-2] / path.name
+        if moved != path and not path.exists() and moved.is_dir():
+            return str(moved)
+        return source
+
+    def _to_repo(self, row: sqlite3.Row) -> RepoRecord:
         return RepoRecord(
             id=row["id"],
             name=row["name"],
-            source=row["source"],
+            source=self._relocated(row["source"]),
             status=row["status"],
             head_sha=row["head_sha"],
             num_files=row["num_files"],

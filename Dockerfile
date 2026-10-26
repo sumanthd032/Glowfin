@@ -28,7 +28,10 @@ WORKDIR /home/app
 COPY --from=builder /dist/*.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl && rm -rf /tmp/*.whl
 
+# Settings and API keys saved from the web app go to the volume too, so they outlive the
+# container.
 ENV GLOWFIN_DATA_DIR=/data \
+    GLOWFIN_CONFIG_DIR=/data/config \
     GLOWFIN_LOG_LEVEL=INFO \
     HF_HOME=/data/.cache/huggingface
 RUN mkdir -p /data && chown -R app:app /data
