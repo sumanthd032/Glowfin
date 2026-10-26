@@ -299,6 +299,8 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- A repository read right after its indexing finished could still show the finished job as
+  in progress.
 - A glossary page's title and its section headings ("## Control plane terms") are no longer
   read as glossary entries.
 - The web app asks for the server's access token when the server was started with

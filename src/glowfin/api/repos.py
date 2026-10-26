@@ -117,7 +117,12 @@ async def _run_index(
 
     def on_progress(event: IndexProgress) -> None:
         data = asdict(event)
-        state.index_progress[repo_id] = data
+        if data.get("stage") in _TERMINAL:
+            # Cleared before the event goes out: a client that reads the repository as soon as
+            # the stream ends must not see the finished job as still in progress.
+            state.index_progress.pop(repo_id, None)
+        else:
+            state.index_progress[repo_id] = data
         loop.call_soon_threadsafe(queue.put_nowait, data)
 
     try:
