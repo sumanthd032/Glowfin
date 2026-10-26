@@ -299,6 +299,8 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- A glossary page's title and its section headings ("## Control plane terms") are no longer
+  read as glossary entries.
 - The web app asks for the server's access token when the server was started with
   `GLOWFIN_API_TOKEN` (it used to show only errors). The token goes to the new
   `POST /api/session` and comes back as an HttpOnly cookie that lasts 30 days and is marked

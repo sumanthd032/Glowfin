@@ -76,6 +76,7 @@ _GLOSSARY_HEADING_RE = re.compile(
     r"^(#{1,6})[ \t]+(?:glossary|terminology|terms|abbreviations|acronyms)[ \t#]*$", re.I | re.M
 )
 _HEADING_RE = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t#]*$", re.M)
+_GLOSSARY_WORD_RE = re.compile(r"\b(?:glossary|terminology|abbreviations|acronyms)\b", re.I)
 _LIST_ENTRY_RE = re.compile(
     r"^\s*[-*+]\s+(?:\*\*|__|`)(?P<term>[^*_`\n]{1,40})(?:\*\*|__|`)\s*(?:\([^)\n]*\))?"
     r"\s*[:\u2013\u2014-]?\s*(?P<text>.*)$",
@@ -348,11 +349,18 @@ def doc_terms(text: str, table: SymbolTable, source: str) -> list[Term]:
     entries: list[tuple[str, str]] = []
     headings = list(_HEADING_RE.finditer(text))
     for i, heading in enumerate(headings):
-        end = headings[i + 1].start() if i + 1 < len(headings) else len(text)
-        body = text[heading.end() : end].strip()
+        following = headings[i + 1] if i + 1 < len(headings) else None
+        body = text[heading.end() : following.start() if following else len(text)].strip()
         term = _clean(heading.group(2))
-        if len(term) > 1 and body:  # not the alphabet index ("## A")
-            entries.append((term, body))
+        if len(term) <= 1 or not body:  # the alphabet index ("## A") or an empty section
+            continue
+        # The page's title ("Glossary", "Kueue terminology") and sections that hold entries
+        # under deeper headings ("## Control plane terms") introduce entries; they aren't one.
+        if _GLOSSARY_WORD_RE.search(term) or (
+            following is not None and len(following.group(1)) > len(heading.group(1))
+        ):
+            continue
+        entries.append((term, body))
     entries += [(_clean(m["term"]), m["text"]) for m in _LIST_ENTRY_RE.finditer(text)]
     for row in _TABLE_ROW_RE.finditer(text):
         term = _clean(row["term"])

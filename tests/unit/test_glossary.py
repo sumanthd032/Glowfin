@@ -148,3 +148,13 @@ def test_an_abbreviation_the_code_uses_as_a_word_is_left_alone() -> None:
         [],
     )
     assert Glossary([], table).find("TAS ignores the slice") == []  # a name of its own here
+
+
+def test_page_and_section_headings_are_not_entries() -> None:
+    text = (
+        "# Glossary\n\nThe words used around `MachineSet` and `MachineSpec`.\n\n"
+        "## Control plane terms\n\nThese are about `KubeadmControlPlane`.\n\n"
+        "### KCP\n\nShort for `KubeadmControlPlane`.\n"
+    )
+    terms = {t.term: t.names for t in doc_terms(text, _table(), "docs/glossary.md")}
+    assert terms == {"KCP": ("KubeadmControlPlane",)}
