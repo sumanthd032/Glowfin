@@ -462,7 +462,9 @@ def status(
 
 @app.command(rich_help_panel=REPOS)
 def remove(
-    repo: str = typer.Argument(..., help=REPO_HELP, autocompletion=complete_repo),
+    repo: str = typer.Argument(
+        None, help=REPO_HELP, autocompletion=complete_repo, show_default=False
+    ),
     yes: bool = typer.Option(False, "--yes", "-y", help="Remove without asking first."),
 ) -> None:
     """Remove a repository's index, conversations and drift reports. Your files stay as they are."""

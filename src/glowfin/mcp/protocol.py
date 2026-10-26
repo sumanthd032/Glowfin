@@ -106,7 +106,8 @@ class Progress:
 @dataclass
 class Tool:
     """A tool the server offers. ``read_only``: it changes nothing outside Glowfin's own data;
-    ``open_world``: it may send code to the configured LLM provider."""
+    ``open_world``: it may reach outside this machine (the configured LLM provider, GitHub, a
+    clone URL)."""
 
     name: str
     title: str

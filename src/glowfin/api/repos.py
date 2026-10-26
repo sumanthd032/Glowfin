@@ -23,10 +23,15 @@ from glowfin.storage.sources import (
     CloneError,
     clone_dir,
     clone_repository,
+    is_clone,
     remove_repo,
     repo_name_from_url,
+    update_clone,
 )
 from glowfin.utils.links import forge_for
+from glowfin.utils.logger import get_logger
+
+logger = get_logger("api.repos")
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import RepoRecord
@@ -183,6 +188,11 @@ async def reindex_repo(
         raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
     if not Path(repo.source).is_dir():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{repo.source} no longer exists")
+    if is_clone(repo.source, state.data_dir):
+        # A clone made from a URL: index the latest commits, as `glowfin index <url>` does.
+        problem = await asyncio.to_thread(update_clone, Path(repo.source))
+        if problem:
+            logger.warning("Couldn't pull the latest commits of %s: %s", repo.name, problem)
     record = state.metadata.upsert_repo(repo.id, repo.name, repo.source, status="pending")
     _start_index(state, repo.id, repo.source, repo.name)
     return repo_dict(state, record)

@@ -299,6 +299,16 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- Saving a setting no longer switches a pre-rename install from `~/.repolens` to an empty
+  `~/.glowfin`: the folder that holds the indexes is the one used.
+- Clones and versions Glowfin made are found again after the data folder is moved or restored
+  somewhere else.
+- The Docker image keeps settings and API keys saved from the web app on the `/data` volume.
+- "Index again" in the web app pulls the latest commits of a repository added from a URL, as
+  `glowfin index <url>` does.
+- `glowfin remove --help` shows the repository as optional (it defaults to the current folder).
+- A missing API key now says which variable is missing and how to save it, instead of "not
+  configured on the server".
 - Docs that mention `glowfin-ignore-file` in inline code or a code block (as docs about the
   markers do) were skipped entirely by the docs check; markers now count only as comments
   (`<!-- glowfin-ignore -->`, or `.. glowfin-ignore` in reStructuredText, now supported too). A

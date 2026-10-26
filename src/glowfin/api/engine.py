@@ -255,6 +255,24 @@ class LLMUnavailableError(RuntimeError):
 _RETRY_DELAY_RE = re.compile(r"retry_?delay\W+(\d+)s", re.IGNORECASE)
 
 
+def _unconfigured_message(raw: str) -> str:
+    """What is missing for the configured LLM backend, and how to set it (CLI or web app)."""
+    from glowfin.user_config import KEY_VARS
+
+    if raw.startswith("base_url"):
+        return (
+            "The openai-compatible backend needs an endpoint: set base_url under [generation] "
+            "(or GLOWFIN_LLM_BASE_URL), or the endpoint in the web app's Settings."
+        )
+    var = raw.split(" ", 1)[0]
+    backend = {v: k for k, v in KEY_VARS.items()}.get(var)
+    save = f"glowfin config set-key {backend}" if backend else "glowfin config set-key"
+    return (
+        f"No API key is set for the language model ({var}). Save one with `{save}` or in the "
+        "web app's Settings."
+    )
+
+
 def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     """Map an LLM/backend exception to a user-facing ``(message, type)``.
 
@@ -264,7 +282,7 @@ def friendly_llm_error(exc: Exception) -> tuple[str, str]:
     text = str(exc).lower()
     status_code = getattr(exc, "status_code", None)
     if isinstance(exc, ValueError) and "not set" in text:
-        return ("The LLM API key is not configured on the server.", "llm_unconfigured")
+        return _unconfigured_message(str(exc)), "llm_unconfigured"
     if status_code in (401, 403) or "invalid api key" in text or "invalid_api_key" in text:
         return (
             "The LLM provider rejected the API key. Check the key for the configured backend.",

@@ -179,3 +179,24 @@ async def test_deep_search_and_reindex(tmp_path: Path) -> None:
         assert final[-1][1]["stage"] == "done"
         repo = (await client.get(f"/api/repos/{repo_id}")).json()
     assert repo["status"] == "ready" and repo["progress"] is None
+
+
+async def test_reindexing_a_clone_pulls_its_latest_commits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import shutil
+
+    from glowfin.api import repos as repos_api
+
+    state = make_state(tmp_path, _GROUNDED)
+    index_demo(state, tmp_path)
+    clone = Path(state.data_dir) / "clones" / "c1"
+    shutil.copytree(tmp_path / "demo", clone)
+    repo_id = state.pipeline.index(clone, name="widget").repo_id
+    pulls: list[Path] = []
+    monkeypatch.setattr(repos_api, "update_clone", lambda source: pulls.append(source))
+    async with client_for(create_app(state=state)) as client:
+        resp = await client.post(f"/api/repos/{repo_id}/reindex")
+        assert resp.status_code == 202
+        await collect_sse(client, "GET", f"/api/repos/{repo_id}/index")
+    assert pulls == [clone]

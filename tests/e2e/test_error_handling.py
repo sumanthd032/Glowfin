@@ -79,7 +79,8 @@ def test_cli_drift_prints_friendly_notice_when_llm_unavailable(
     err = " ".join(captured.err.split())
     # The one-line WARNING log may legitimately name the raw cause for operators; what
     # matters is that the user-facing message is the friendly one and there's no traceback.
-    assert "The LLM API key is not configured on the server." in err
+    assert "No API key is set for the language model (ANTHROPIC_API_KEY)." in err
+    assert "glowfin config set-key anthropic" in err
     assert "Traceback" not in captured.out + captured.err
     assert "Names something that isn't in the code" in captured.out
 
