@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Report a security vulnerability
-    url: https://github.com/sumanthd032/RepoLens/security/advisories/new
+    url: https://github.com/sumanthd032/Glowfin/security/advisories/new
     about: Please report security issues privately, not as a public issue.
   - name: Documentation
-    url: https://github.com/sumanthd032/RepoLens/tree/main/docs
+    url: https://sumanthd032.github.io/Glowfin/docs/
     about: Quickstart, configuration, API reference and architecture.

@@ -77,11 +77,11 @@ docs = [
 ]
 
 [project.urls]
-Homepage = "https://sumanthd032.github.io/RepoLens/"
-Documentation = "https://github.com/sumanthd032/RepoLens/tree/main/docs"
-Repository = "https://github.com/sumanthd032/RepoLens"
-Issues = "https://github.com/sumanthd032/RepoLens/issues"
-Changelog = "https://github.com/sumanthd032/RepoLens/blob/main/CHANGELOG.md"
+Homepage = "https://sumanthd032.github.io/Glowfin/"
+Documentation = "https://sumanthd032.github.io/Glowfin/docs/"
+Repository = "https://github.com/sumanthd032/Glowfin"
+Issues = "https://github.com/sumanthd032/Glowfin/issues"
+Changelog = "https://github.com/sumanthd032/Glowfin/blob/main/CHANGELOG.md"
 
 [project.scripts]
 glowfin = "glowfin.cli:main"

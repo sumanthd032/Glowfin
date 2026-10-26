@@ -7,12 +7,12 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Before you start
 
-- **Bugs and feature ideas:** open an [issue](https://github.com/sumanthd032/RepoLens/issues/new/choose)
+- **Bugs and feature ideas:** open an [issue](https://github.com/sumanthd032/Glowfin/issues/new/choose)
   using one of the templates. For anything larger than a small fix, please agree on the approach
   in an issue before writing the code. It saves everyone a rewrite.
 - **Looking for something to work on?** Issues labelled
-  [`good first issue`](https://github.com/sumanthd032/RepoLens/labels/good%20first%20issue) and
-  [`help wanted`](https://github.com/sumanthd032/RepoLens/labels/help%20wanted) are good entry points.
+  [`good first issue`](https://github.com/sumanthd032/Glowfin/labels/good%20first%20issue) and
+  [`help wanted`](https://github.com/sumanthd032/Glowfin/labels/help%20wanted) are good entry points.
 - **Security problems** must not be reported in public issues; see [SECURITY.md](SECURITY.md).
 
 ## Development setup
@@ -22,7 +22,7 @@ Glowfin is a monorepo with a Python backend (`src/glowfin/`) and a React fronten
 
 ```bash
 # 1. Clone and enter the repo
-git clone https://github.com/sumanthd032/RepoLens.git
+git clone https://github.com/sumanthd032/Glowfin.git
 cd Glowfin
 
 # 2. Install Python dependencies (creates a .venv automatically)

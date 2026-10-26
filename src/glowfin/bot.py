@@ -50,7 +50,7 @@ _LINK_RE = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 _AUTOLINK_RE = re.compile(r"<(https?://[^>\s]+)>")
 _MAX_INPUT = 2000
 _MAX_BODY = 60_000
-_DOCS = "https://github.com/sumanthd032/RepoLens/blob/main/docs/github-bot.md"
+_DOCS = "https://sumanthd032.github.io/Glowfin/docs/guides/github-bot/"
 _NO_LLM = (
     "This needs an LLM, and the bot has none set up. Maintainers can give it one with the "
     "Action's `llm-backend` and `llm-api-key` inputs; `/glowfin where` works without one."

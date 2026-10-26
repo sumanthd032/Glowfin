@@ -423,7 +423,7 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/sumanthd032/RepoLens/compare/v0.1.2...HEAD
-[0.1.2]: https://github.com/sumanthd032/RepoLens/compare/v0.1.1...v0.1.2
-[0.1.1]: https://github.com/sumanthd032/RepoLens/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/sumanthd032/RepoLens/releases/tag/v0.1.0
+[Unreleased]: https://github.com/sumanthd032/Glowfin/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/sumanthd032/Glowfin/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/sumanthd032/Glowfin/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/sumanthd032/Glowfin/releases/tag/v0.1.0

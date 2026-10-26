@@ -4,12 +4,12 @@
 
 **Ask any repository how it actually works, and get answers grounded in the real code.**
 
-[![CI](https://img.shields.io/github/actions/workflow/status/sumanthd032/RepoLens/ci.yml?branch=main&label=CI)](https://github.com/sumanthd032/RepoLens/actions/workflows/ci.yml)
+[![CI](https://img.shields.io/github/actions/workflow/status/sumanthd032/Glowfin/ci.yml?branch=main&label=CI)](https://github.com/sumanthd032/Glowfin/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/glowfin)](https://pypi.org/project/glowfin/)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[Website](https://sumanthd032.github.io/RepoLens/) ·
+[Website](https://sumanthd032.github.io/Glowfin/) ·
 [Quickstart](docs/quickstart.md) ·
 [Docs](docs/index.md) ·
 [Changelog](CHANGELOG.md) ·

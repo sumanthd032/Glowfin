@@ -53,7 +53,7 @@ jobs:
 
       # Trusted Publishing: uv mints an OIDC token from the id-token permission above, so no
       # API token secret is needed. Requires a matching trusted publisher configured on PyPI
-      # (owner: sumanthd032, repo: RepoLens, workflow: release.yml).
+      # (owner: sumanthd032, repo: Glowfin, workflow: release.yml).
       - name: Publish to PyPI
         run: uv publish --trusted-publishing always
 

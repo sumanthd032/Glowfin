@@ -6,8 +6,8 @@ body:
     attributes:
       value: |
         Thanks for taking the time to report this. Please search
-        [existing issues](https://github.com/sumanthd032/RepoLens/issues?q=is%3Aissue) first.
-        Security problems go through [private reporting](https://github.com/sumanthd032/RepoLens/security/advisories/new), not here.
+        [existing issues](https://github.com/sumanthd032/Glowfin/issues?q=is%3Aissue) first.
+        Security problems go through [private reporting](https://github.com/sumanthd032/Glowfin/security/advisories/new), not here.
 
   - type: textarea
     id: what-happened

@@ -13,7 +13,7 @@ jobs:
     name: Index Glowfin and verify grounding
     runs-on: ubuntu-latest
     # Only on the upstream repo: forks have no GROQ_API_KEY secret and don't need a nightly run.
-    if: github.repository == 'sumanthd032/RepoLens'
+    if: github.repository == 'sumanthd032/Glowfin'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
