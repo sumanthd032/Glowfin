@@ -299,6 +299,8 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- Links to GitHub, GitLab or Bitbucket from an index of a subfolder now include the subfolder's
+  path in the checkout.
 - A repository read right after its indexing finished could still show the finished job as
   in progress.
 - A glossary page's title and its section headings ("## Control plane terms") are no longer

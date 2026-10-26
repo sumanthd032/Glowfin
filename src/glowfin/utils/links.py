@@ -23,6 +23,9 @@ class Forge:
 
     web_url: str
     kind: str  # "github" | "gitlab" | "bitbucket" | "other"
+    # The indexed folder's place in the checkout ("services/api/"), when a subfolder was indexed:
+    # paths in the index are relative to that folder, links need them from the checkout's root.
+    prefix: str = ""
 
 
 def web_url_from_remote(remote: str) -> str | None:
@@ -71,13 +74,25 @@ def forge_for(source: str) -> Forge | None:
     except (OSError, subprocess.SubprocessError):
         return None
     web = web_url_from_remote(result.stdout) if result.returncode == 0 else None
-    return Forge(web, forge_kind(web)) if web else None
+    if not web:
+        return None
+    try:
+        prefix = subprocess.run(
+            ["git", "-C", source, "rev-parse", "--show-prefix"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        ).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        prefix = ""
+    return Forge(web, forge_kind(web), prefix)
 
 
 def permalink(forge: Forge, commit: str, path: str, start: int, end: int | None = None) -> str:
     """A link to ``path`` lines ``start``-``end`` at ``commit``."""
     end = end or start
-    file = quote(path)
+    file = quote(forge.prefix + path)
     if forge.kind == "gitlab":
         lines = f"L{start}" if end == start else f"L{start}-{end}"
         return f"{forge.web_url}/-/blob/{commit}/{file}#{lines}"

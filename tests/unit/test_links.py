@@ -52,3 +52,23 @@ def test_citations_become_links() -> None:
     assert "[router.py:1-2](https://github.com/o/r/blob/abc/router.py#L1-L2)" in linked
     assert "[router.py:5](https://github.com/o/r/blob/abc/router.py#L5)" in linked
     assert link_citations(text, None, "abc") == text
+
+
+def test_permalinks_of_a_subfolder_index_start_at_the_checkout_root(tmp_path: Path) -> None:
+    import subprocess
+
+    from glowfin.utils.links import forge_for
+
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "remote", "add", "origin", "git@github.com:o/r.git"],
+        check=True,
+    )
+    (tmp_path / "services" / "api").mkdir(parents=True)
+    root, sub = forge_for(str(tmp_path)), forge_for(str(tmp_path / "services" / "api"))
+    assert root is not None and sub is not None
+    assert permalink(root, "abc", "main.go", 3) == "https://github.com/o/r/blob/abc/main.go#L3"
+    assert (
+        permalink(sub, "abc", "main.go", 3)
+        == "https://github.com/o/r/blob/abc/services/api/main.go#L3"
+    )
