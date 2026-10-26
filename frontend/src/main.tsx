@@ -9,13 +9,17 @@ import "@fontsource/fredoka/500.css";
 import "@fontsource/fredoka/600.css";
 
 import App from "./App";
+import { ApiError } from "./lib/api";
 import "./styles/globals.css";
 
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      // One retry for a dropped connection or a server error; a 4xx (a missing token, a removed
+      // repository) would only fail the same way again.
+      retry: (failures, error) =>
+        failures < 1 && !(error instanceof ApiError && error.status < 500),
     },
   },
 });

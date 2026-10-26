@@ -27,7 +27,9 @@ export function useRepos(): UseQueryResult<Repo[]> {
   return useQuery({
     queryKey: REPOS_KEY,
     queryFn: api.listRepos,
-    refetchInterval: (query) => refreshEvery(query.state.data ?? []),
+    // Stop polling while requests fail (a server that now wants a token, or one that stopped).
+    refetchInterval: (query) =>
+      query.state.error ? false : refreshEvery(query.state.data ?? []),
   });
 }
 
@@ -37,7 +39,9 @@ export function useRepo(id: string | undefined): UseQueryResult<Repo> {
     queryFn: () => api.getRepo(id as string),
     enabled: Boolean(id),
     refetchInterval: (query) =>
-      query.state.data ? refreshEvery([query.state.data]) : false,
+      query.state.data && !query.state.error
+        ? refreshEvery([query.state.data])
+        : false,
   });
 }
 

@@ -4,6 +4,7 @@ import { Loader2 } from "lucide-react";
 import { Navigate, Route, Routes, useParams } from "react-router-dom";
 
 import { AppShell } from "./components/shell/AppShell";
+import { TokenPrompt } from "./components/shell/TokenPrompt";
 import { useRepos } from "./hooks/useRepos";
 import { readPref } from "./lib/storage";
 import { BriefsPage } from "./pages/BriefsPage";
@@ -47,6 +48,24 @@ const page = (element: ReactNode) => (
 function Home() {
   const repos = useRepos();
   if (repos.isLoading) return <Loading />;
+  if (repos.isError) {
+    // Not a first run: the list couldn't be read (the server may want its token, see
+    // TokenPrompt, or be down).
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 text-center">
+        <p className="text-sm text-text-secondary">
+          Couldn&apos;t load your repositories: {repos.error.message}
+        </p>
+        <button
+          type="button"
+          onClick={() => void repos.refetch()}
+          className="btn-secondary"
+        >
+          Try again
+        </button>
+      </div>
+    );
+  }
   const list = repos.data ?? [];
   if (list.length === 0) return <Navigate to="/welcome" replace />;
   const last = readPref<string | null>("lastRepo", null);
@@ -87,6 +106,7 @@ export default function App() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      <TokenPrompt />
     </ChatStreamsProvider>
   );
 }

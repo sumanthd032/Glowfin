@@ -299,6 +299,12 @@ still read when the new names are absent.
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after
   `glowfin remove`, and indexing the same version again after its branch moved updates it
   instead of adding a second repository with the same name.
+- The web app asks for the server's access token when the server was started with
+  `GLOWFIN_API_TOKEN` (it used to show only errors). The token goes to the new
+  `POST /api/session` and comes back as an HttpOnly cookie that lasts 30 days and is marked
+  Secure over HTTPS. A list that can't be read no longer sends you to first-run setup, and
+  requests that fail with a 4xx are not retried.
+- The shortcuts dialog lists `g r` (repositories) and `j`/`k` in tours and drift reports.
 - Saving a setting no longer switches a pre-rename install from `~/.repolens` to an empty
   `~/.glowfin`: the folder that holds the indexes is the one used.
 - Clones and versions Glowfin made are found again after the data folder is moved or restored

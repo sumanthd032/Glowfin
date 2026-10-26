@@ -14,6 +14,7 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ["g  m", "Map"],
       ["g  d", "Doc drift"],
       ["g  h", "All briefs"],
+      ["g  r", "Repositories"],
       ["g  s", "Settings"],
       ["?", "These shortcuts"],
     ],
@@ -28,6 +29,10 @@ const GROUPS: { title: string; keys: [string, string][] }[] = [
       ["Esc", "Stop the answer"],
       ["Alt ←  →", "Previous and next tab"],
     ],
+  },
+  {
+    title: "In a tour or a drift report",
+    keys: [["j  k", "Next and previous stop or finding"]],
   },
   {
     title: "In the code drawer",

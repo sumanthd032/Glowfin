@@ -48,11 +48,36 @@ export function errorMessage(text: string, fallback: string): string {
   return text || fallback;
 }
 
+/** Fired when the server wants its API token; the app then asks for it (see TokenPrompt). */
+export const TOKEN_REQUIRED_EVENT = "glowfin:token-required";
+
+export function noteUnauthorised(response: Response): void {
+  if (response.status === 401)
+    window.dispatchEvent(new Event(TOKEN_REQUIRED_EVENT));
+}
+
+/** Send the server's API token; on success the server sets its cookie for this browser. */
+export async function signIn(token: string): Promise<void> {
+  const response = await fetch("/api/session", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ token }),
+  });
+  if (!response.ok) {
+    const text = await response.text().catch(() => "");
+    throw new ApiError(
+      response.status,
+      errorMessage(text, response.statusText),
+    );
+  }
+}
+
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, {
     headers: { "Content-Type": "application/json" },
     ...init,
   });
+  noteUnauthorised(response);
   if (!response.ok) {
     const text = await response.text().catch(() => "");
     throw new ApiError(

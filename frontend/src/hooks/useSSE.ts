@@ -2,6 +2,8 @@
 // POST with a JSON payload, so we stream the response body ourselves and parse SSE frames. The
 // same helper drives the ask stream, the drift and model-download progress streams.
 
+import { noteUnauthorised } from "../lib/api";
+
 export interface SSEFrame {
   event: string;
   data: unknown;
@@ -44,6 +46,7 @@ export async function streamSSE(
     },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
+  noteUnauthorised(response);
   if (!response.ok || !response.body) {
     const detail = await response.text().catch(() => response.statusText);
     throw new Error(detail || `Stream failed (${response.status})`);

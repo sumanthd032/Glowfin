@@ -101,6 +101,32 @@ async def test_api_token_is_enforced_when_configured(tmp_path: Path) -> None:
         assert (await client.get("/api/repos")).status_code == 200  # cookie from the login
 
 
+async def test_the_web_app_signs_in_with_the_token_in_the_body(tmp_path: Path) -> None:
+    app = _app(tmp_path, api_token=SecretStr("s3cret"))
+    async with _client(app) as client:
+        wrong = await client.post("/api/session", json={"token": "nope"})
+        assert wrong.status_code == 401 and "set-cookie" not in wrong.headers
+        assert (await client.post("/api/session", content=b"not json")).status_code == 401
+        signed_in = await client.post("/api/session", json={"token": "s3cret"})
+        assert signed_in.status_code == 204
+        cookie = signed_in.headers["set-cookie"].lower()
+        assert "httponly" in cookie and "samesite=strict" in cookie and "max-age=" in cookie
+        assert "secure" not in cookie  # plain HTTP: a Secure cookie would never come back
+        assert (await client.get("/api/repos")).status_code == 200
+        # A page on another site can't use it to try tokens.
+        foreign = await client.post(
+            "/api/session", json={"token": "s3cret"}, headers={"Origin": "https://evil.test"}
+        )
+        assert foreign.status_code == 403
+
+
+async def test_the_token_cookie_is_secure_over_https(tmp_path: Path) -> None:
+    app = _app(tmp_path, api_token=SecretStr("s3cret"))
+    async with _client(app, base_url="https://localhost") as client:
+        signed_in = await client.post("/api/session", json={"token": "s3cret"})
+        assert "secure" in signed_in.headers["set-cookie"].lower()
+
+
 async def test_blank_token_means_no_token(tmp_path: Path) -> None:
     app = _app(tmp_path, api_token=SecretStr("  "))
     async with _client(app) as client:
