@@ -1,0 +1,50 @@
+---
+// The frame of the site's own pages (the landing page, benchmarks, case studies): the same
+// header, colours, fonts and theme switch as the docs, without the docs sidebar.
+import '../styles/site.css';
+import SiteHeader from '../components/SiteHeader.astro';
+import SiteFooter from '../components/SiteFooter.astro';
+import { SITE } from '../site.mjs';
+
+interface Props {
+	title: string;
+	description: string;
+}
+const { title, description } = Astro.props;
+const base = import.meta.env.BASE_URL;
+const canonical = new URL(Astro.url.pathname, SITE).href;
+const image = new URL(`${base}og.png`, SITE).href;
+---
+
+<!doctype html>
+<html lang="en" data-theme="dark">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>{title}</title>
+		<meta name="description" content={description} />
+		<link rel="canonical" href={canonical} />
+		<link rel="icon" href={`${base}favicon.svg`} type="image/svg+xml" />
+		<meta property="og:type" content="website" />
+		<meta property="og:title" content={title} />
+		<meta property="og:description" content={description} />
+		<meta property="og:url" content={canonical} />
+		<meta property="og:image" content={image} />
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="theme-color" content="#0e0e0f" media="(prefers-color-scheme: dark)" />
+		<meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)" />
+		<script is:inline>
+			// The theme picked in the docs (Starlight keeps it under this key), else the system's.
+			const stored = localStorage.getItem('starlight-theme');
+			const light = matchMedia('(prefers-color-scheme: light)').matches;
+			document.documentElement.dataset.theme =
+				stored === 'light' || stored === 'dark' ? stored : light ? 'light' : 'dark';
+		</script>
+	</head>
+	<body>
+		<a class="skip" href="#main">Skip to content</a>
+		<SiteHeader />
+		<main id="main"><slot /></main>
+		<SiteFooter />
+	</body>
+</html>

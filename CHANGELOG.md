@@ -187,6 +187,11 @@ still read when the new names are absent.
   ones as a retrieval benchmark suite.
 
 ### Changed
+- The documentation moved to the website, https://sumanthd032.github.io/Glowfin/docs/: tutorials,
+  how-to guides, concepts, a reference partly generated from the code (CLI, configuration,
+  environment variables, MCP tools), and the project pages, with search, light and dark themes and
+  plain-text copies for language models (`llms.txt`, `llms-full.txt`, each page as Markdown). The
+  `docs/` folder and the `docs` extra (MkDocs) are gone.
 - A project's `.glowfin.toml` and the user's `~/.glowfin/config.toml` are both read, the project
   file winning key by key; before, only the first file found was used.
 - Re-indexing is incremental: only files whose content changed are parsed and embedded, and
@@ -268,7 +273,8 @@ still read when the new names are absent.
   the lines it cites, combining NLI with whether the identifiers it names appear in those lines.
 - The CLI showed answers with their inline citations stripped (Rich treated `[file:1-5]` as
   markup). Citations are now shown and highlighted, with a warning below `grounding_threshold`.
-- Drift detection is rebuilt (see [Documentation drift](docs/drift.md)). Documentation is read
+- Drift detection is rebuilt (see
+  [Documentation drift](https://sumanthd032.github.io/Glowfin/docs/concepts/drift/)). Documentation is read
   as statements without an LLM, and two checks that need no LLM, models or index run first:
   names, commands, flags, environment variables and files the docs mention that the code
   doesn't have (with "did you mean" from near matches and git's rename record), and documented

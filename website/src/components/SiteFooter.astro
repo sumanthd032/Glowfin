@@ -1,0 +1,55 @@
+---
+import logo from '../assets/glowfin.svg?url';
+import { REPO } from '../site.mjs';
+
+const base = import.meta.env.BASE_URL;
+const columns = [
+	{
+		title: 'Product',
+		links: [
+			['Documentation', `${base}docs/`],
+			['Quickstart', `${base}docs/getting-started/quickstart/`],
+			['Changelog', `${base}docs/project/changelog/`],
+		],
+	},
+	{
+		title: 'Community',
+		links: [
+			['GitHub', REPO],
+			['Report a bug', `${REPO}/issues/new/choose`],
+			['Contributing', `${base}docs/project/contributing/`],
+			['Code of conduct', `${REPO}/blob/main/CODE_OF_CONDUCT.md`],
+		],
+	},
+	{
+		title: 'Project',
+		links: [
+			['Security policy', `${base}docs/project/security/`],
+			['Privacy and data flow', `${base}docs/concepts/privacy/`],
+			['MIT License', `${REPO}/blob/main/LICENSE`],
+		],
+	},
+];
+---
+
+<footer class="site-footer">
+	<div class="wrap footer-row">
+		<div class="footer-brand">
+			<span class="wordmark"><img src={logo} alt="" width="26" height="26" />glowfin</span>
+			<p>Light on the line that matters.</p>
+		</div>
+		{
+			columns.map((column) => (
+				<nav aria-label={column.title}>
+					<span class="footer-title">{column.title}</span>
+					{column.links.map(([label, href]) => (
+						<a href={href}>{label}</a>
+					))}
+				</nav>
+			))
+		}
+	</div>
+	<div class="wrap footer-legal">
+		Glowfin contributors · Released under the MIT License · No telemetry
+	</div>
+</footer>

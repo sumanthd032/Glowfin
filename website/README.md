@@ -1,36 +1,59 @@
-# Glowfin landing page
+# Glowfin website
 
-A self-contained static marketing site for Glowfin. No build step, no dependencies:
-just `index.html`, `styles.css`, and `script.js`.
+The landing page and the documentation, built with [Astro](https://astro.build) and
+[Starlight](https://starlight.astro.build). It is published to GitHub Pages by
+`.github/workflows/pages.yml` on every push to `main` that touches this folder.
 
-Design: an Indian-manuscript palette (parchment + ink + jewel tones), Indian-foundry
-typefaces (Rozha One display, Mukta text, Spline Sans Mono for code), and restrained
-rangoli / jaali motifs.
+## Work on it
 
-## Preview locally
+Node 22.22 or later:
 
-```bash
+```sh
 cd website
-python -m http.server 4000
-# open http://localhost:4000
+npm ci
+npm run dev        # http://localhost:4321/Glowfin/
+npm run build      # the static site, in dist/
+npm run preview    # serve dist/
 ```
 
-(Any static server works: `npx serve`, etc. Opening `index.html` directly works too,
-though the clipboard copy needs a `http://` origin.)
+## Where things are
 
-## Deploy on GitHub Pages
+| Path | What it holds |
+|---|---|
+| `src/pages/index.astro` | The landing page |
+| `src/content/docs/docs/` | The documentation, one Markdown file per page |
+| `src/site.mjs` | The repository link, base path, header links and docs sidebar |
+| `src/styles/theme.css` | Colours, fonts and docs styling (light and dark) |
+| `src/styles/site.css` | The same look for the site's own pages |
+| `src/components/` | The headers, the theme switch and the landing page's pieces |
+| `src/pages/llms.txt.ts`, `llms-full.txt.ts`, `md/` | Plain-text copies of the docs for language models |
 
-This folder is published by `.github/workflows/pages.yml`. One-time setup:
+## Generated pages
 
-1. In the repo: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
-2. Push any change under `website/` (or run the **Deploy website** workflow manually).
-3. The site goes live at `https://sumanthd032.github.io/RepoLens/`.
+Parts of the reference (CLI, configuration, environment variables, MCP tools) are generated from
+the code, and the changelog, security policy and contributing pages are copied from the files at
+the repository root. After changing any of those, regenerate them from the repository root:
 
-## Want it in its own repo instead?
+```sh
+python scripts/gen_docs.py          # rewrite the generated parts
+python scripts/gen_docs.py --check  # fail if any is out of date (CI runs this)
+```
 
-Copy this folder's contents to the root of a new repo and either:
+Edit only outside the `<!-- generated:... -->` markers; the script overwrites what is inside.
 
-- enable Pages → *Deploy from a branch* → `main` / root (no workflow needed), or
-- keep the `pages.yml` workflow but change `path: website` to `path: .`.
+## Look
 
-All asset links are relative, so the site works at any base path without changes.
+Ink on paper in the light theme and paper on ink in the dark one, monospace headings, square
+corners and rules instead of boxes. The lure yellow appears only where Glowfin points at code.
+The theme switch keeps the reader's choice under the key Starlight reads, so the landing page and
+the docs open in the same theme.
+
+## A stale build cache
+
+After changing `expressiveCode` settings in `astro.config.mjs`, a local rebuild can link a code
+stylesheet that no longer exists (code blocks lose their frames). Delete the cache and build
+again:
+
+```sh
+rm -rf node_modules/.astro .astro/data-store.json dist && npm run build
+```

@@ -1,0 +1,450 @@
+/* The site's own pages (landing, benchmarks, case studies) in the "plain text" look: the same
+   colours and fonts as the docs (theme.css), following the reader's light or dark theme. */
+
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+	--font: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+	--lure: #ffd45c;
+	--radius: 6px;
+
+	/* Dark theme (also the default before the theme is known). */
+	--bg: #0e0e0f;
+	--surface: #151517;
+	--panel: #121214;
+	--chip: #1e1e21;
+	--border: #28282c;
+	--border-strong: #3a3a40;
+	--text: #ededee;
+	--text-soft: #cfcfd4;
+	--muted: #a3a3ab;
+	--faint: #82828b;
+	--ink: #ededee;
+	--ink-text: #0e0e0f;
+	--hot: rgba(255, 212, 92, 0.15);
+	--hot-bar: #ffd45c;
+	--cited-bar: #4a4a52;
+	--success: #8fd39a;
+	--warning: #e3b341;
+	--danger: #f28b82;
+	--danger-soft: rgba(242, 139, 130, 0.1);
+	color-scheme: dark;
+}
+
+:root[data-theme='light'] {
+	--bg: #fafaf9;
+	--surface: #ffffff;
+	--panel: #f6f6f4;
+	--chip: #ededea;
+	--border: #e2e2df;
+	--border-strong: #c6c6cc;
+	--text: #18181b;
+	--text-soft: #34343a;
+	--muted: #55555d;
+	--faint: #6e6e77;
+	--ink: #18181b;
+	--ink-text: #fafaf9;
+	--hot: #fff0c2;
+	--hot-bar: #e8b421;
+	--cited-bar: #c6c6cc;
+	--success: #2e6b35;
+	--warning: #8a5a00;
+	--danger: #b3261e;
+	--danger-soft: #fdecea;
+	color-scheme: light;
+}
+
+/* Code excerpts drawn by Astro's <Code> carry both themes' colours; show the current one. */
+.astro-code,
+.astro-code span {
+	color: var(--shiki-dark);
+}
+:root[data-theme='light'] .astro-code,
+:root[data-theme='light'] .astro-code span {
+	color: var(--shiki-light);
+}
+
+*,
+*::before,
+*::after {
+	box-sizing: border-box;
+}
+
+html {
+	-webkit-text-size-adjust: 100%;
+}
+
+body {
+	margin: 0;
+	background: var(--bg);
+	color: var(--text);
+	font-family: var(--font);
+	font-feature-settings: 'cv11', 'ss01';
+	font-size: 16px;
+	line-height: 1.6;
+	-webkit-font-smoothing: antialiased;
+}
+
+a {
+	color: inherit;
+	text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.22em;
+}
+a:hover {
+	text-decoration-color: currentColor;
+	text-decoration-thickness: 2px;
+}
+
+code,
+pre,
+kbd {
+	font-family: var(--mono);
+	/* Code is shown as typed: no => drawn as an arrow. */
+	font-variant-ligatures: none;
+}
+
+:focus-visible {
+	outline: 2px solid var(--text);
+	outline-offset: 2px;
+	border-radius: 2px;
+}
+
+.skip {
+	position: absolute;
+	left: -9999px;
+}
+.skip:focus {
+	left: 1rem;
+	top: 1rem;
+	z-index: 10;
+	padding: 0.5rem 0.75rem;
+	background: var(--surface);
+	border: 1px solid var(--border);
+	border-radius: 4px;
+}
+
+.wrap {
+	max-width: 1120px;
+	margin: 0 auto;
+	padding: 0 24px;
+}
+
+h1,
+h2,
+h3 {
+	margin: 0;
+	text-wrap: balance;
+}
+h1,
+h2 {
+	font-family: var(--mono);
+	font-weight: 600;
+	letter-spacing: -0.03em;
+	line-height: 1.15;
+}
+h3 {
+	font-weight: 600;
+	line-height: 1.35;
+}
+
+p {
+	margin: 0;
+}
+
+.lede {
+	font-size: 1.0625rem;
+	line-height: 1.65;
+	color: var(--muted);
+	max-width: 42rem;
+	text-wrap: pretty;
+}
+
+.mono {
+	font-family: var(--mono);
+}
+
+/* Header */
+.site-header {
+	position: sticky;
+	top: 0;
+	z-index: 5;
+	background: color-mix(in srgb, var(--bg) 92%, transparent);
+	backdrop-filter: blur(8px);
+	border-bottom: 1px solid var(--border);
+}
+.site-header-row {
+	display: flex;
+	align-items: center;
+	gap: 1.5rem;
+	min-height: 62px;
+}
+.wordmark {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.6rem;
+	font-family: var(--mono);
+	font-weight: 700;
+	font-size: 1.0625rem;
+	letter-spacing: -0.01em;
+	color: var(--text);
+	text-decoration: none;
+}
+.version-pill {
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	color: var(--muted);
+	border: 1px solid var(--border);
+	border-radius: 3px;
+	padding: 0.1rem 0.45rem;
+	text-decoration: none;
+}
+.version-pill:hover {
+	color: var(--text);
+	border-color: var(--border-strong);
+}
+.site-nav {
+	display: none;
+	gap: 1.4rem;
+	font-family: var(--mono);
+	font-size: 0.875rem;
+	text-transform: lowercase;
+}
+.site-nav a {
+	color: var(--muted);
+	text-decoration: none;
+	padding-block: 0.3rem;
+	border-bottom: 1px solid transparent;
+}
+.site-nav a:hover {
+	color: var(--text);
+}
+.site-nav a[aria-current='page'] {
+	color: var(--text);
+	border-bottom-color: var(--text);
+}
+.header-end {
+	margin-left: auto;
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+.search-link,
+.github-link {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: 0.55rem;
+	min-height: 38px;
+	min-width: 40px;
+	padding: 0 0.7rem;
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--surface);
+	color: var(--muted);
+	text-decoration: none;
+	font-size: 0.875rem;
+}
+.search-link:hover,
+.github-link:hover {
+	color: var(--text);
+	border-color: var(--border-strong);
+}
+.search-link kbd {
+	font-size: 0.75rem;
+	border: 1px solid var(--border);
+	border-radius: 3px;
+	padding: 0 0.3rem;
+	margin-left: auto;
+}
+.github-link {
+	padding: 0;
+	color: var(--text);
+}
+.site-header .header-end .gf-theme-toggle {
+	border-color: var(--border);
+	background: var(--surface);
+}
+@media (min-width: 64rem) {
+	.site-nav {
+		display: flex;
+	}
+	.search-link {
+		min-width: 12.5rem;
+		justify-content: flex-start;
+	}
+}
+@media (max-width: 40rem) {
+	.search-link span,
+	.search-link kbd,
+	.version-pill {
+		display: none;
+	}
+	.search-link {
+		padding: 0;
+	}
+}
+
+/* Buttons */
+.button {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.6rem;
+	min-height: 44px;
+	padding: 0 1.25rem;
+	border-radius: 4px;
+	font-weight: 600;
+	font-size: 0.9375rem;
+	text-decoration: none;
+	border: 1px solid transparent;
+}
+.button.primary {
+	background: var(--ink);
+	color: var(--ink-text);
+}
+.button.primary:hover {
+	background: color-mix(in srgb, var(--ink) 85%, var(--bg));
+}
+.button.secondary {
+	border-color: var(--border-strong);
+	color: var(--text);
+	font-weight: 500;
+}
+.button.secondary:hover {
+	border-color: var(--text);
+}
+
+/* Sections */
+.section {
+	padding: 88px 0 0;
+}
+.section-head {
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+	margin-bottom: 1.75rem;
+}
+.section-head h2 {
+	font-size: clamp(1.5rem, 2.6vw, 1.75rem);
+}
+
+/* Rows: a ruled list of name, command and text, like a manual page. */
+.rows {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border-top: 1px solid var(--text);
+}
+.row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: 0.25rem 1.5rem;
+	padding: 15px 0;
+	border-bottom: 1px solid var(--border);
+	color: var(--text);
+	text-decoration: none;
+}
+a.row:hover .row-name {
+	text-decoration: underline;
+	text-underline-offset: 0.22em;
+}
+.row-name {
+	flex: 0 0 13rem;
+	font-weight: 600;
+}
+.row-command {
+	flex: 1 1 19rem;
+	min-width: 0;
+	font-size: 0.8125rem;
+	overflow-wrap: anywhere;
+}
+.row-text {
+	flex: 1.4 1 21rem;
+	min-width: 0;
+	font-size: 0.9375rem;
+	color: var(--muted);
+}
+
+/* Columns: a top rule, then a few short pieces side by side. */
+.columns {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+	gap: 0 28px;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	border-top: 1px solid var(--text);
+}
+.columns > * {
+	padding-top: 16px;
+}
+.column-label {
+	font-family: var(--mono);
+	font-size: 0.875rem;
+	font-weight: 600;
+}
+.column-text {
+	margin-top: 0.4rem;
+	font-size: 0.9375rem;
+	color: var(--muted);
+}
+
+/* Footer */
+.site-footer {
+	margin-top: 104px;
+	border-top: 1px solid var(--border);
+}
+.footer-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 48px;
+	padding-top: 44px;
+	padding-bottom: 24px;
+}
+.footer-brand {
+	flex: 1 1 260px;
+	display: flex;
+	flex-direction: column;
+	gap: 0.6rem;
+}
+.footer-brand p {
+	color: var(--muted);
+	font-size: 0.9375rem;
+}
+.site-footer nav {
+	display: flex;
+	flex-direction: column;
+	gap: 0.45rem;
+	font-size: 0.9375rem;
+	min-width: 9rem;
+}
+.site-footer nav a {
+	color: var(--muted);
+	text-decoration: none;
+}
+.site-footer nav a:hover {
+	color: var(--text);
+}
+.footer-title {
+	font-family: var(--mono);
+	font-size: 0.875rem;
+	font-weight: 600;
+	color: var(--text);
+	text-transform: lowercase;
+}
+.footer-legal {
+	padding-top: 16px;
+	padding-bottom: 36px;
+	font-family: var(--mono);
+	font-size: 0.75rem;
+	color: var(--muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	html {
+		scroll-behavior: smooth;
+	}
+}

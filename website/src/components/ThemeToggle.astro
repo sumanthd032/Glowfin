@@ -1,0 +1,85 @@
+---
+// One button that switches between the light and the dark theme, on the docs and on the site's
+// own pages. Until it is pressed a page follows the system setting. The choice is kept under the
+// key Starlight reads at load, so every page opens in it without a flash.
+---
+
+<gf-theme-toggle>
+	<button type="button" class="gf-theme-toggle" aria-label="Dark theme" aria-pressed="false">
+		<svg class="gf-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+			stroke-width="2" stroke-linecap="round" aria-hidden="true"
+			><circle cx="12" cy="12" r="4"></circle><path
+				d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+			></path></svg
+		>
+		<svg class="gf-icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+			stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+			><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z"></path></svg
+		>
+	</button>
+</gf-theme-toggle>
+
+<style>
+	.gf-theme-toggle {
+		display: grid;
+		place-items: center;
+		width: 2.5rem;
+		height: 2.375rem;
+		padding: 0;
+		border: 1px solid color-mix(in srgb, currentColor 22%, transparent);
+		border-radius: 4px;
+		background: transparent;
+		color: inherit;
+		cursor: pointer;
+	}
+	.gf-theme-toggle:hover {
+		border-color: color-mix(in srgb, currentColor 45%, transparent);
+	}
+	.gf-theme-toggle:focus-visible {
+		outline: 2px solid currentColor;
+		outline-offset: 2px;
+	}
+	/* The icon shows the theme a press switches to. */
+	:global([data-theme='dark']) .gf-icon-moon,
+	:global([data-theme='light']) .gf-icon-sun {
+		display: none;
+	}
+</style>
+
+<script>
+	const KEY = 'starlight-theme';
+	const query = matchMedia('(prefers-color-scheme: light)');
+	type Theme = 'light' | 'dark';
+
+	const system = (): Theme => (query.matches ? 'light' : 'dark');
+	const stored = (): Theme | null => {
+		const value = localStorage.getItem(KEY);
+		return value === 'light' || value === 'dark' ? value : null;
+	};
+
+	function apply(theme: Theme) {
+		document.documentElement.dataset.theme = theme;
+		const other = theme === 'dark' ? 'light' : 'dark';
+		for (const button of document.querySelectorAll<HTMLButtonElement>('.gf-theme-toggle')) {
+			button.setAttribute('aria-pressed', String(theme === 'dark'));
+			button.title = `Switch to the ${other} theme`;
+		}
+	}
+
+	// Without a choice of their own, readers keep following the system as it changes.
+	query.addEventListener('change', () => {
+		if (!stored()) apply(system());
+	});
+
+	class ThemeToggle extends HTMLElement {
+		connectedCallback() {
+			apply(stored() ?? system());
+			this.querySelector('button')?.addEventListener('click', () => {
+				const next: Theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+				localStorage.setItem(KEY, next);
+				apply(next);
+			});
+		}
+	}
+	if (!customElements.get('gf-theme-toggle')) customElements.define('gf-theme-toggle', ThemeToggle);
+</script>

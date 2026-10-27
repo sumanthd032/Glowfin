@@ -1,0 +1,207 @@
+/* Glowfin's look for the docs ("plain text"): ink on paper in the light theme and paper on ink
+   in the dark one, JetBrains Mono for headings and labels, Inter for reading, square corners and
+   rules instead of boxes. The lure yellow appears only where Glowfin points at code; purple stays
+   in the logo. site.css carries the same colours for the site's own pages. Fonts are served from
+   the site itself. */
+
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+	--sl-font: 'Inter Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+	--sl-font-mono: 'JetBrains Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+	--gf-lure: #ffd45c;
+	--gf-radius: 6px;
+
+	/* Dark theme (also the default before the theme is known). */
+	--gf-chip: #1e1e21;
+	--gf-hot: rgba(255, 212, 92, 0.15);
+	--gf-hot-bar: #ffd45c;
+	--gf-success: #8fd39a;
+	--gf-warning: #e3b341;
+	--gf-danger: #f28b82;
+
+	--sl-color-accent-low: #26262a;
+	--sl-color-accent: #ededee;
+	--sl-color-accent-high: #ffffff;
+	--sl-color-white: #ffffff;
+	--sl-color-gray-1: #ededee;
+	--sl-color-gray-2: #cfcfd4;
+	--sl-color-gray-3: #a3a3ab;
+	--sl-color-gray-4: #82828b;
+	--sl-color-gray-5: #3a3a40;
+	--sl-color-gray-6: #28282c;
+	--sl-color-black: #0e0e0f;
+	--sl-color-bg-nav: #0e0e0f;
+	--sl-color-bg-sidebar: #0e0e0f;
+	--sl-color-bg-inline-code: #1e1e21;
+	--sl-color-hairline-light: #28282c;
+	--sl-color-hairline: #28282c;
+	--sl-color-hairline-shade: #28282c;
+	--sl-color-backdrop-overlay: rgba(0, 0, 0, 0.6);
+	--sl-text-h1: 2rem;
+	--sl-text-h2: 1.5rem;
+	--sl-text-h3: 1.1875rem;
+	--sl-text-h4: 1.0625rem;
+
+	/* Asides and badges in muted, distinct hues; no purple. */
+	--sl-hue-blue: 210;
+	--sl-hue-purple: 165;
+
+	font-feature-settings: 'cv11', 'ss01';
+}
+
+:root[data-theme='light'] {
+	--gf-chip: #ededea;
+	--gf-hot: #fff0c2;
+	--gf-hot-bar: #e8b421;
+	--gf-success: #2e6b35;
+	--gf-warning: #8a5a00;
+	--gf-danger: #b3261e;
+
+	--sl-color-accent-low: #ededea;
+	--sl-color-accent: #18181b;
+	--sl-color-accent-high: #000000;
+	--sl-color-white: #18181b;
+	--sl-color-gray-1: #232326;
+	--sl-color-gray-2: #34343a;
+	--sl-color-gray-3: #55555d;
+	--sl-color-gray-4: #6e6e77;
+	--sl-color-gray-5: #c6c6cc;
+	--sl-color-gray-6: #e2e2df;
+	--sl-color-gray-7: #f3f3f1;
+	--sl-color-black: #ffffff;
+	--sl-color-bg-nav: #fafaf9;
+	--sl-color-bg-sidebar: #fafaf9;
+	--sl-color-bg-inline-code: #ededea;
+	--sl-color-hairline-light: #e2e2df;
+	--sl-color-hairline: #e2e2df;
+	--sl-color-hairline-shade: #e2e2df;
+	--sl-color-backdrop-overlay: rgba(24, 24, 27, 0.4);
+}
+
+header.header {
+	border-bottom: 1px solid var(--sl-color-hairline);
+}
+
+/* Type: monospace headings, Inter for reading. */
+h1#_top,
+.sl-markdown-content :is(h1, h2) {
+	font-family: var(--sl-font-mono);
+	font-weight: 600;
+	letter-spacing: -0.03em;
+}
+.sl-markdown-content :is(h3, h4) {
+	font-weight: 600;
+	letter-spacing: -0.01em;
+}
+
+.site-title span {
+	font-family: var(--sl-font-mono);
+	font-weight: 700;
+	font-size: 1.125rem;
+	letter-spacing: -0.01em;
+	text-transform: lowercase;
+	color: var(--sl-color-white);
+}
+
+/* Code is shown as typed: no => drawn as an arrow. */
+code,
+pre,
+kbd,
+.expressive-code {
+	font-variant-ligatures: none;
+}
+
+.sl-markdown-content code:not(pre code) {
+	font-size: 0.875em;
+	padding: 0.1em 0.35em;
+	border-radius: 3px;
+}
+
+/* Prose links: the text colour, underlined. */
+.sl-markdown-content a:not(:where(.not-content *)) {
+	color: var(--sl-color-white);
+	font-weight: 500;
+	text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+	text-decoration-thickness: 1px;
+	text-underline-offset: 0.22em;
+}
+.sl-markdown-content a:not(:where(.not-content *)):hover {
+	text-decoration-color: currentColor;
+	text-decoration-thickness: 2px;
+}
+
+/* Asides follow the status colours. */
+.starlight-aside {
+	border-radius: var(--gf-radius);
+}
+.starlight-aside--tip {
+	--sl-color-asides-text-accent: var(--gf-success);
+}
+
+/* Tables: a ruled header, no zebra stripes; the first column is usually a name. */
+.sl-markdown-content table {
+	font-size: 0.9375rem;
+}
+.sl-markdown-content table th {
+	font-weight: 600;
+	background: transparent;
+	border-bottom: 1px solid var(--sl-color-white);
+}
+.sl-markdown-content table tr:nth-child(2n) {
+	background: transparent;
+}
+.sl-markdown-content table td:first-child code {
+	white-space: nowrap;
+}
+
+/* The current page in the sidebar: a bar in the text colour, not a filled block. */
+nav.sidebar a[aria-current='page'],
+nav.sidebar a[aria-current='page']:hover,
+nav.sidebar a[aria-current='page']:focus {
+	color: var(--sl-color-white);
+	background-color: var(--gf-chip);
+	box-shadow: inset 2px 0 0 var(--sl-color-white);
+	border-radius: 0 4px 4px 0;
+	font-weight: 600;
+}
+
+/* The heading the reader is at, in the page outline. */
+starlight-toc a[aria-current='true'],
+starlight-toc a[aria-current='true']:hover {
+	color: var(--sl-color-white);
+	font-weight: 600;
+}
+
+/* Previous and next links at the foot of a page. */
+.pagination-links a {
+	border-radius: var(--gf-radius);
+	box-shadow: none;
+}
+.pagination-links a:hover {
+	border-color: var(--sl-color-gray-4);
+}
+
+/* The search box and the header's buttons share one shape. */
+site-search button[data-open-modal] {
+	border-radius: 4px;
+}
+header.header .gf-theme-toggle {
+	border-color: var(--sl-color-hairline);
+}
+
+/* Buttons on splash pages: ink-coloured, square. */
+.sl-link-button {
+	border-radius: 4px;
+}
+
+/* Keyboard focus is always visible. */
+:focus-visible {
+	outline: 2px solid var(--sl-color-white);
+	outline-offset: 2px;
+}
+/* The search dialog takes focus as it opens and hands it to its field: the box needs no ring. */
+site-search dialog:focus-visible {
+	outline: none;
+}

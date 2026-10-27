@@ -1,0 +1,27 @@
+{
+ "repo": "ripgrep",
+ "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+ "doc": {
+  "file": "FAQ.md",
+  "line": 261,
+  "text": "`{type}` should be one of `path`, `line`, `column` or `match`."
+ },
+ "code": {
+  "file": "crates/printer/src/color.rs",
+  "start": 355,
+  "lines": [
+   "        match &*s.to_lowercase() {",
+   "            \"path\" => Ok(OutType::Path),",
+   "            \"line\" => Ok(OutType::Line),",
+   "            \"column\" => Ok(OutType::Column),",
+   "            \"match\" => Ok(OutType::Match),",
+   "            \"highlight\" => Ok(OutType::Highlight),",
+   "            _ => Err(ColorError::UnrecognizedOutType(s.to_string())),",
+   "        }"
+  ],
+  "highlight": [
+   360
+  ]
+ },
+ "why": "The code accepts a fifth type, `highlight`, added in commit 99fe884 (September 2025, \"colors: add `highlight` type support for matching lines\")."
+}

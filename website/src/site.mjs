@@ -1,0 +1,24 @@
+// Where the project lives, and the site's navigation. One place, so links never disagree.
+
+export const REPO = 'https://github.com/sumanthd032/Glowfin';
+// GitHub Pages serves the site from /<repository>/; SITE_URL and BASE_PATH override both (a
+// custom domain is served from /).
+export const SITE = process.env.SITE_URL ?? 'https://sumanthd032.github.io';
+export const BASE = process.env.BASE_PATH ?? '/Glowfin/';
+
+// The header's sections. `match` is the path prefix that marks one as the current section.
+export const nav = [
+	{ label: 'Docs', href: 'docs/', match: 'docs/' },
+	{ label: 'Guides', href: 'docs/guides/web-app/', match: 'docs/guides/' },
+	{ label: 'Reference', href: 'docs/reference/cli/', match: 'docs/reference/' },
+	{ label: 'Changelog', href: 'docs/project/changelog/', match: 'docs/project/changelog/' },
+];
+
+export const sidebar = [
+	{ label: 'Getting started', items: [{ slug: 'docs' }, { autogenerate: { directory: 'docs/getting-started' } }] },
+	{ label: 'Tutorials', items: [{ autogenerate: { directory: 'docs/tutorials' } }] },
+	{ label: 'How-to guides', items: [{ autogenerate: { directory: 'docs/guides' } }] },
+	{ label: 'Concepts', items: [{ autogenerate: { directory: 'docs/concepts' } }] },
+	{ label: 'Reference', items: [{ autogenerate: { directory: 'docs/reference' } }] },
+	{ label: 'Project', items: [{ autogenerate: { directory: 'docs/project' } }] },
+];

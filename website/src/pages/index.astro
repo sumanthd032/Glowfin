@@ -1,0 +1,357 @@
+---
+import Site from '../layouts/Site.astro';
+import CopyCommand from '../components/CopyCommand.astro';
+import DriftExample from '../components/DriftExample.astro';
+import logo from '../assets/glowfin.svg?url';
+import { REPO } from '../site.mjs';
+
+const base = import.meta.env.BASE_URL;
+const docs = (path: string) => `${base}docs/${path}`;
+
+const steps = [
+	{
+		tag: 'index',
+		title: 'Read the code like a contributor',
+		text: 'Tree-sitter splits code in 15 languages into functions, classes and the code between them, and docs and config files by heading or key. A symbol table links each call to what it calls.',
+	},
+	{
+		tag: 'retrieve',
+		title: 'Find the lines that matter',
+		text: 'Searches by meaning, by words, by names and by exact text run together. Two rerankers keep the best few, and only those excerpts go to the model.',
+	},
+	{
+		tag: 'answer',
+		title: 'Write only from the evidence',
+		text: 'The model must cite an excerpt for every sentence. When the excerpts don’t answer the question, the answer says what is missing instead of guessing.',
+	},
+	{
+		tag: 'verify',
+		title: 'Check before you see it',
+		text: 'Every citation is re-read from disk. A sentence citing lines that don’t exist or weren’t shown, or naming code they lack, is dropped; the rest are labelled by how well their lines support them.',
+	},
+];
+
+const surfaces = [
+	{
+		title: 'Terminal',
+		command: 'glowfin ask "How is a request routed?"',
+		text: 'Works from inside any repository. The first question indexes it; later ones reuse the index.',
+		href: docs('getting-started/quickstart/'),
+	},
+	{
+		title: 'Web app',
+		command: 'glowfin serve',
+		text: 'Each claim beside the code it cites, conversations, code tours, call diagrams and drift reports.',
+		href: docs('guides/web-app/'),
+	},
+	{
+		title: 'Coding agents (MCP)',
+		command: 'claude mcp add glowfin -- glowfin mcp',
+		text: 'Search, symbol lookup, checked answers and a fact-checker for Claude Code, Cursor, VS Code and other MCP clients.',
+		href: docs('tutorials/coding-agents/'),
+	},
+	{
+		title: 'Docs checks in CI',
+		command: 'glowfin drift . --ci',
+		text: 'A GitHub Action that fails a pull request when it leaves the docs saying something the code no longer does.',
+		href: docs('tutorials/drift-in-ci/'),
+	},
+	{
+		title: 'GitHub bot',
+		command: '/glowfin where',
+		text: 'Comment on an issue to get the code it is about, the order to read it in and the tests to run, with links to the lines.',
+		href: docs('guides/github-bot/'),
+	},
+	{
+		title: 'Fully offline',
+		command: 'glowfin config set backend ollama',
+		text: 'With a local model through Ollama, nothing leaves your machine at all.',
+		href: docs('tutorials/offline/'),
+	},
+];
+
+const explore = [
+	{
+		title: 'Code tours',
+		command: 'glowfin tour "authentication"',
+		text: 'The definitions behind a feature in reading order, callers before what they call, each with a short checked note. Exports to VS Code CodeTour.',
+	},
+	{
+		title: 'Call and module diagrams',
+		command: 'glowfin diagram handle_request',
+		text: 'What calls a function and what it calls, or how the files of a folder depend on each other, as Mermaid with every box linked to its code. No LLM.',
+	},
+	{
+		title: 'From an issue to the code',
+		command: 'glowfin issue <issue link>',
+		text: 'Stack traces, names and files in an issue become a reading path and the tests that cover it. No LLM.',
+	},
+];
+
+const community = [
+	{
+		title: 'Contribute',
+		text: 'Set up a development checkout, run the tests and the benchmarks, and send a pull request.',
+		href: docs('project/contributing/'),
+	},
+	{
+		title: 'Report a bug',
+		text: 'An answer that cites the wrong lines or a check that misfires is a bug. Tell us on GitHub.',
+		href: `${REPO}/issues/new/choose`,
+	},
+	{
+		title: 'Security',
+		text: 'Report vulnerabilities privately. How the local server is protected is documented.',
+		href: docs('project/security/'),
+	},
+];
+---
+
+<Site
+	title="Glowfin: answers about your code, with the lines to prove it"
+	description="Ask how any repository works. Glowfin answers from the checked-out code, cites the exact lines behind every sentence and checks each one before you see it. Open source, runs on your machine."
+>
+
+	<section class="hero">
+		<div class="wrap hero-row">
+			<div class="hero-copy">
+				<h1>The codebase assistant that shows its work.</h1>
+				<p class="hero-sub">
+					Ask how anything in a repository works. Glowfin answers from the checked-out code only, cites
+					the exact lines behind every sentence, and checks each citation before you see it.
+				</p>
+				<div class="hero-actions">
+					<a class="button primary" href={docs('getting-started/quickstart/')}>Get started</a>
+					<a class="button secondary" href={REPO}>View source on GitHub</a>
+					<CopyCommand command="pip install glowfin" />
+				</div>
+				<p class="facts mono">
+					v{__GLOWFIN_VERSION__} · MIT licensed · Python 3.11+ · no GPU needed · your code stays on your
+					machine
+				</p>
+			</div>
+			<img class="hero-mascot" src={logo} alt="" width="240" height="240" />
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
+				<h2>How an answer is made</h2>
+				<p class="lede">
+					Four steps, all on your machine except the drafting call, which sees only the excerpts Glowfin
+					picked. <a href={docs('concepts/how-it-works/')}>How Glowfin works</a>
+				</p>
+			</div>
+			<ol class="columns">
+				{
+					steps.map((step, i) => (
+						<li>
+							<p class="column-label">
+								{i === steps.length - 1 ? <mark class="lure">{step.tag}</mark> : `${step.tag} →`}
+							</p>
+							<h3 class="step-title">{step.title}</h3>
+							<p class="column-text">{step.text}</p>
+						</li>
+					))
+				}
+			</ol>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
+				<h2>Use it the way you work</h2>
+				<p class="lede">One install gives you all of these.</p>
+			</div>
+			<ul class="rows">
+				{
+					surfaces.map((item) => (
+						<li>
+							<a class="row" href={item.href}>
+								<span class="row-name">{item.title}</span>
+								<code class="row-command">{item.command}</code>
+								<span class="row-text">{item.text}</span>
+							</a>
+						</li>
+					))
+				}
+			</ul>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap drift">
+			<div class="drift-copy">
+				<h2>Find docs that no longer match the code</h2>
+				<p class="lede">
+					Glowfin reads your README and docs as statements and checks each one against the code. Names that
+					are gone and defaults that changed are caught without an LLM. The rest is judged by the model,
+					and a contradiction has to survive a second, stricter look before it is reported, with the lines
+					that disagree.
+				</p>
+				<a href={docs('concepts/drift/')}>How drift checks work</a>
+			</div>
+			<DriftExample />
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
+				<h2>Find your way around a new codebase</h2>
+				<p class="lede">Built from the same index, for the moments before you know what to ask.</p>
+			</div>
+			<ul class="rows">
+				{
+					explore.map((item) => (
+						<li class="row">
+							<span class="row-name">{item.title}</span>
+							<code class="row-command">{item.command}</code>
+							<span class="row-text">{item.text}</span>
+						</li>
+					))
+				}
+			</ul>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
+				<h2>Your code stays on your machine</h2>
+				<p class="lede">
+					Indexes, conversations and the search and checking models live in <code>~/.glowfin</code>. The
+					only thing sent anywhere is the handful of excerpts an answer is written from, to the model you
+					choose, with API keys and tokens in them masked first. There is no telemetry.
+				</p>
+				<a href={docs('concepts/privacy/')}>Privacy and data flow</a>
+			</div>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
+				<h2>Built in the open</h2>
+				<p class="lede">Glowfin is MIT licensed and developed on GitHub.</p>
+			</div>
+			<ul class="rows">
+				{
+					community.map((item) => (
+						<li>
+							<a class="row" href={item.href}>
+								<span class="row-name">{item.title}</span>
+								<span class="row-text wide">{item.text}</span>
+							</a>
+						</li>
+					))
+				}
+			</ul>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap closing">
+			<h2>Try it on a repository you’re new to.</h2>
+			<p class="lede">Five minutes, most of it the one-time model download.</p>
+			<div class="hero-actions">
+				<a class="button primary" href={docs('getting-started/quickstart/')}>Read the quickstart</a>
+				<a class="button secondary" href={docs('tutorials/onboarding/')}>Onboard onto a new project</a>
+			</div>
+		</div>
+	</section>
+</Site>
+
+<style>
+	.hero {
+		padding: 72px 0 8px;
+	}
+	.hero-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 32px 56px;
+	}
+	.hero-copy {
+		flex: 1 1 560px;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1.4rem;
+	}
+	.hero h1 {
+		font-size: clamp(2.1rem, 4.6vw, 2.9rem);
+		line-height: 1.12;
+		max-width: 22ch;
+	}
+	.hero-sub {
+		font-size: 1.1875rem;
+		line-height: 1.6;
+		color: var(--muted);
+		max-width: 40rem;
+		text-wrap: pretty;
+	}
+	.hero-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.75rem;
+		margin-top: 0.4rem;
+	}
+	.facts {
+		font-size: 0.8125rem;
+		color: var(--muted);
+	}
+	.hero-mascot {
+		flex: 0 1 240px;
+		width: 240px;
+		max-width: 100%;
+		height: auto;
+		margin: 0 auto;
+	}
+	.step-title {
+		margin-top: 0.35rem;
+		font-size: 1rem;
+	}
+	.lure {
+		background: var(--hot);
+		box-shadow: inset 0 -2px 0 var(--hot-bar);
+		color: inherit;
+		padding: 0 0.2em;
+	}
+	.row-text.wide {
+		flex: 2.4 1 24rem;
+	}
+	.drift {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 48px;
+		align-items: flex-start;
+	}
+	.drift-copy {
+		flex: 1 1 340px;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+	}
+	.drift-copy h2 {
+		font-size: clamp(1.5rem, 2.6vw, 1.75rem);
+	}
+	.closing {
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+		padding-top: 40px;
+		border-top: 1px solid var(--text);
+	}
+	.closing h2 {
+		font-size: clamp(1.5rem, 2.6vw, 1.75rem);
+	}
+	@media (max-width: 40rem) {
+		.hero-mascot {
+			display: none;
+		}
+	}
+</style>

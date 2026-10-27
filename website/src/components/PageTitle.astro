@@ -1,0 +1,93 @@
+---
+// A docs page's title, with where it sits in the docs and a button that copies the page's
+// Markdown source (for pasting into an issue, a chat or an agent's context).
+import Default from '@astrojs/starlight/components/PageTitle.astro';
+
+const route = Astro.locals.starlightRoute;
+type Entry = (typeof route.sidebar)[number];
+const holds = (entry: Entry): boolean =>
+	entry.type === 'link' ? entry.isCurrent : entry.entries.some(holds);
+const group = route.sidebar.find((entry) => entry.type === 'group' && holds(entry));
+const base = import.meta.env.BASE_URL;
+const source = `${base}md/${route.id}.md`;
+const isDoc = route.id.startsWith('docs');
+---
+
+{
+	isDoc && (
+		<div class="gf-title-bar not-content">
+			<nav class="gf-crumbs" aria-label="Breadcrumb">
+				<a href={`${base}docs/`}>Docs</a>
+				{group && <span aria-hidden="true">/</span>}
+				{group && <span>{group.label}</span>}
+			</nav>
+			<button type="button" class="gf-copy-md" data-source={source}>
+				<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+					<rect x="9" y="9" width="11" height="11" rx="2" />
+					<path d="M5 15V5a2 2 0 0 1 2-2h8" />
+				</svg>
+				<span>Copy page as Markdown</span>
+			</button>
+		</div>
+	)
+}
+<Default />
+
+<script>
+	for (const button of document.querySelectorAll<HTMLButtonElement>('.gf-copy-md')) {
+		const label = button.querySelector('span')!;
+		button.addEventListener('click', async () => {
+			try {
+				const response = await fetch(button.dataset.source!);
+				if (!response.ok) throw new Error(String(response.status));
+				await navigator.clipboard.writeText(await response.text());
+				label.textContent = 'Copied';
+			} catch {
+				label.textContent = 'Could not copy';
+			}
+			setTimeout(() => (label.textContent = 'Copy page as Markdown'), 2000);
+		});
+	}
+</script>
+
+<style>
+	.gf-title-bar {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		margin-bottom: -0.25rem;
+	}
+	.gf-crumbs {
+		display: flex;
+		gap: 0.4rem;
+		font-size: 0.8125rem;
+		color: var(--sl-color-gray-3);
+	}
+	.gf-crumbs a {
+		color: var(--sl-color-gray-3);
+		text-decoration: none;
+	}
+	.gf-crumbs a:hover {
+		color: var(--sl-color-white);
+	}
+	.gf-copy-md {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.4rem;
+		min-height: 2rem;
+		padding: 0 0.65rem;
+		border: 1px solid var(--sl-color-gray-6);
+		border-radius: 8px;
+		background: transparent;
+		color: var(--sl-color-gray-2);
+		font: inherit;
+		font-size: 0.8125rem;
+		cursor: pointer;
+	}
+	.gf-copy-md:hover {
+		border-color: var(--sl-color-gray-5);
+		color: var(--sl-color-white);
+	}
+</style>

@@ -99,7 +99,7 @@ NLI = ModelSpec(
 )
 
 # Alternatives that can be chosen in configuration by name. All Apache-2.0 with official ONNX
-# exports; see the model comparison in docs/ARCHITECTURE.md for how they score here.
+# exports; the website's models reference lists them with their roles.
 GTE_EMBEDDER = ModelSpec(
     name="Alibaba-NLP/gte-modernbert-base",
     repo_id="Alibaba-NLP/gte-modernbert-base",

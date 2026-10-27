@@ -88,7 +88,8 @@ min_confidence = "medium"
 # The least certain findings that fail --ci. "high" findings have hard evidence: the commit that
 # removed a name, a default the code sets differently.
 fail_on = "high"
-# Which documentation is checked (paths are globs; see docs/drift.md for the roles).
+# Which documentation is checked (paths are globs). The roles are described under "Which
+# documentation is checked" in https://sumanthd032.github.io/Glowfin/docs/concepts/drift/
 # exclude = ["docs/legacy/**"]
 # include = ["docs/proposals/accepted/**"]
 # roles = { "site/content/en/archive/**" = "versioned" }

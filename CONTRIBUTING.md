@@ -17,8 +17,9 @@ By participating you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Development setup
 
-Glowfin is a monorepo with a Python backend (`src/glowfin/`) and a React frontend
-(`frontend/`). You need [uv](https://docs.astral.sh/uv/) and Node.js 18+.
+Glowfin is a monorepo: the Python package (`src/glowfin/`), the React web app (`frontend/`) and
+the website with the documentation (`website/`). You need [uv](https://docs.astral.sh/uv/), and
+Node.js 22.22 or later for the web app and the website.
 
 ```bash
 # 1. Clone and enter the repo
@@ -61,6 +62,21 @@ cd frontend && npm run lint && npm run typecheck && npm run build
 
 `pre-commit run --all-files` runs the backend checks plus prettier and commitlint.
 
+## Documentation
+
+The documentation is part of the website in `website/` (Astro + Starlight), one Markdown file per
+page under `website/src/content/docs/docs/`. Preview it while you write:
+
+```bash
+cd website && npm ci && npm run dev    # http://localhost:4321/Glowfin/
+```
+
+The CLI, configuration, environment and MCP reference tables are generated from the code, and the
+changelog, security and contributing pages are copied from the files at the repository root. After
+changing any of those, run `uv run python scripts/gen_docs.py`; CI fails when they are stale
+(`--check`), when the site doesn't build, when one of its links leads nowhere, and when Glowfin's
+own drift check finds documentation the code no longer matches.
+
 ## Commit convention
 
 We use [Conventional Commits](https://www.conventionalcommits.org/). Each commit message is:
@@ -94,16 +110,22 @@ chore(scaffold): initialise monorepo structure and dependencies
 
 | Path | What it holds |
 |---|---|
-| `src/glowfin/ingestion/` | git walker, tree-sitter parser, chunker, symbol graph, embedder, BM25 |
-| `src/glowfin/storage/` | LanceDB vectors, SQLite metadata, graph store, indexing pipeline |
-| `src/glowfin/retrieval/` | hybrid search, RRF fusion, reranker, graph expander |
-| `src/glowfin/generation/` | prompt, LLM backends, citation validator, grounding scorer |
-| `src/glowfin/drift/` | doc-claim extraction, NLI checking, drift reports |
-| `src/glowfin/api/` | FastAPI routes and the ask/drift orchestration |
-| `frontend/` | React + Vite web UI |
+| `src/glowfin/ingestion/` | git walker, tree-sitter parser, chunker, doc splitter, embedder |
+| `src/glowfin/storage/` | LanceDB tables and full-text index, SQLite metadata, symbol table, indexing pipeline |
+| `src/glowfin/retrieval/` | question routing, hybrid search, fusion, rerankers, repo map, glossary |
+| `src/glowfin/generation/` | prompt, LLM backends, citation checks, grounding labels |
+| `src/glowfin/models/` | the local ONNX models and their download cache |
+| `src/glowfin/drift/` | documentation checks: statements, stale names and values, the LLM judge, reports |
+| `src/glowfin/explore/` | code tours, diagrams and issue lookup |
+| `src/glowfin/mcp/` | the MCP server for coding agents |
+| `src/glowfin/api/`, `src/glowfin/cli/` | the FastAPI server and the command line |
+| `frontend/` | React + Vite web app |
+| `website/` | the website and documentation (Astro + Starlight) |
 | `tests/unit`, `tests/integration`, `tests/e2e` | fast tests, pipeline tests, full-server tests |
+| `tests/eval/` | the retrieval, answer, drift and issue benchmarks |
 
-[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) explains how the pieces fit together.
+[Architecture](https://sumanthd032.github.io/Glowfin/docs/project/architecture/) explains how the
+pieces fit together.
 
 ## Releasing (maintainers)
 

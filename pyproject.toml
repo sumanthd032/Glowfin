@@ -72,9 +72,6 @@ dev = [
     "mypy>=1.10.0",
     "pre-commit>=3.7.0",
 ]
-docs = [
-    "mkdocs-material>=9.5.0",
-]
 
 [project.urls]
 Homepage = "https://sumanthd032.github.io/Glowfin/"

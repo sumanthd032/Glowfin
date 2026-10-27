@@ -1,0 +1,153 @@
+---
+// A documentation statement the code contradicts, checked by hand, as a drift report shows it.
+import { Code } from 'astro:components';
+import finding from '../data/drift-example.json';
+
+const inline = (text: string) =>
+	text
+		.replace(/&/g, '&amp;')
+		.replace(/</g, '&lt;')
+		.replace(/`([^`]+)`/g, '<code>$1</code>');
+const repo = `https://github.com/BurntSushi/${finding.repo}`;
+const at = finding.commit.slice(0, 7);
+const end = finding.code.start + finding.code.lines.length - 1;
+---
+
+<article class="finding" aria-label="Example drift finding">
+	<div class="finding-top">
+		<span class="badge">Contradicted</span>
+		<span class="where">Found in {finding.repo}’s docs at <a href={`${repo}/tree/${finding.commit}`}>{at}</a></span>
+	</div>
+	<div class="side">
+		<a class="loc" href={`${repo}/blob/${finding.commit}/${finding.doc.file}#L${finding.doc.line}`}
+			>{finding.doc.file}:{finding.doc.line}</a
+		>
+		<blockquote set:html={inline(finding.doc.text)} />
+	</div>
+	<div class="side">
+		<a class="loc" href={`${repo}/blob/${finding.commit}/${finding.code.file}#L${finding.code.start}-L${end}`}
+			>{finding.code.file}:{finding.code.start}-{end}</a
+		>
+		<div class="code" style={`counter-reset: line ${finding.code.start - 1}`} data-highlight={JSON.stringify(finding.code.highlight)} data-start={finding.code.start}>
+			<Code code={finding.code.lines.join('\n')} lang="rust" themes={{ light: 'github-light-default', dark: 'github-dark-default' }} defaultColor={false} />
+		</div>
+	</div>
+	<p class="why"><strong>Why:</strong> <span set:html={inline(finding.why)} /></p>
+</article>
+
+<script>
+	for (const code of document.querySelectorAll<HTMLElement>('.finding .code')) {
+		const start = Number(code.dataset.start);
+		const marked = new Set<number>(JSON.parse(code.dataset.highlight!));
+		code.querySelectorAll('.line').forEach((line, i) => {
+			if (marked.has(start + i)) line.classList.add('active');
+		});
+	}
+</script>
+
+<style>
+	.finding {
+		flex: 1 1 480px;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 1rem;
+		padding: 22px;
+		background: var(--surface);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+	.finding-top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem;
+	}
+	.badge {
+		font-family: var(--mono);
+		font-size: 0.75rem;
+		font-weight: 600;
+		color: var(--danger);
+		background: var(--danger-soft);
+		border: 1px solid var(--danger);
+		border-radius: 3px;
+		padding: 0.1rem 0.5rem;
+	}
+	.where {
+		font-size: 0.8125rem;
+		color: var(--muted);
+	}
+	.where a {
+		font-family: var(--mono);
+	}
+	.side {
+		display: flex;
+		flex-direction: column;
+		gap: 0.4rem;
+	}
+	.loc {
+		font-family: var(--mono);
+		font-size: 0.75rem;
+		color: var(--muted);
+		text-decoration: none;
+	}
+	.loc:hover {
+		color: var(--text);
+		text-decoration: underline;
+	}
+	blockquote {
+		margin: 0;
+		padding: 0.7rem 0.9rem;
+		border-left: 3px solid var(--danger);
+		background: var(--panel);
+		border-radius: 0 4px 4px 0;
+		font-size: 1rem;
+		line-height: 1.55;
+	}
+	blockquote :global(code),
+	.why :global(code) {
+		font-size: 0.85em;
+	}
+	.code {
+		background: var(--panel);
+		border: 1px solid var(--border);
+		border-radius: 4px;
+		padding: 0.5rem 0;
+		overflow-x: auto;
+	}
+	.code :global(pre) {
+		margin: 0;
+		padding: 0 !important;
+		background: transparent !important;
+		font-size: 0.75rem;
+		line-height: 1.7;
+	}
+	.code :global(code) {
+		display: flex;
+		flex-direction: column;
+	}
+	.code :global(.line) {
+		display: block;
+		border-left: 2px solid transparent;
+		padding-right: 1rem;
+	}
+	.code :global(.line)::before {
+		counter-increment: line;
+		content: counter(line);
+		display: inline-block;
+		width: 2.4rem;
+		margin-right: 0.75rem;
+		text-align: right;
+		color: var(--faint);
+	}
+	.code :global(.line.active) {
+		background: var(--hot);
+		border-left-color: var(--hot-bar);
+	}
+	.why {
+		font-size: 0.9375rem;
+		line-height: 1.55;
+		color: var(--text-soft);
+	}
+</style>
