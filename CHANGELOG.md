@@ -368,6 +368,9 @@ still read when the new names are absent.
 - CLI messages containing square brackets (such as `[generation]`) were swallowed by Rich markup.
 - Indexing a changed repository could fail after a few updates with a LanceDB panic while
   merging new rows into the keyword index. The keyword index is now rebuilt when that happens.
+- A folder named `metadata.db` in the data directory stopped every command with "unable to open
+  database file", and in `~/.repolens` it was mistaken for indexes from before the rename. It
+  no longer counts as indexes, and Glowfin says which folder is in the way.
 
 ### Security
 - The local server only answers its own web app: requests with a foreign `Origin`,

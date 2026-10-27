@@ -197,11 +197,21 @@ class FileRecord:
     content_hash: str
 
 
+class DataDirError(RuntimeError):
+    """The data directory can't hold Glowfin's database."""
+
+
 class MetadataStore:
     """SQLite-backed registry of repositories and their files."""
 
     def __init__(self, data_dir: str | Path) -> None:
         self.db_path = metadata_db_path(data_dir)
+        if self.db_path.is_dir():
+            # sqlite only says "unable to open database file", which hides the cause.
+            raise DataDirError(
+                f"{self.db_path} is a folder, but Glowfin keeps its database in a file with that "
+                "name. Move the folder aside, or point GLOWFIN_DATA_DIR at another directory."
+            )
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(_SCHEMA)

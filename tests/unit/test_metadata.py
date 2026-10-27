@@ -5,7 +5,9 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from glowfin.storage.metadata import INDEX_FORMAT_VERSION, MetadataStore
+import pytest
+
+from glowfin.storage.metadata import INDEX_FORMAT_VERSION, DataDirError, MetadataStore
 
 # The schema as shipped before migrations existed (RepoLens 0.1.x).
 _V0_SCHEMA = """
@@ -97,3 +99,9 @@ def test_clones_and_snapshots_follow_a_moved_data_folder(tmp_path: Path) -> None
     assert snapshot.source == str(new / "snapshots" / "snapshots-1")
     # A folder of the user's own is never redirected.
     assert moved.get_repo("mine").source == str(tmp_path / "gone")  # type: ignore[union-attr]
+
+
+def test_a_folder_in_place_of_the_database_is_reported_clearly(tmp_path: Path) -> None:
+    (tmp_path / "metadata.db").mkdir()
+    with pytest.raises(DataDirError, match="is a folder"):
+        MetadataStore(tmp_path)

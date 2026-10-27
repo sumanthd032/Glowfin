@@ -90,7 +90,8 @@ def _default_data_dir() -> Path:
     settings live there too), and that must not switch the data to an empty folder.
     """
     current, legacy = _DATA_DIR.expanduser(), _LEGACY_DATA_DIR.expanduser()
-    if not (current / "metadata.db").exists() and (legacy / "metadata.db").exists():
+    # A database is a file: a folder that happens to have its name holds no indexes.
+    if not (current / "metadata.db").is_file() and (legacy / "metadata.db").is_file():
         return legacy
     return current
 

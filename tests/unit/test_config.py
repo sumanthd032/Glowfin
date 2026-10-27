@@ -53,6 +53,11 @@ def test_new_data_dir_wins_once_it_holds_indexes(tmp_path: Path) -> None:
     assert Config().data_dir == current
 
 
+def test_a_folder_named_like_the_database_is_not_an_index(tmp_path: Path) -> None:
+    (tmp_path / "home" / ".repolens" / "metadata.db").mkdir(parents=True)
+    assert Config().data_dir == tmp_path / "home" / ".glowfin"
+
+
 def test_env_vars_new_and_old_names(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("REPOLENS_DATA_DIR", str(tmp_path / "old"))
     monkeypatch.setenv("REPOLENS_LOG_LEVEL", "debug")
