@@ -1,10 +1,12 @@
-// Checks the built site: every link to one of its own pages must reach a page, and every
-// #fragment must name an id on that page. Usage: node scripts/check-links.mjs dist
+// Checks the built site: every link to one of its own pages must reach a page, every #fragment
+// must name an id on that page, and every image a page names for link previews (og:image) must
+// exist. Usage: node scripts/check-links.mjs dist
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 
 const root = process.argv[2] ?? 'dist';
 const base = process.env.BASE_PATH ?? '/Glowfin/';
+const site = process.env.SITE_URL ?? 'https://sumanthd032.github.io';
 
 function* pages(dir) {
 	for (const name of readdirSync(dir)) {
@@ -34,6 +36,14 @@ const idsOf = (file) => {
 const broken = new Map();
 for (const page of pages(root)) {
 	const html = readFileSync(page, 'utf8');
+	// Preview images are named by their full address.
+	for (const [tag] of html.matchAll(/<meta\s[^>]*(?:og|twitter):image[^>]*>/g)) {
+		const image = tag.match(/content="([^"]+)"/)?.[1] ?? '';
+		if (image.startsWith(site + base) && !served(image.slice((site + base).length))) {
+			if (!broken.has(image)) broken.set(image, new Set());
+			broken.get(image).add(relative(root, page));
+		}
+	}
 	for (const [, href] of html.matchAll(/\shref="([^"]+)"/g)) {
 		if (!href.startsWith(base)) continue;
 		const url = new URL(href, 'https://site.invalid');
