@@ -30,6 +30,8 @@ jobs:
       - run: uv run --no-sync ruff check src/
       - run: uv run --no-sync ruff format --check src/
       - run: uv run --no-sync mypy src/
+      # The website's reference pages are generated from the code: fail when they are stale.
+      - run: uv run --no-sync python scripts/gen_docs.py --check
 
   python-test:
     name: Python tests (py${{ matrix.python-version }})
@@ -66,6 +68,24 @@ jobs:
       - run: npm run lint
       - run: npm run typecheck
       - run: npm run build
+
+  website:
+    name: Website (build + links)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: website
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/check-links.mjs dist
 
   docs-drift:
     name: Documentation drift

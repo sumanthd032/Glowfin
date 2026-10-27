@@ -1,12 +1,14 @@
 name: Deploy website
 
-# Publishes the static landing page in website/ to GitHub Pages.
-# Path-filtered so it never runs for changes to the Python/React product code.
+# Builds the site in website/ (Astro + Starlight: the landing page and the docs) and publishes it
+# to GitHub Pages. Path-filtered so it never runs for changes to the Python/React product code;
+# pyproject.toml is included because the header shows the package version.
 on:
   push:
     branches: [main]
     paths:
       - "website/**"
+      - "pyproject.toml"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -23,19 +25,34 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: website/package-lock.json
       # enablement: true turns Pages on via the API on first run, so no manual
       # Settings -> Pages step is needed (requires the pages: write permission above).
-      - uses: actions/configure-pages@v6
+      - id: pages
+        uses: actions/configure-pages@v6
         with:
           enablement: true
+      - name: Build the site
+        working-directory: website
+        env:
+          # The address Pages serves the site from (a custom domain is served from /).
+          SITE_URL: ${{ steps.pages.outputs.origin }}
+          BASE_PATH: ${{ steps.pages.outputs.base_path }}/
+        run: |
+          npm ci
+          npm run build
       - uses: actions/upload-pages-artifact@v5
         with:
-          path: website
+          path: website/dist
       - id: deploy
         uses: actions/deploy-pages@v5
