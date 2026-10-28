@@ -15,6 +15,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `glowfin --version` (or `-V`) prints the installed version.
+- CI runs the test suite on Windows and macOS as well as Linux, and type-checks the code paths
+  only those platforms take.
+
+### Fixed
+
+- Windows: running `glowfin index` twice on the same repository at once is now refused, as on
+  Linux and macOS (the indexing lock used a Unix-only call and was skipped).
+- Windows: removing a repository, or replacing a version of one, deletes its clone. Git's
+  read-only object files used to stay behind without a word; anything that still can't be
+  deleted is now reported.
+- Windows: output from `git` and `gh` (issue text, commit messages, remote names) is read as
+  UTF-8 instead of the system code page, which broke on text outside it.
+- Windows: suggested commands quote paths with double quotes, which Command Prompt and
+  PowerShell read, instead of single quotes, and `glowfin chat` no longer looks for `readline`.
+
+### Changed
+
+- The installation guide names the supported platforms: Linux (x86-64 and ARM64), macOS on
+  Apple Silicon and 64-bit Windows. Intel Macs and Windows on ARM need Docker, because LanceDB
+  has no builds for them.
+
 ## [0.2.0]
 
 **RepoLens is now Glowfin.** The package is published as `glowfin` (formerly `repolens-rag`)

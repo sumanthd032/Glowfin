@@ -6,15 +6,19 @@ sidebar:
 ---
 
 Glowfin is one Python package. It installs the `glowfin` command, and the same command serves
-the web app and the MCP server for coding agents. It runs on Linux, macOS and Windows, on the
-CPU: no GPU and no PyTorch are needed.
+the web app and the MCP server for coding agents. It runs on the CPU: no GPU and no PyTorch are
+needed.
 
 ## Requirements
 
+- **Linux, macOS on Apple Silicon, or 64-bit Windows** on an Intel or AMD processor. Linux works
+  on both x86-64 and ARM64. Macs with an Intel processor and Windows on ARM can't install the
+  package, because LanceDB, the database Glowfin keeps its indexes in, has no builds for them;
+  on those machines, use [Docker](#docker), which runs Glowfin in Linux.
 - **Python 3.11 or newer.**
 - **Git**, to read repositories and their history.
 - **About 1 GB of disk** for the local search and checking models, downloaded once, plus an index
-  for each repository you add (in `~/.glowfin`).
+  for each repository you add (in `~/.glowfin`, which on Windows is `%USERPROFILE%\.glowfin`).
 - **A language model for answers**: an API key for a hosted provider (the default, Groq, has a
   free tier) or [Ollama](https://ollama.com) on your own machine. Search, diagrams, issue lookup
   and most documentation checks work without one.
