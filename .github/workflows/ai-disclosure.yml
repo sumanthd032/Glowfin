@@ -1,0 +1,33 @@
+name: AI use
+
+# Checks the "AI use" section of every pull request and labels AI-assisted ones (AI_POLICY.md).
+# pull_request_target runs this workflow as it is on main, with a token that can label pull
+# requests from forks. It never checks out or runs the pull request's code: the checkout below
+# is the base branch, and the pull request is read from the event as data.
+on:
+  pull_request_target:
+    types: [opened, edited, reopened, synchronize]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-disclosure-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  disclosure:
+    name: AI use disclosed
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Check the AI use section and label the pull request
+        run: python3 .github/scripts/ai_disclosure.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}

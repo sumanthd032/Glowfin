@@ -8,6 +8,18 @@ Closes #
 
 <!-- Commands you ran, repos you indexed, screenshots for UI changes. -->
 
+## AI use
+
+<!-- Required. AI tools are welcome when you say so here: see AI_POLICY.md. Tick exactly one of
+the first two boxes, and the third in every case. Pull requests that used AI are labelled
+ai-assisted automatically. -->
+
+- [ ] I did not use AI tools for this change.
+- [ ] I used AI tools for this change (name them and say what they did below).
+- [ ] I have read and understood every line of this change, and I can explain it in review.
+
+Tools and what they did: <!-- for example: "Copilot suggested the parser changes; I rewrote the tests by hand." -->
+
 ## Checklist
 
 - [ ] `uv run ruff check src/ && uv run ruff format --check src/ && uv run mypy src/` pass

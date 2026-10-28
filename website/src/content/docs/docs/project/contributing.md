@@ -18,9 +18,14 @@ By participating you agree to follow the [Code of Conduct](https://github.com/su
 - **Bugs and feature ideas:** open an [issue](https://github.com/sumanthd032/Glowfin/issues/new/choose)
   using one of the templates. For anything larger than a small fix, please agree on the approach
   in an issue before writing the code. It saves everyone a rewrite.
-- **Looking for something to work on?** Issues labelled
-  [`good first issue`](https://github.com/sumanthd032/Glowfin/labels/good%20first%20issue) and
-  [`help wanted`](https://github.com/sumanthd032/Glowfin/labels/help%20wanted) are good entry points.
+- **Looking for something to work on?** The
+  [roadmap issue](https://github.com/sumanthd032/Glowfin/issues/35) lists the open work by size,
+  and issues labelled
+  [`good first issue`](https://github.com/sumanthd032/Glowfin/labels/good%20first%20issue) are
+  good entry points.
+- **Using AI tools?** They're welcome. Read the [AI policy](https://github.com/sumanthd032/Glowfin/blob/main/AI_POLICY.md): say in your pull
+  request which tools you used and what they did, and read and understand every line you submit.
+  Pull requests made with AI tools are labelled `ai-assisted` automatically.
 - **Security problems** must not be reported in public issues; see [SECURITY.md](/docs/project/security/).
 
 ## Development setup
@@ -113,6 +118,7 @@ chore(scaffold): initialise monorepo structure and dependencies
 - [ ] New behaviour has tests.
 - [ ] Commit messages follow the convention.
 - [ ] `CHANGELOG.md` updated under `## [Unreleased]` if user-facing.
+- [ ] The "AI use" section of the pull request template is filled in.
 
 ## Where things live
 
