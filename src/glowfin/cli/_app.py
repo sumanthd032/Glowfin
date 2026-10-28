@@ -39,10 +39,26 @@ console = Console()
 err = Console(stderr=True, soft_wrap=True)
 
 
+def _show_version(value: bool) -> None:
+    if value:
+        from glowfin import __version__
+
+        console.print(f"glowfin {__version__}", highlight=False)
+        raise typer.Exit()
+
+
 @app.callback()
 def _main(
     verbose: bool = typer.Option(
         False, "--verbose", "-v", help="Show full tracebacks and debug logging."
+    ),
+    version: bool = typer.Option(
+        False,
+        "--version",
+        "-V",
+        callback=_show_version,
+        is_eager=True,
+        help="Show the installed version and exit.",
     ),
 ) -> None:
     if verbose:

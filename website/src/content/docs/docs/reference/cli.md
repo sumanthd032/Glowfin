@@ -19,6 +19,7 @@ Every command, generated from `glowfin --help`.
 | Option | What it does | Default |
 |---|---|---|
 | `--verbose`, `-v` | Show full tracebacks and debug logging. |  |
+| `--version`, `-V` | Show the installed version and exit. |  |
 | `--install-completion` | Install completion for the current shell. |  |
 | `--show-completion` | Show completion for the current shell, to copy it or customize the installation. |  |
 

@@ -59,6 +59,13 @@ def asgi_get(app: Any, path: str) -> httpx.Response:
     return asyncio.run(get())
 
 
+def test_version_prints_the_installed_version() -> None:
+    for flag in ("--version", "-V"):
+        result = CliRunner().invoke(cli.app, [flag])
+        assert result.exit_code == 0
+        assert result.output.strip() == f"glowfin {__version__}"
+
+
 def test_list_and_status(indexed: tuple[Any, str]) -> None:
     _, repo_id = indexed
     listed = run("list")
