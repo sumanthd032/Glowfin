@@ -302,6 +302,12 @@ still read when the new names are absent.
   standard output stays valid.
 
 ### Fixed
+- Small models sometimes answered "Not found" twice while naming the very code they were shown,
+  because the question assumed something no code states ("why does this create a bottleneck
+  under high concurrency"). When every name the model asks for is shown, it is now told so once
+  and answers from the code, with a "Not shown:" note for the premise. Questions about features
+  a project lacks are still answered "Not found" (9 of 12 in a check, the other 3 saying the
+  feature isn't there).
 - Questions about the code that used words like "configuration", "dependency", "formatting",
   "installation" or "architecture" were searched as setup or project-overview questions, so
   docs and build files crowded out the code. These words now mean setup only when someone asks

@@ -102,7 +102,13 @@ Glowfin would rather say it didn't find the answer than let the model fill it in
   the model suggested, adds the definitions of those names that it hadn't shown (often the
   method of a class whose other parts were shown), and tells the model where the excerpts show
   them and to answer from that code. It asks again if that changed what the model reads or found
-  any of the names. If the answer still isn't found, it is "Not found in this codebase."
+  any of the names.
+- If the model says "not found" again while every name it asks for is in front of it, what it
+  can't find is the question's premise (a cost under load, a reason no comment states), not the
+  code. Glowfin tells it so once, as a reply in the same conversation, and it answers from the
+  code with a "Not shown:" note. When it asks for anything the excerpts don't show (a GraphQL
+  view in a project without one), there is no such reply. If the answer still isn't found, it
+  is "Not found in this codebase."
 
 Both come as an error of type `not_found` in the API, never as an answer. The CLI suggests
 trying the names the code uses, or a wider search with `--deep`.

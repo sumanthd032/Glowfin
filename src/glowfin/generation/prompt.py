@@ -157,6 +157,20 @@ def format_chunk(chunk: IndexChunk) -> str:
     return format_excerpt(select_context([chunk], max_lines=10**6)[0])
 
 
+def shown_correction(notes: list[str]) -> str:
+    """What the model is told when it twice replied not found while naming code it was shown
+    (``notes`` say where, as :func:`glowfin.api.engine.where_named` writes them). What it can't
+    find is the question's premise (a cost, a load, a reason no comment states), not the code."""
+    return (
+        f"You replied {NOT_FOUND_MARKER}, but the code you named is in the excerpts: "
+        f"{'; '.join(notes)}. {NOT_FOUND_MARKER} is only for when the excerpts show none of the "
+        "code the question is about. Answer now from that code: say what it does, with "
+        'citations, and end with a "Not shown:" sentence for what the question asks or assumes '
+        "that the code doesn't show, such as a measured cost, a load or a reason no comment "
+        "states."
+    )
+
+
 def build_user_message(
     query: str,
     chunks: list[IndexChunk] | list[ContextExcerpt],

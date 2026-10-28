@@ -221,6 +221,34 @@ async def test_not_found_searches_once_more_for_the_names_it_suggests(tmp_path: 
     assert len(llm.calls) == 1  # the second search found nothing new, so no second call
 
 
+async def test_not_found_twice_for_shown_code_is_corrected_once_in_the_conversation(
+    tmp_path: Path,
+) -> None:
+    refusal = "NOT_FOUND_IN_CODEBASE\nLook for: handle_route"
+    llm = _ScriptedLLM([refusal, refusal, _GROUNDED])
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 3
+    correction = llm.calls[2]
+    assert [m["role"] for m in correction] == ["user", "assistant", "user"]
+    assert correction[1]["content"] == refusal
+    assert "`handle_route` is defined in C" in correction[2]["content"]
+    assert _text(events) == _GROUNDED
+
+
+async def test_no_correction_when_it_asks_for_code_the_project_lacks(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["NOT_FOUND_IN_CODEBASE\nLook for: handle_route, GraphQLView"])
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 2  # first try and the follow-up search, no correction
+    assert next(d for e, d in events if e == "error")["type"] == "not_found"
+
+
+async def test_the_correction_is_made_once(tmp_path: Path) -> None:
+    llm = _ScriptedLLM(["NOT_FOUND_IN_CODEBASE\nLook for: handle_route"])
+    events = await _ask(tmp_path, llm)
+    assert len(llm.calls) == 3  # first try, the follow-up search, the correction
+    assert next(d for e, d in events if e == "error")["type"] == "not_found"
+
+
 async def test_a_partial_answer_ends_with_what_the_code_read_does_not_show(
     tmp_path: Path,
 ) -> None:

@@ -33,6 +33,7 @@ from glowfin.generation.prompt import (
     build_system_prompt,
     build_user_message,
     select_context,
+    shown_correction,
 )
 from glowfin.generation.redact import redact_excerpts
 from glowfin.generation.scorer import GroundingScorer
@@ -745,7 +746,7 @@ async def answer_events(
 
     stream: SentenceStream | None = None
     cached_answer: list[str] | None = None
-    followed_up = False
+    followed_up = corrected = False
     attempts = generation.max_retries + 1
     attempt = 0
     notes = [term.note for term in context.terms]
@@ -828,6 +829,25 @@ async def answer_events(
                     cache_key = _answer_key(llm.model, system, user)
                     attempt -= 1  # a new search, not a retry of the same one
                     continue
+            # Not found again, though everything it asks for is shown: what it can't find is the
+            # question's premise (a cost, a reason), not the code. Told so once, in the
+            # conversation, it answers from the code and says what it doesn't show. A question
+            # about a feature the project lacks has the model ask for something no excerpt shows
+            # (a GraphQL view): that stays not found.
+            shown = (
+                where_named(symbols, stream.look_for, excerpts)
+                if followed_up and not corrected
+                else []
+            )
+            if shown and len(shown) == len(stream.look_for):
+                corrected = True
+                messages = [
+                    {"role": "user", "content": user},
+                    {"role": "assistant", "content": stream.text},
+                    {"role": "user", "content": shown_correction(shown)},
+                ]
+                attempt -= 1
+                continue
             record_usage(state, llm)
             yield sse("usage", llm.usage.as_dict())
             yield sse("error", {"message": "Not found in this codebase.", "type": "not_found"})
