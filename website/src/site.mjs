@@ -11,6 +11,7 @@ export const nav = [
 	{ label: 'Docs', href: 'docs/', match: 'docs/' },
 	{ label: 'Guides', href: 'docs/guides/web-app/', match: 'docs/guides/' },
 	{ label: 'Reference', href: 'docs/reference/cli/', match: 'docs/reference/' },
+	{ label: 'Benchmarks', href: 'docs/concepts/benchmarks/', match: 'docs/concepts/benchmarks/' },
 	{ label: 'Changelog', href: 'docs/project/changelog/', match: 'docs/project/changelog/' },
 ];
 
