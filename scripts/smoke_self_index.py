@@ -1,8 +1,9 @@
 """Self-index smoke test (used by .github/workflows/self-index.yml).
 
-Indexes the Glowfin repository itself, asks a known question, and asserts the answer's grounding
-score clears a threshold: a nightly end-to-end check that ingestion, retrieval, generation, and
-grounding still work together. Exits non-zero if grounding is too low or no answer is produced.
+Indexes the Glowfin repository itself, asks a known question, and asserts the answer clears the
+same grounding threshold Glowfin applies to every answer (`[generation] grounding_threshold`,
+0.5 by default): a nightly end-to-end check that ingestion, retrieval, generation, and grounding
+still work together. Exits non-zero if grounding is too low or no answer is produced.
 
 The LLM leg depends on a third-party provider, so an unusable backend (missing/expired key, rate
 limit, outage) is reported as a *skip* rather than a failure: it says nothing about whether our
@@ -17,11 +18,11 @@ import asyncio
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 from glowfin.api.engine import answer_events, build_state
 
 QUESTION = "What does the citation validator do?"
-MIN_GROUNDING = 0.6
 
 # Error types from `answer_events` that mean "the provider is unusable", not "we broke something".
 SKIP_ERROR_TYPES = {"llm_unconfigured", "llm_error", "rate_limited"}
@@ -38,13 +39,13 @@ async def main() -> int:
     repo = state.metadata.get_repo(result.repo_id)
     assert repo is not None
 
-    grounding: float | None = None
+    grounding: dict[str, Any] | None = None
     answer = ""
     async for event in answer_events(state, repo, QUESTION):
         if event["event"] == "token":
             answer += "."
         elif event["event"] == "grounding":
-            grounding = json.loads(event["data"])["score"]
+            grounding = json.loads(event["data"])
         elif event["event"] == "error":
             payload = json.loads(event["data"])
             if payload.get("type") in SKIP_ERROR_TYPES:
@@ -60,9 +61,15 @@ async def main() -> int:
         print("No grounding score was produced.", file=sys.stderr)
         return 1
 
-    print(f"Grounding score: {grounding:.2f} (threshold {MIN_GROUNDING})")
-    if grounding < MIN_GROUNDING:
-        print("Grounding below threshold, failing.", file=sys.stderr)
+    threshold = state.config.generation.grounding_threshold
+    print(f"Grounding score: {grounding['score']:.2f} (threshold {threshold})")
+    if grounding["below_threshold"]:
+        print("Grounding below threshold, failing. Sentence scores:", file=sys.stderr)
+        for sentence in grounding.get("sentences") or []:
+            print(
+                f"  {sentence['score']:.2f} {sentence['label']}: {sentence['text']}",
+                file=sys.stderr,
+            )
         return 1
     print("Smoke test passed.")
     return 0
