@@ -304,10 +304,15 @@ still read when the new names are absent.
 ### Fixed
 - Questions asking why, how safe or how fast something is were often answered "Not found"
   even with the code in front of the model, because no comment stated the reason. Glowfin now
-  answers from what the code does and says in a "Not shown:" note what it doesn't show. When
-  the model still finds nothing, the definitions it names are added to the excerpts (the
-  method of a class whose other parts were shown, say) and it is told where its names are
-  before trying once more. Names to look for may also be listed one per line.
+  answers from what the code does and says in a "Not shown:" note what it doesn't show; a
+  question about speed, memory, a design reason, a guarantee or a change to make is no longer
+  a reason to answer "Not found" when the code it is about was shown. When the model still
+  finds nothing, the definitions it names are added to the excerpts (the method of a class
+  whose other parts were shown, say), and when they were shown already it is told where they
+  are and to answer from them before trying once more. Names to look for may also be listed
+  one per line.
+- A sentence naming the file it cites (`test_pprint` in `testing/io/test_pprint.py`) was
+  dropped as naming code the model had not been shown; the paths of the files shown count now.
 - Versions indexed with `--ref` were named after a clone's folder (an id) when the repository
   was a clone, and lost the `@ref` part for a URL that wasn't indexed; they are now named
   `<repository>@<ref>`. A URL's version no longer leaves its clone behind after

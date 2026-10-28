@@ -257,9 +257,11 @@ class SentenceStream:
         """Code names in ``sentence`` (snake_case, camelCase, dotted) found in no excerpt.
 
         Plain words in backticks are left alone; a name shaped like an identifier that appears
-        nowhere in what the model was shown can only have come from its memory.
+        nowhere in what the model was shown can only have come from its memory. The excerpts'
+        file paths were shown too: ``test_pprint`` from ``testing/io/test_pprint.py`` is not
+        invented.
         """
-        shown = "\n".join(e.text for e in self.excerpts)
+        shown = "\n".join([e.file_path for e in self.excerpts] + [e.text for e in self.excerpts])
         return sorted(
             name
             for name in identifiers(sentence)

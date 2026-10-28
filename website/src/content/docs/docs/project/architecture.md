@@ -358,16 +358,18 @@ retrieval benchmark (`scripts/eval.sh`) all go through it.
 - Each excerpt is shown with line numbers under a short id: `### C2: path lines 40-61, ...`
 - The LLM answers **only** from the excerpts, in 2 to 6 sentences of prose in the question's
   language, ending every sentence with a citation like `[C2:41-44]`
-- If the excerpts don't contain the answer, the LLM replies `NOT_FOUND_IN_CODEBASE` and names up
-  to three things to look for (on its line or one per line). Before giving a structured
+- Only if the excerpts show none of the code the question names or describes, the LLM replies
+  `NOT_FOUND_IN_CODEBASE` and names up to three things to look for (on its line or one per line). Before giving a structured
   `not_found`, the engine looks once more: it searches with the question and those names, puts
   the definitions of the names no excerpt shows first (`named_definitions`: in a file already
   shown, or defined in at most two places), and appends to the question where the excerpts show
-  each name (`where_named`: "`load_app` is defined in C2 at line 333"). A reply that rewrites
+  each name (`where_named`: "`load_app` is defined in C2 at line 333"), telling the model to
+  answer from that code. A reply that rewrites
   the marker ("Not found in codebase.", even with a citation on it) counts as the marker
-- A question asking why, how safe or how fast is answered with what the code does that bears on
-  it, rather than "not found" because no comment states the reason; a premise the code doesn't
-  show (a bottleneck, a guarantee) is neither confirmed nor assumed
+- A question asking why, how safe or how fast (or about memory, a design reason or a change to
+  make) is answered with what the code does that bears on it, rather than "not found" because no
+  comment states the reason; a premise the code doesn't show (a bottleneck, a guarantee) is
+  neither confirmed nor assumed
 - If the excerpts answer only part of the question, the LLM answers that part and ends with one
   uncited sentence starting "Not shown:" naming the part of the question they don't show, rather
   than filling it in. The note is not a claim (no citation, no check); it is held until the end

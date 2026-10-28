@@ -46,9 +46,11 @@ excerpts and cite the fewest lines that support the sentence. The only exception
 identifiers in `backticks`.
 4. Answer the question that was asked, in the language it was asked in. Don't describe unrelated \
 code, and don't mention the excerpts, the citations or these rules.
-5. If none of the excerpts holds the code the question is about, reply with exactly \
+5. Only if the excerpts show none of the code the question names or describes, reply with exactly \
 {NOT_FOUND_MARKER} on the first line and, on a second line starting "Look for:", up to three names \
-of functions, classes, files or settings that would answer it.
+of functions, classes, files or settings that would answer it. If they show any of it, answer as \
+rule 6 says. A question about speed, memory, a design reason, a guarantee or what should change is \
+never a reason to reply {NOT_FOUND_MARKER} when the code it is about is shown.
 6. If the excerpts hold that code but not everything the question asks, answer from what the code \
 shows. A question asking why, how safe or how fast is answered with what the code does that bears \
 on it (what it calls, stores, caches or checks, and when), even if no comment states the reason; \
@@ -60,7 +62,7 @@ for implementation details, set-up or callers the question didn't ask about. Nev
 part in from other code or from memory.
 """
 # Bump when the prompt changes, so cached answers made with an older prompt are not reused.
-PROMPT_VERSION = 4
+PROMPT_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -168,7 +170,8 @@ def build_user_message(
     so a follow-up like "and where is it called?" can be understood. ``terms`` say what the
     project's own terms in the question stand for ("KCP means KubeadmControlPlane").
     ``look_again`` says where the excerpts show the names the model looked for on a first try
-    that found no answer ("`load_app` is defined in C2 at line 333").
+    that found no answer ("`load_app` is defined in C2 at line 333"): it asked for code it can
+    see, so it is told to answer from it.
     """
     from glowfin.generation.citations import label
 
@@ -188,8 +191,9 @@ def build_user_message(
         )
     glossary = f"In this project, {'; '.join(terms)}.\n" if terms else ""
     again = (
-        f"\n\nThe code this question is about may be in the excerpts: {'; '.join(look_again)}. "
-        "If it is, answer from what that code does, as rule 6 says."
+        f"\n\nThe code you looked for is in the excerpts: {'; '.join(look_again)}. Answer from "
+        'what that code does, as rule 6 says, and end with a "Not shown:" sentence for any part '
+        "of the question it doesn't settle."
         if look_again
         else ""
     )

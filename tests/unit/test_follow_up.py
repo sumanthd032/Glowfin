@@ -62,8 +62,8 @@ def test_the_second_message_points_at_them_after_the_question() -> None:
         look_again=["`load_app` is defined in C1 at line 22"],
     )
     assert message.endswith(
-        "Question: Why is the app loaded lazily?\n\nThe code this question is about may be in the "
-        "excerpts: `load_app` is defined in C1 at line 22. If it is, answer from what that code "
-        "does, as rule 6 says."
+        "Question: Why is the app loaded lazily?\n\nThe code you looked for is in the excerpts: "
+        "`load_app` is defined in C1 at line 22. Answer from what that code does, as rule 6 says, "
+        'and end with a "Not shown:" sentence for any part of the question it doesn\'t settle.'
     )
-    assert "may be in the excerpts" not in build_user_message("Why?", _SHOWN)
+    assert "you looked for" not in build_user_message("Why?", _SHOWN)

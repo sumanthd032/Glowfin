@@ -117,6 +117,14 @@ def test_sentences_naming_code_that_was_never_shown_are_dropped(tmp_path: Path) 
     assert "lru_cache_store" in stream.dropped[0].reason
 
 
+def test_names_from_the_shown_file_paths_are_not_invented(tmp_path: Path) -> None:
+    (tmp_path / "test_pprint.py").write_text("\n" * 9 + "\n".join(SOURCE) + "\n")
+    load = ContextExcerpt("test_pprint.py", 10, 13, "load", "function", "python", tuple(SOURCE[:4]))
+    stream = SentenceStream([load], CitationValidator(tmp_path), [load.span])
+    stream.feed("`load` is defined in `test_pprint.py` [C1:10-13].")
+    assert stream.finish() == ["`load` is defined in `test_pprint.py` [test_pprint.py:10-13]."]
+
+
 def test_invisible_code_markers_become_backticks() -> None:
     raw = "The ⁠ validate ⁠ method reads​ the file."
     assert SentenceStream._clean(raw) == "The `validate` method reads the file."

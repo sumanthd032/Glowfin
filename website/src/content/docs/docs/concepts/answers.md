@@ -20,8 +20,10 @@ instructions are strict:
 - End every sentence with a citation of the excerpt and lines behind it: `[C2:41-44]` means
   lines 41 to 44 of excerpt C2. Cite the fewest lines that support the sentence.
 - Answer in 2 to 6 sentences of plain prose, in the language of the question.
-- If no excerpt holds the code the question is about, reply with a fixed "not found" marker and
-  name up to three things to look for.
+- Only if no excerpt shows any of the code the question names or describes, reply with a fixed
+  "not found" marker and name up to three things to look for. A question about speed, memory, a
+  design reason or a change to make is never a reason to reply "not found" when its code is
+  shown.
 - If they hold that code but not everything the question asks, answer from what the code shows
   and end with one sentence starting "Not shown:" that says which part they don't show. A
   question asking why, how safe or how fast is answered with what the code does that bears on
@@ -99,8 +101,8 @@ Glowfin would rather say it didn't find the answer than let the model fill it in
   codebase." counts too), Glowfin looks once more. It searches with the question and the names
   the model suggested, adds the definitions of those names that it hadn't shown (often the
   method of a class whose other parts were shown), and tells the model where the excerpts show
-  them. It asks again if that changed what the model reads or found any of the names. If the
-  answer still isn't found, it is "Not found in this codebase."
+  them and to answer from that code. It asks again if that changed what the model reads or found
+  any of the names. If the answer still isn't found, it is "Not found in this codebase."
 
 Both come as an error of type `not_found` in the API, never as an answer. The CLI suggests
 trying the names the code uses, or a wider search with `--deep`.
