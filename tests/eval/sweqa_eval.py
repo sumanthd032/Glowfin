@@ -174,6 +174,8 @@ UNJUDGED: dict[str, Any] = {"total": None, "unjudged": True}
 # A provider's outage ("high demand", 503) is waited out rather than scored: a run takes an hour,
 # and one failed call would otherwise count as a wrong answer.
 PATIENCE_SECONDS = (20, 60, 120, 240)
+# A call the provider accepts but never answers counts as an outage too.
+CALL_TIMEOUT_SECONDS = 300
 _PROVIDER_ERRORS = frozenset({"llm_error", "llm_model_unavailable"})
 
 
@@ -186,14 +188,15 @@ async def patiently(call: Callable[[], Awaitable[T]]) -> T:
         openai.RateLimitError,
         openai.APIConnectionError,
         openai.APITimeoutError,
+        TimeoutError,
     )
     for wait in PATIENCE_SECONDS:
         try:
-            return await call()
+            return await asyncio.wait_for(call(), CALL_TIMEOUT_SECONDS)
         except transient as exc:
             print(f"  provider busy ({type(exc).__name__}), trying again in {wait}s", flush=True)
             await asyncio.sleep(wait)
-    return await call()
+    return await asyncio.wait_for(call(), CALL_TIMEOUT_SECONDS)
 
 
 async def judge(client: Any, question: str, reference: str, candidate: str) -> dict[str, Any]:
