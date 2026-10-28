@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="website/src/assets/glowfin.svg" alt="" width="88">
+<img src="https://raw.githubusercontent.com/sumanthd032/Glowfin/main/website/src/assets/glowfin.svg" alt="" width="88">
 
 # Glowfin
 
@@ -9,13 +9,13 @@
 [![CI](https://img.shields.io/github/actions/workflow/status/sumanthd032/Glowfin/ci.yml?branch=main&label=CI)](https://github.com/sumanthd032/Glowfin/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/glowfin)](https://pypi.org/project/glowfin/)
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](https://github.com/sumanthd032/Glowfin/blob/main/LICENSE)
 
 [Website](https://sumanthd032.github.io/Glowfin/) ·
 [Documentation](https://sumanthd032.github.io/Glowfin/docs/) ·
 [Quickstart](https://sumanthd032.github.io/Glowfin/docs/getting-started/quickstart/) ·
-[Changelog](CHANGELOG.md) ·
-[Contributing](CONTRIBUTING.md)
+[Changelog](https://github.com/sumanthd032/Glowfin/blob/main/CHANGELOG.md) ·
+[Contributing](https://github.com/sumanthd032/Glowfin/blob/main/CONTRIBUTING.md)
 
 </div>
 
@@ -72,11 +72,11 @@ Glowfin picked for the question, with secrets masked. Glowfin has no telemetry. 
 
 ## Contributing
 
-Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](https://github.com/sumanthd032/Glowfin/blob/main/CONTRIBUTING.md) covers the
 development setup, the checks CI runs and the commit convention. Please follow the
-[Code of Conduct](CODE_OF_CONDUCT.md), and report security problems privately as
-[SECURITY.md](SECURITY.md) describes.
+[Code of Conduct](https://github.com/sumanthd032/Glowfin/blob/main/CODE_OF_CONDUCT.md), and report security problems privately as
+[SECURITY.md](https://github.com/sumanthd032/Glowfin/blob/main/SECURITY.md) describes.
 
 ## License
 
-[MIT](LICENSE)
+[MIT](https://github.com/sumanthd032/Glowfin/blob/main/LICENSE)
