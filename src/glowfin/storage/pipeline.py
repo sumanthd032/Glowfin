@@ -502,7 +502,10 @@ class IndexingPipeline:
     @staticmethod
     def _head_sha(root: Path) -> str | None:
         try:
-            return Repo(root, search_parent_directories=True).head.commit.hexsha
+            # Closed at once: GitPython's helper git processes run in the folder, and Windows
+            # can't delete a folder while a process is using it.
+            with Repo(root, search_parent_directories=True) as repo:
+                return repo.head.commit.hexsha
         except (GitError, ValueError):
             return None
 

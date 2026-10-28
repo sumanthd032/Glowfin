@@ -43,10 +43,11 @@ def checkout_ref(repo_path: str | Path, ref: str, data_dir: str | Path) -> tuple
         repo = Repo(root)
     except (InvalidGitRepositoryError, NoSuchPathError) as exc:
         raise SnapshotError(f"{root} is not a git repository, so it has no versions") from exc
-    try:
-        sha = repo.commit(ref).hexsha
-    except Exception as exc:  # BadName, BadObject, ValueError: an unknown or ambiguous ref
-        raise SnapshotError(f"{ref!r} is not a commit, tag or branch of {root}") from exc
+    with repo:  # closed at once, so Windows can delete the folders later
+        try:
+            sha = repo.commit(ref).hexsha
+        except Exception as exc:  # BadName, BadObject, ValueError: an unknown or ambiguous ref
+            raise SnapshotError(f"{ref!r} is not a commit, tag or branch of {root}") from exc
 
     key = hashlib.sha256(f"{root}\n{sha}".encode()).hexdigest()[:12]
     target = (
@@ -56,8 +57,10 @@ def checkout_ref(repo_path: str | Path, ref: str, data_dir: str | Path) -> tuple
         return target, sha
     target.parent.mkdir(parents=True, exist_ok=True)
     try:
-        Repo.clone_from(str(root), str(target), shared=True, no_checkout=True, quiet=True)
-        Repo(target).git.checkout(sha, detach=True, quiet=True)
+        with Repo.clone_from(
+            str(root), str(target), shared=True, no_checkout=True, quiet=True
+        ) as snapshot:
+            snapshot.git.checkout(sha, detach=True, quiet=True)
     except GitCommandError as exc:
         remove_tree(target)
         raise SnapshotError(f"Could not check out {ref!r}: {exc.stderr.strip() or exc}") from exc

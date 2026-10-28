@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import stat
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -59,3 +61,27 @@ def test_suggested_commands_quote_for_windows_shells(monkeypatch: pytest.MonkeyP
     assert _common.shell_quote(r"C:\Users\me\code\app") == r"C:\Users\me\code\app"
     assert _common.shell_quote(r"C:\Users\Me Too\app") == r'"C:\Users\Me Too\app"'
     assert _common.shell_quote("a&b") == '"a&b"'
+
+
+def test_remove_tree_waits_for_windows_to_let_go_of_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On Windows a file a closing process still holds can't be deleted for a moment."""
+    from glowfin.utils import files
+
+    folder = tmp_path / "snapshot"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "sub" / "held.txt").write_text("x")
+    real_rmtree = shutil.rmtree
+    calls: list[int] = []
+
+    def busy_twice(path: Path, **handler: Any) -> None:
+        calls.append(1)
+        if len(calls) < 3:
+            return  # Windows refused: everything is still there
+        real_rmtree(path, **handler)
+
+    monkeypatch.setattr(files.sys, "platform", "win32")
+    monkeypatch.setattr(files.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(files.shutil, "rmtree", busy_twice)
+    assert files.remove_tree(folder) and not folder.exists() and len(calls) == 3

@@ -54,7 +54,8 @@ def update_clone(source: Path) -> str | None:
     from git import GitError, Repo
 
     try:
-        Repo(source).remotes.origin.pull(ff_only=True)
+        with Repo(source) as repo:
+            repo.remotes.origin.pull(ff_only=True)
     except (GitError, AttributeError, ValueError) as exc:
         return str(exc).strip().splitlines()[-1] if str(exc).strip() else type(exc).__name__
     return None
