@@ -31,6 +31,31 @@ const steps = [
 	},
 ];
 
+// What the benchmarks show (docs/concepts/benchmarks.md has the setup and the limits).
+const proof = [
+	{
+		figure: '63.1',
+		versus: 'vs 41.8',
+		title: 'Better answers from the same model',
+		text: 'On SWE-QA, Gemini 3.5 Flash-Lite scored 63.1 out of 100 answering with Glowfin and 41.8 on its own, and did better with Glowfin on 38 of 48 questions.',
+		href: docs('concepts/benchmarks/#answers-swe-qa'),
+	},
+	{
+		figure: '22 of 22',
+		versus: '',
+		title: 'Drift findings that were real',
+		text: 'On 16 well-known projects, every problem in the default drift report was checked by hand. All 22 were real.',
+		href: docs('concepts/benchmarks/#stale-documentation'),
+	},
+	{
+		figure: '6.8k',
+		versus: 'tokens per answer',
+		title: 'Small enough for free tiers',
+		text: 'The median SWE-QA answer used 6,753 tokens and took 11 seconds. Search and every check run on your own CPU.',
+		href: docs('concepts/benchmarks/#answers-swe-qa'),
+	},
+];
+
 const surfaces = [
 	{
 		title: 'Terminal',
@@ -220,6 +245,35 @@ const community = [
 	<section class="section">
 		<div class="wrap">
 			<div class="section-head">
+				<h2>Measured, not claimed</h2>
+				<p class="lede">
+					Every number comes from a run anyone can repeat, with its setup and its limits written down. <a
+						href={docs('concepts/benchmarks/')}>All benchmarks</a
+					>
+				</p>
+			</div>
+			<ul class="columns">
+				{
+					proof.map((item) => (
+						<li>
+							<p class="proof-figure mono">
+								{item.figure}
+								{item.versus && <span class="proof-versus">{item.versus}</span>}
+							</p>
+							<h3 class="step-title">
+								<a class="proof-link" href={item.href}>{item.title}</a>
+							</h3>
+							<p class="column-text">{item.text}</p>
+						</li>
+					))
+				}
+			</ul>
+		</div>
+	</section>
+
+	<section class="section">
+		<div class="wrap">
+			<div class="section-head">
 				<h2>Your code stays on your machine</h2>
 				<p class="lede">
 					Indexes, conversations and the search and checking models live in <code>~/.glowfin</code>. The
@@ -310,6 +364,27 @@ const community = [
 		max-width: 100%;
 		height: auto;
 		margin: 0 auto;
+	}
+	.proof-figure {
+		font-size: clamp(2rem, 4vw, 2.5rem);
+		font-weight: 600;
+		line-height: 1.15;
+		letter-spacing: -0.02em;
+	}
+	.proof-versus {
+		margin-left: 0.45rem;
+		font-size: 1rem;
+		font-weight: 500;
+		letter-spacing: 0;
+		color: var(--muted);
+	}
+	.proof-link {
+		color: inherit;
+		text-decoration: none;
+	}
+	.proof-link:hover {
+		text-decoration: underline;
+		text-underline-offset: 0.22em;
 	}
 	.step-title {
 		margin-top: 0.35rem;
