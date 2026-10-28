@@ -190,7 +190,8 @@ def _gh(*args: str, body: dict[str, Any] | None = None) -> Any:
         command,
         input=json.dumps(body) if body is not None else None,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
     )
     if done.returncode != 0:

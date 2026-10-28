@@ -54,7 +54,11 @@ def changes_since(root: str | Path, ref: str) -> Change:
 
     def git(*args: str) -> str:
         result = subprocess.run(
-            ["git", "-C", str(root), *args], capture_output=True, text=True, check=False
+            ["git", "-C", str(root), *args],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
         )
         if result.returncode != 0:
             raise ChangeError(result.stderr.strip() or f"git {' '.join(args)} failed")

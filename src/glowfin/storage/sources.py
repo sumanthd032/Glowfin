@@ -8,12 +8,12 @@ remove repositories the same way.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from glowfin.storage.paths import repo_dir
 from glowfin.storage.snapshots import is_snapshot
+from glowfin.utils.files import remove_tree
 
 if TYPE_CHECKING:
     from glowfin.storage.metadata import MetadataStore, RepoRecord
@@ -45,7 +45,7 @@ def clone_repository(url: str, target: Path) -> None:
     try:
         Repo.clone_from(url, target)
     except GitError as exc:
-        shutil.rmtree(target, ignore_errors=True)
+        remove_tree(target)
         raise CloneError(f"Clone failed: {exc}") from exc
 
 
@@ -72,7 +72,7 @@ def remove_repo(metadata: MetadataStore, data_dir: str | Path, record: RepoRecor
     """Forget a repository: its index, conversations and drift reports, plus any clone or
     snapshot Glowfin made. A folder of the user's own is never touched."""
     metadata.delete_repo(record.id)
-    shutil.rmtree(repo_dir(data_dir, record.id), ignore_errors=True)
-    shutil.rmtree(clone_dir(data_dir, record.id), ignore_errors=True)
+    remove_tree(repo_dir(data_dir, record.id))
+    remove_tree(clone_dir(data_dir, record.id))
     if is_snapshot(record.source, data_dir):
-        shutil.rmtree(record.source, ignore_errors=True)
+        remove_tree(record.source)

@@ -32,6 +32,7 @@ from __future__ import annotations
 import bisect
 import hashlib
 import itertools
+import sys
 import threading
 import time
 import uuid
@@ -39,6 +40,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import BinaryIO
 
 from git import GitError, Repo
 
@@ -123,27 +125,51 @@ def embed_priority(chunk: IndexChunk) -> int:
     return 0 if chunk.category == "code" else 1
 
 
-@contextmanager
-def _repo_lock(data_dir: Path, repo_id: str, name: str) -> Iterator[None]:
-    try:
-        import fcntl
-    except ImportError:  # Windows: no advisory locks; runs are not guarded
-        yield
-        return
-    path = data_dir / "locks" / f"{repo_id}.lock"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w") as handle:
+if sys.platform == "win32":
+    import msvcrt
+
+    def _try_lock(handle: BinaryIO) -> bool:
+        # Windows locks byte ranges (locking past the end of the file is allowed).
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            return False
+        return True
+
+    def _unlock(handle: BinaryIO) -> None:
+        handle.seek(0)
+        msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+else:
+    import fcntl
+
+    def _try_lock(handle: BinaryIO) -> bool:
         try:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            return False
+        return True
+
+    def _unlock(handle: BinaryIO) -> None:
+        fcntl.flock(handle, fcntl.LOCK_UN)
+
+
+@contextmanager
+def _repo_lock(data_dir: Path, repo_id: str, name: str) -> Iterator[None]:
+    """One indexing run per repository at a time, across processes (server, CLI, MCP)."""
+    path = data_dir / "locks" / f"{repo_id}.lock"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a+b") as handle:
+        if not _try_lock(handle):
             raise IndexBusyError(
                 f"{name} is already being indexed (by glowfin serve or another glowfin index). "
                 "Wait for that run to finish."
-            ) from None
+            )
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            _unlock(handle)
 
 
 @dataclass

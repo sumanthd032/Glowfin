@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import hashlib
 import re
-import shutil
 from pathlib import Path
 
 from git import GitCommandError, InvalidGitRepositoryError, NoSuchPathError, Repo
 
 from glowfin.storage.paths import data_root
+from glowfin.utils.files import remove_tree
 
 _SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
@@ -59,7 +59,7 @@ def checkout_ref(repo_path: str | Path, ref: str, data_dir: str | Path) -> tuple
         Repo.clone_from(str(root), str(target), shared=True, no_checkout=True, quiet=True)
         Repo(target).git.checkout(sha, detach=True, quiet=True)
     except GitCommandError as exc:
-        shutil.rmtree(target, ignore_errors=True)
+        remove_tree(target)
         raise SnapshotError(f"Could not check out {ref!r}: {exc.stderr.strip() or exc}") from exc
     return target, sha
 

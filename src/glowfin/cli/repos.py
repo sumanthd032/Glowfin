@@ -6,8 +6,6 @@ search machinery, so they answer at once.
 
 from __future__ import annotations
 
-import shlex
-import shutil
 import subprocess
 import uuid
 from dataclasses import asdict
@@ -28,8 +26,10 @@ from glowfin.cli._common import (
     complete_repo,
     display_path,
     emit_json,
+    shell_quote,
 )
 from glowfin.storage.lookup import is_url, match_repo, repo_at
+from glowfin.utils.files import remove_tree
 
 if TYPE_CHECKING:
     from glowfin.api.engine import AppState
@@ -183,7 +183,7 @@ def index_target(
         record = state.metadata.find_repo_by_source(str(Path(source).resolve()))
         if record is not None and record.status == "ready":
             coverage = meaning_coverage(record)
-            again = f"glowfin index {escape(shlex.quote(record.name))}"
+            again = f"glowfin index {escape(shell_quote(record.name))}"
             out.print(
                 f"[yellow]Stopped.[/yellow] {escape(record.name)} can be asked about"
                 + (f"; {coverage}. Finish with: {again}" if coverage else ".")
@@ -192,7 +192,7 @@ def index_target(
             out.print("[yellow]Stopped before the index was updated.[/yellow]")
         raise typer.Exit(130) from None
     if replaced and replaced != source and is_snapshot(replaced, state.data_dir):
-        shutil.rmtree(replaced, ignore_errors=True)
+        remove_tree(replaced)
     if result.full_rebuild:
         what = f"built from scratch, {result.embedded_chunks:,} sections embedded"
     elif result.changed_files or result.removed_files:
@@ -209,7 +209,7 @@ def index_target(
             f"[bold]{escape(result.name)}[/bold]  {escape(display_path(source))}\n"
             f"{result.num_files:,} files, {result.num_chunks:,} sections ({what})\n"
             f"Languages: {', '.join(result.languages) or 'none'}\n\n"
-            f"[dim]Ask about it:[/dim] glowfin chat {escape(shlex.quote(result.name))}",
+            f"[dim]Ask about it:[/dim] glowfin chat {escape(shell_quote(result.name))}",
             title="✓ Indexed",
             border_style="green",
         )
@@ -371,7 +371,8 @@ def _head(source: str) -> str | None:
         result = subprocess.run(
             ["git", "-C", source, "rev-parse", "HEAD"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -413,7 +414,7 @@ def status(
         emit_json(info)
         return
 
-    name = shlex.quote(record.name)
+    name = shell_quote(record.name)
     console.print(f"[bold]{escape(record.name)}[/bold]  {_state_label(config, record)}")
     grid = Table.grid(padding=(0, 2))
     grid.add_column(style="dim")

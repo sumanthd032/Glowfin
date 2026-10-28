@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import stat
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -181,7 +182,8 @@ def test_config_set_key_reads_stdin_and_keeps_the_file_private(indexed: tuple[An
     assert saved.exit_code == 0, saved.output
     assert "gsk_test_123" not in saved.output
     path = credentials_path()
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits; the profile's ACL applies
+        assert stat.S_IMODE(path.stat().st_mode) == 0o600
     keys = json.loads(run("config", "show", "--json").stdout)["keys"]
     assert keys["groq"] == {"variable": "GROQ_API_KEY", "set": True, "source": "saved"}
     assert run("config", "set-key", "ollama").exit_code == 2

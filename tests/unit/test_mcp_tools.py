@@ -226,8 +226,9 @@ def test_changed_since_indexed_compares_with_the_indexed_text(tmp_path: Path) ->
         FileRecord(record.id, path, "python", 1, hashlib.sha256(text.encode()).hexdigest())
         for path, text in texts.items()
     ]
-    (root / "same.py").write_text(texts["same.py"])
-    (root / "edited.py").write_text("y = 3\n")
+    # Bytes, so Windows doesn't turn the newline into \r\n and change the file.
+    (root / "same.py").write_bytes(texts["same.py"].encode())
+    (root / "edited.py").write_bytes(b"y = 3\n")
     state = FakeState(FakeMetadata([record], files))
     changed = changed_since_indexed(state, record, set(texts))  # type: ignore[arg-type]
     assert changed == {"edited.py", "gone.py"}

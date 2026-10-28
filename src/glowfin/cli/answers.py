@@ -11,7 +11,6 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-import shlex
 import sys
 import time
 from collections.abc import AsyncIterator, Callable
@@ -27,7 +26,7 @@ from rich.text import Text
 
 from glowfin.cli import _common, warm
 from glowfin.cli._app import QUESTIONS, app, console, err
-from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage
+from glowfin.cli._common import REPO_HELP, complete_repo, emit_json, print_usage, shell_quote
 from glowfin.cli.repos import index_offer
 
 if TYPE_CHECKING:
@@ -250,7 +249,7 @@ def _check_ready(record: RepoRecord) -> None:
     if record.status == "error":
         err.print(
             f"[red]Indexing {escape(record.name)} failed: {escape(record.error or 'unknown')}."
-            f"[/red] Index it again with: glowfin index {escape(shlex.quote(record.name))}"
+            f"[/red] Index it again with: glowfin index {escape(shell_quote(record.name))}"
         )
         raise typer.Exit(1)
     from glowfin.cli.repos import meaning_coverage
@@ -259,7 +258,7 @@ def _check_ready(record: RepoRecord) -> None:
     if coverage:
         err.print(
             f"[dim]Embedding isn't finished: {coverage}, so code described in other words may be "
-            f"missed. Finish with: glowfin index {escape(shlex.quote(record.name))}[/dim]"
+            f"missed. Finish with: glowfin index {escape(shell_quote(record.name))}[/dim]"
         )
 
 
@@ -345,9 +344,11 @@ _CHAT_HELP = """\
 
 def _history_file(state: AppState) -> Callable[[], None]:
     """Line editing and a question history across sessions, where the terminal allows it."""
+    if sys.platform == "win32":  # no readline; the Windows console keeps its own history
+        return lambda: None
     try:
         import readline
-    except ImportError:  # Windows without pyreadline
+    except ImportError:  # Python built without it
         return lambda: None
     path = Path(state.data_dir).expanduser() / "chat_history"
     try:

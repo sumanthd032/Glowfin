@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import stat
+import sys
 from pathlib import Path
 
 import pytest
@@ -77,7 +78,8 @@ def test_update_settings_validates_before_writing(project: Path) -> None:
 
 def test_saved_keys_are_private_and_never_shown(project: Path) -> None:
     save_api_key("GROQ_API_KEY", "gsk_secret")
-    assert stat.S_IMODE(os.stat(credentials_path()).st_mode) == 0o600
+    if sys.platform != "win32":  # Windows has no permission bits; the profile's ACL applies
+        assert stat.S_IMODE(os.stat(credentials_path()).st_mode) == 0o600
     config = Config()
     assert config.groq_api_key is not None
     assert config.groq_api_key.get_secret_value() == "gsk_secret"

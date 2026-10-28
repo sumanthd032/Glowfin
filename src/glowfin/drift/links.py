@@ -268,7 +268,9 @@ def site_sources(tree: Tree, root: Path) -> set[str]:
             sub = _SITE_FILES[name]
             if name in {"mkdocs.yml", "mkdocs.yaml", "book.toml"}:
                 try:
-                    found = _SITE_SOURCE_RE.search((root / path).read_text(errors="replace"))
+                    found = _SITE_SOURCE_RE.search(
+                        (root / path).read_text(encoding="utf-8", errors="replace")
+                    )
                 except OSError:
                     found = None
                 if found:

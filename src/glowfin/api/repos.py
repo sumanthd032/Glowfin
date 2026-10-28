@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import shutil
 import threading
 import uuid
 from dataclasses import asdict
@@ -28,6 +27,7 @@ from glowfin.storage.sources import (
     repo_name_from_url,
     update_clone,
 )
+from glowfin.utils.files import remove_tree
 from glowfin.utils.links import forge_for
 from glowfin.utils.logger import get_logger
 
@@ -166,7 +166,7 @@ async def add_repo(req: AddRepoRequest, state: AppState = Depends(get_state)) ->
     if repo_id in state.index_jobs:
         raise HTTPException(status.HTTP_409_CONFLICT, "The repository is already being indexed")
     if replaced and replaced != source:
-        shutil.rmtree(replaced, ignore_errors=True)
+        remove_tree(replaced)
     record = state.metadata.upsert_repo(repo_id, name, source, status="pending")
     _start_index(state, repo_id, source, name)
     return repo_dict(state, record)

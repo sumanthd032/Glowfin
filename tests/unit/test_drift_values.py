@@ -82,7 +82,7 @@ def repo(tmp_path_factory: pytest.TempPathFactory) -> Path:
 
 def _verdicts(root: Path, doc: str, doc_file: str = "docs/config.md") -> list[tuple]:
     claims = value_claims(read_statements(doc_file, doc))
-    tree = Tree.of([str(p.relative_to(root)) for p in root.rglob("*") if p.is_file()])
+    tree = Tree.of([p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()])
     index = ValueIndex.build(root, tree, claims)
     return [
         (v.claim.key, v.claim.value, v.supported, v.evidence.value)

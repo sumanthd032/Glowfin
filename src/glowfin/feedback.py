@@ -162,7 +162,11 @@ def suite(repo: RepoRecord, replays: list[Replay]) -> dict[str, Any]:
     targets where the cited code is at the indexed commit."""
     source = repo.source
     remote = subprocess.run(
-        ["git", "remote", "get-url", "origin"], cwd=source, capture_output=True, text=True
+        ["git", "remote", "get-url", "origin"],
+        cwd=source,
+        capture_output=True,
+        encoding="utf-8",
+        errors="replace",
     )
     return {
         "name": repo.name,

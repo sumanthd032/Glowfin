@@ -71,7 +71,7 @@ def test_several_outputs_from_one_run(project: Path, tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert result.stdout.count("::warning ") == 2  # annotations still reach the runner
     assert json.loads(sarif.read_text())["version"] == "2.1.0"
-    assert summary.read_text().startswith("# Documentation drift")
+    assert summary.read_text(encoding="utf-8").startswith("# Documentation drift")
     assert len(json.loads(data.read_text())["findings"]) == 2
 
 

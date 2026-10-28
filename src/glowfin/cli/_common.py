@@ -7,6 +7,8 @@ Commands call these through the module (``_common.ensure_models()``), so tests c
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import sys
 from collections.abc import Callable
@@ -135,7 +137,7 @@ def resolve_repo(
     ):
         return index(candidate)
     err.print(f"[red]{escape(shown)} isn't indexed yet.[/red] Index it with:")
-    err.print(f"  glowfin index {escape(shlex.quote(candidate))}")
+    err.print(f"  glowfin index {escape(shell_quote(candidate))}")
     raise typer.Exit(1)
 
 
@@ -160,7 +162,20 @@ def display_path(path: str | Path) -> str:
     """``/home/me/code/app`` -> ``~/code/app``."""
     text = str(path)
     home = str(Path.home())
-    return "~" + text[len(home) :] if text == home or text.startswith(home + "/") else text
+    return "~" + text[len(home) :] if text == home or text.startswith(home + os.sep) else text
+
+
+_WINDOWS_PLAIN_RE = re.compile(r"[\w.:\\/@+=,-]+")
+
+
+def shell_quote(text: str) -> str:
+    """``text`` quoted for pasting into the user's shell: POSIX shells on Linux and macOS,
+    Command Prompt and PowerShell on Windows (which both read double quotes, not single)."""
+    if sys.platform != "win32":
+        return shlex.quote(text)
+    if _WINDOWS_PLAIN_RE.fullmatch(text):
+        return text
+    return '"' + text.replace('"', '""') + '"'
 
 
 def ago(timestamp: str | None) -> str:

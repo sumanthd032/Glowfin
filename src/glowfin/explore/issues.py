@@ -192,7 +192,9 @@ def _github(host: str, path: str, timeout: float) -> Any:
             ["gh", "api", path] if host == "github.com" else ["gh", "api", "--hostname", host, path]
         )
         try:
-            done = subprocess.run(args, capture_output=True, text=True, timeout=timeout)
+            done = subprocess.run(
+                args, capture_output=True, encoding="utf-8", errors="replace", timeout=timeout
+            )
         except (OSError, subprocess.SubprocessError) as exc:
             raise IssueFetchError(f"Couldn't run the GitHub CLI: {exc}") from None
         if done.returncode == 0:

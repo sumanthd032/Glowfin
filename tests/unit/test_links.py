@@ -40,7 +40,9 @@ def test_permalinks_per_forge() -> None:
 
 def test_editor_urls(tmp_path: Path) -> None:
     file = tmp_path / "x.py"
-    assert editor_url("vscode", file, 7) == f"vscode://file{file.resolve().as_posix()}:7"
+    # /home/me/x.py on Linux and macOS, /C:/Users/me/x.py on Windows
+    expected = "/" + file.resolve().as_posix().lstrip("/")
+    assert editor_url("vscode", file, 7) == f"vscode://file{expected}:7"
     assert editor_url("idea", file, 7).endswith("&line=7")  # type: ignore[union-attr]
     assert editor_url("none", file, 7) is None
 

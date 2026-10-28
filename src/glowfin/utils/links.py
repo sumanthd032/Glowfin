@@ -67,7 +67,8 @@ def forge_for(source: str) -> Forge | None:
         result = subprocess.run(
             ["git", "-C", source, "config", "--get", "remote.origin.url"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -80,7 +81,8 @@ def forge_for(source: str) -> Forge | None:
         prefix = subprocess.run(
             ["git", "-C", source, "rev-parse", "--show-prefix"],
             capture_output=True,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         ).stdout.strip()
