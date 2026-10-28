@@ -44,23 +44,45 @@ _TEST_PATH_RE = re.compile(
     r"_test\.\w+$|\.(test|spec)\.\w+$|(^|/)conftest\.py$"
 )
 _TEST_MODULES = frozenset({"test", "tests"})
-_ABOUT_TESTS_RE = re.compile(r"\b(tests?|testing|test suite|specs?|fixtures?|mock\w*)\b", re.I)
+# "fixture" alone is not enough: in a test framework (pytest) fixtures are the product itself.
+_ABOUT_TESTS_RE = re.compile(
+    r"\b(tests?|testing|test suite|specs?|test fixtures?|mock\w*)\b", re.IGNORECASE
+)
 _BACKTICK_RE = re.compile(r"`([^`\s]{2,80})`")
 _WORD_RE = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$#][\w$]*)*(?:\(\))?")
 _CAMEL_INNER_RE = re.compile(r"[a-z0-9][A-Z]|[A-Z]{2,}[a-z]")
+# Setup questions: phrases that only ever ask how to install, build, run, test or contribute...
 _SETUP_RE = re.compile(
-    r"\b(install\w*|set ?up|setting up|configur\w*|environment variables?|env vars?|docker\w*|"
-    r"deploy\w*|contribut\w*|pull requests?|run (?:the |all )?tests?|test suite|run (?:it|this) "
-    r"locally|lint\w*|format(?:ting|ter)?|build (?:the|it|this)|ci\b|continuous integration|"
-    r"workflows?|release\w*|publish\w*|python versions?|node(?:\.js)? versions?|go versions?|"
-    r"supported versions?|dependenc\w+|requirements?|makefile|command[- ]line flags?|"
-    r"which command|what command)",
+    r"\b(docker\w*|run (?:the |all )?(?:unit )?tests?|"
+    r"run (?:it|this) locally|run (?:the )?linters?|ci\b|continuous integration|makefile|"
+    r"pull requests?|from source|which command|what command|"
+    r"(?:which|what) (?:environment variables?|env vars?)|"
+    r"(?:python|node(?:\.js)?|go|java|rust|ruby|php) versions?|supported versions?|"
+    r"minimum \w+ versions?|release process|publish(?:ed|ing)? to \w+)\b",
     re.IGNORECASE,
 )
+# ...and words that are setup only when someone asks how to do it ("how do I configure it",
+# "add Gson as a dependency to my build"). In a question about the code they name its parts:
+# "the dependency chain", "the configuration classes", "string formatting", "build the graph",
+# "the hook installation"; "how would you refactor the configuration..." asks about design.
+_SETUP_WORDS_RE = re.compile(
+    r"\b(install\w*|shell (?:tab )?completion|configur\w*|set ?up|setting up|"
+    r"environment variables?|env vars?|deploy\w*|"
+    r"contribut\w*|test suite|lint\w*|format(?:ting|ter)?|build (?:the|it|this)|workflows?|"
+    r"releases?|releasing|publish\w*|dependenc\w+|requirements?|installed|"
+    r"command[- ]line flags?)\b",
+    re.IGNORECASE,
+)
+_ASKS_HOW_TO_RE = re.compile(r"\b(i|i'm|i'd|my|we|our|how (?:do|can) you|how to)\b", re.IGNORECASE)
 _OVERVIEW_RE = re.compile(
-    r"\b(architecture|overview|high[- ]level|big picture|(?:project|code|repo\w*|codebase) "
-    r"(?:is )?(?:structured|organi[sz]ed|layout)|structure of|main (?:parts|components|modules|"
-    r"pieces)|entry ?points?|where (?:do|should) i start|what does (?:this|the) (?:project|repo\w*|"
+    r"\b((?:overall|general) architecture(?! of)|architecture of (?:this|the) (?:project|repo\w*|"
+    r"codebase|library|package|tool|app\w*)|(?:project|repo\w*|codebase)(?:'s)? architecture|"
+    r"overview|high[- ]level|big picture|(?:project|code|repo\w*|codebase) "
+    r"(?:is )?(?:structured|organi[sz]ed|layout)|structure of (?:this|the) (?:project|repo\w*|"
+    r"codebase|code)\b|main (?:parts|components|modules|"
+    r"pieces)|(?:the|main|its) entry ?points?(?= *(?:[?.,;]|$| (?:of|to|into|for) "
+    r"(?:this|the) (?:project|repo\w*|codebase|code|library|package|tool|app\w*)))|"
+    r"where (?:do|should) i start|what does (?:this|the) (?:project|repo\w*|"
     r"codebase|library|package|tool) do|how does (?:this|the) (?:project|repo\w*|codebase|"
     r"library|tool) work)\b",
     re.IGNORECASE,
@@ -161,7 +183,9 @@ def plan_query(question: str) -> QueryPlan:
     identifiers = tuple(identifiers_in(question))
     if _OVERVIEW_RE.search(question):
         kind = "overview"
-    elif _SETUP_RE.search(question):
+    elif _SETUP_RE.search(question) or (
+        _SETUP_WORDS_RE.search(question) and _ASKS_HOW_TO_RE.search(question)
+    ):
         kind = "setup"
     elif identifiers:
         kind = "lookup"

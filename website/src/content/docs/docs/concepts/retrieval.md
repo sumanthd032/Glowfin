@@ -15,12 +15,16 @@ machine and spends no LLM tokens.
 Before searching, Glowfin decides what kind of question it has. This uses rules, not a model
 call, so it costs no time and no tokens. The checks run in this order:
 
-- **Overview**: how the project is organised, its architecture, its entry points, where to
-  start, what it does. The opening of the README and the first chunks of the most central files
+- **Overview**: how the project is organised, the project's architecture, its entry points,
+  where to start, what it does. A question about one part's architecture ("the plugin manager
+  architecture") or about "an entry point loaded command" is a code question. The opening of the README and the first chunks of the most central files
   in the [repo map](/docs/concepts/indexing/#the-symbol-table-and-the-repo-map) join the
   candidates, since no single chunk answers such a question.
-- **Setup**: installing, configuring, environment variables, Docker, deploying, contributing,
-  running the tests, linting, releases, dependencies, command-line flags.
+- **Setup**: how to install, configure, deploy, contribute, run the tests or lint, which
+  environment variables or language versions apply, Docker, CI. Some of these words also name
+  parts of the code ("the dependency chain", "the configuration classes", "the hook
+  installation"), so on their own they make a setup question only when someone asks how to do
+  something ("how do I configure it", "can I install").
 - **Lookup**: the question names code, such as `select_context`, `NonError.wrap`, `parse()`, or
   any snake_case or camelCase word. Exact name matches count extra.
 - **Code**: everything else.
@@ -37,6 +41,8 @@ Code is preferred for questions about behaviour because documentation can be out
 (finding where it is out of date is what [drift checks](/docs/concepts/drift/) are for). Tests
 count half as much as the code they test unless the question is about tests: they use the same
 words as the implementation, but a question about behaviour is answered by the implementation.
+"Fixture" on its own doesn't make a question about tests, since in a test framework fixtures
+are the product itself.
 
 ## Four search channels
 
@@ -52,8 +58,13 @@ Each channel ranks the repository's chunks in its own way, and they run together
   words and exact identifiers.
 - **Symbol names.** Definitions whose name the question spells out, as written
   (`select_context`, `NonError.wrap`) or as plain words ("statement judge" finds
-  `StatementJudge`), looked up in the symbol table. Phrases count only when they match a few
-  definitions, so ordinary words don't pull in every function that shares them.
+  `StatementJudge`), looked up in the symbol table. Questions often describe code instead of
+  naming it, so a few common forms are tried too: plurals ("option values" finds
+  `option_value`), a role word turned into the verb that names the function ("the option value
+  formatter" finds `format_option_value`, "node rendering" finds `render_node`), and an owner
+  followed by one of its members ("the pytester fixture's getitem method" finds
+  `Pytester.getitem`). Phrases count only when they match a few definitions, so ordinary words
+  don't pull in every function that shares them.
 - **Exact text.** When the question quotes text the code would hold character for character,
   the chunks holding it: text in quotation marks, a URL path such as `/federate`, a long flag
   such as `--max-count` (also looked for as `"max-count"`, the way most flag libraries declare
@@ -110,8 +121,9 @@ shortlist only, in two stages:
 
 After each pass, the question's weight for each kind of chunk is applied again as a prior, so
 docs and tests have to match clearly better than code to beat it. For code and lookup questions,
-at most two docs or configuration chunks and two test chunks (unless the question is about tests)
-make the final `top_k_rerank` (8); the other places go to code, as long as there is enough of it.
+at most two docs or configuration chunks and two test chunks make the final `top_k_rerank` (8);
+the other places go to code, as long as there is enough of it. A question about tests may fill
+all but two places with tests, and those two go to the code the tests exercise.
 
 Two corrections cover what the rerankers can't see:
 

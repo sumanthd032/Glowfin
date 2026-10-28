@@ -7,7 +7,11 @@ from typing import Any
 import numpy as np
 
 from glowfin.ingestion.chunker import IndexChunk
-from glowfin.retrieval.hybrid import HybridRetriever, reciprocal_rank_fusion
+from glowfin.retrieval.hybrid import (
+    HybridRetriever,
+    described_names,
+    reciprocal_rank_fusion,
+)
 from glowfin.storage.symbols import DefRow, SymbolTable
 
 
@@ -130,6 +134,38 @@ async def test_exact_symbol_names_join_from_the_symbol_table() -> None:
     retriever, _ = _retriever(store, symbols=table)
     ids = [c.chunk_id for c in await retriever.retrieve("how does the citation validator work")]
     assert ids[0] == "validator"
+
+
+async def test_code_described_by_what_it_does_joins_from_the_symbol_table() -> None:
+    rows = [
+        DefRow("u.py", "_format_option_value", "", "function", 1, 9, "fmt"),
+        DefRow("p.py", "render_node", "", "method", 1, 9, "render"),
+        DefRow("c.py", "OptionValue", "", "class", 1, 9, "value"),
+        DefRow("t.py", "getitem", "Pytester", "method", 1, 9, "getitem"),
+        DefRow("m.py", "getitem", "Mapping", "method", 1, 9, "other"),
+        DefRow("n.py", "getitem", "Node", "method", 1, 9, "other"),
+        DefRow("s.py", "getitem", "Sequence", "method", 1, 9, "other"),
+    ]
+    store = FakeStore([make_chunk("a"), make_chunk("b")])
+    for row in rows:
+        store.by_id[row.chunk_id or ""] = make_chunk(row.chunk_id or "")
+    retriever, _ = _retriever(store, symbols=SymbolTable(rows, [], []))
+    for question, wanted in [
+        ("How would you refactor the configuration option value formatter?", "fmt"),
+        ("What does node rendering do with return annotations?", "render"),
+        ("Where are option values parsed?", "value"),
+        ("How does the pytester fixture's getitem method build an item?", "getitem"),
+    ]:
+        ids = [c.chunk_id for c in await retriever.retrieve(question)]
+        assert wanted in ids, question
+        assert "other" not in ids, question
+
+
+def test_described_names_keep_unrelated_words_apart() -> None:
+    names = described_names(["string", "formatting", "checker"])
+    assert "checkstringformatting" in names and "formatstring" in names
+    assert "stringformattingchecker" not in names  # as written: matched before these
+    assert described_names(["thing"]) == []
 
 
 async def test_code_holding_the_quoted_text_joins_and_ranks_above_tests_and_docs() -> None:

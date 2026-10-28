@@ -7,7 +7,9 @@ repository's chunks for the question:
 * **keywords**: BM25 over identifier-aware tokens, with symbol and file names boosted (exact
   words, rare identifiers);
 * **symbols**: definitions whose name the question spells out, as written (``select_context``,
-  ``NonError.wrap``) or as words (``drift checker`` -> ``DriftChecker``), from the symbol table;
+  ``NonError.wrap``), as words (``drift checker`` -> ``DriftChecker``) or as a description of
+  what the code does (``option value formatter`` -> ``format_option_value``), from the symbol
+  table;
 * **exact text**: chunks holding text the question quotes, character for character (a route such
   as ``/federate``, an error message in quotes, a ``--flag``), wherever the words around it point.
 
@@ -27,11 +29,13 @@ from __future__ import annotations
 import asyncio
 import re
 from collections import defaultdict
+from itertools import product
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 from glowfin.config import Config, get_config
 from glowfin.ingestion.keywords import QUERY_STOPWORDS
 from glowfin.retrieval.router import QueryPlan, plan_query
+from glowfin.storage.symbols import normalise
 from glowfin.utils.logger import get_logger
 
 if TYPE_CHECKING:
@@ -92,6 +96,72 @@ def reciprocal_rank_fusion(
     return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
 
 
+# Role words and the verbs they come from: code names say what a function does
+# (``format_option_value``, ``render_node``), questions often say what it is ("the option value
+# formatter", "node rendering").
+_ROLE_SUFFIXES = ("ers", "er", "ors", "or", "ing", "ations", "ation")
+
+
+def _singular(word: str) -> str:
+    if word.endswith("ies") and len(word) > 4:
+        return word[:-3] + "y"
+    if word.endswith(("sses", "xes", "ches", "shes")):
+        return word[:-2]
+    if word.endswith("s") and not word.endswith(("ss", "us", "is")) and len(word) > 3:
+        return word[:-1]
+    return word
+
+
+def _verb_forms(word: str) -> list[str]:
+    """Verbs a role word may come from: formatter/formatting -> format, parser/parsing -> parse,
+    validator/validation -> validate, initialization -> initialize, checker -> check."""
+    for suffix in _ROLE_SUFFIXES:
+        stem = word.removesuffix(suffix)
+        if stem == word or len(stem) < 4:
+            continue
+        forms = [stem, stem + "e"]
+        if stem[-1] == stem[-2]:  # formatt -> format
+            forms.append(stem[:-1])
+        if suffix.startswith("at"):  # valid(ation) -> validate
+            forms.append(stem + "ate")
+        return forms
+    return []
+
+
+def described_names(words: Sequence[str]) -> list[str]:
+    """Normalised names a run of question words may describe, beyond the words as written:
+    plurals made singular (``option values`` -> ``optionvalue``) and a role word at the end
+    turned into the verb at the start (``option value formatter`` -> ``formatoptionvalue``)."""
+    names: dict[str, None] = {}
+    for size in (4, 3, 2):
+        for i in range(len(words) - size + 1):
+            window = words[i : i + size]
+            forms = [dict.fromkeys((w, _singular(w))) for w in window]
+            for parts in product(*forms):
+                names.setdefault("".join(parts), None)
+            for verb in _verb_forms(window[-1]):
+                for parts in product(*forms[:-1]):
+                    names.setdefault(verb + "".join(parts), None)
+    for written in ("".join(words[i : i + n]) for n in (3, 2) for i in range(len(words) - n + 1)):
+        names.pop(written, None)  # the words as written are matched first
+    return list(names)
+
+
+def owned_names(words: Sequence[str]) -> list[tuple[str, str]]:
+    """(owner, member) pairs a question may name in words: an owner of one or two words, then
+    the member within the next three words ("the pytester fixture's getitem method" ->
+    ``Pytester.getitem``)."""
+    pairs: dict[tuple[str, str], None] = {}
+    for i in range(len(words)):
+        for width in (1, 2):
+            owner = "".join(_singular(w) for w in words[i : i + width])
+            start = i + width
+            for member in words[start : start + 3]:
+                if len(member) >= 3 and member != owner:
+                    pairs.setdefault((owner, member), None)
+    return list(pairs)
+
+
 def symbol_matches(question: str, plan: QueryPlan, symbols: SymbolTable) -> list[str]:
     """Chunk ids of definitions the question names, most specific first."""
     hits: list[str] = []
@@ -113,6 +183,18 @@ def symbol_matches(question: str, plan: QueryPlan, symbols: SymbolTable) -> list
         defs = symbols.by_norm.get(word, [])
         if len(word) >= 6 and 0 < len(defs) <= 2:
             add(defs, 2)
+    for owner, member in owned_names(words):  # "the pytester fixture's getitem method"
+        defs = [
+            d
+            for d in symbols.by_norm.get(member, [])
+            if normalise(d.parent.rsplit(".", 1)[-1]) == owner
+        ]
+        if 0 < len(defs) <= 3:
+            add(defs, 3)
+    for name in described_names(words):
+        defs = symbols.by_norm.get(name, [])
+        if 0 < len(defs) <= 3:
+            add(defs, 3)
     return hits[:_MAX_SYMBOL_HITS]
 
 

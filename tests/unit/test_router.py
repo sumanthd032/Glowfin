@@ -51,6 +51,15 @@ def test_exact_text_a_question_quotes(question: str, literals: list[str]) -> Non
         ("which environment variable sets the data directory", "setup"),
         ("what does is_loopback check", "lookup"),
         ("how are citations validated", "code"),
+        ("what are the main entry points of this project?", "overview"),
+        ("how do I install the development dependencies", "setup"),
+        ("which python versions are supported", "setup"),
+        # Setup words that name parts of the code, and design questions about them.
+        ("what is the dependency chain from the config loader to the app factory", "code"),
+        ("how would you refactor the configuration option formatter", "code"),
+        ("why is the assertion rewrite hook installation verified in a subprocess", "code"),
+        ("how is a command loaded from an entry point found", "code"),
+        ("what does the overall architecture of the plugin manager look like", "code"),
     ],
 )
 def test_question_kinds(question: str, kind: str) -> None:

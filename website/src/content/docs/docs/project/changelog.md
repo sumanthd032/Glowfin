@@ -302,6 +302,14 @@ still read when the new names are absent.
   standard output stays valid.
 
 ### Fixed
+- Questions about the code that used words like "configuration", "dependency", "formatting",
+  "installation" or "architecture" were searched as setup or project-overview questions, so
+  docs and build files crowded out the code. These words now mean setup only when someone asks
+  how to do something, and overview only when they are about the whole project. Questions that
+  describe code instead of naming it ("the option value formatter", "the pytester fixture's
+  getitem method") now find it by name, and a question about tests keeps room for the code the
+  tests exercise. On SWE-QA's flask, pylint, pytest and requests questions, the file a
+  reference answer relies on most now reaches the model for 80% of questions instead of 74%.
 - Questions asking why, how safe or how fast something is were often answered "Not found"
   even with the code in front of the model, because no comment stated the reason. Glowfin now
   answers from what the code does and says in a "Not shown:" note what it doesn't show; a

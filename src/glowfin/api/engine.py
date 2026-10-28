@@ -412,7 +412,8 @@ async def retrieve_context(
 # questions about behaviour) shifts its score by RERANK_PRIOR * ln(weight): -1.4 at weight 0.5.
 RERANK_PRIOR = 2.0
 # For questions about behaviour, at most this many docs/config chunks and this many test chunks
-# make the final selection, however well they match: the rest of the context is code.
+# make the final selection, however well they match: the rest of the context is code. A question
+# about tests may fill the selection with tests but this many places, for the code they test.
 SUPPORTING_CAP = 2
 
 
@@ -507,15 +508,16 @@ def _apply_prior(
     chosen: list[IndexChunk] = []
     held_back: list[IndexChunk] = []
     docs = tests = 0
+    test_cap = top_k - SUPPORTING_CAP if plan.about_tests else SUPPORTING_CAP
     for chunk in ranked:
         if chunk.category != "code":
             docs += 1
             if docs > SUPPORTING_CAP:
                 held_back.append(chunk)
                 continue
-        elif not plan.about_tests and is_test_path(chunk.file_path):
+        elif is_test_path(chunk.file_path):
             tests += 1
-            if tests > SUPPORTING_CAP:
+            if tests > test_cap:
                 held_back.append(chunk)
                 continue
         chosen.append(chunk)
