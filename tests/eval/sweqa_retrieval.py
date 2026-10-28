@@ -161,6 +161,9 @@ async def run(args: argparse.Namespace) -> dict[str, list[dict[str, Any]]]:
         config = config.model_copy(
             update={"index": config.index.model_copy(update={"embed_tests": True})}
         )
+    if args.graph_hops is not None:
+        retrieval = config.retrieval.model_copy(update={"graph_expansion_hops": args.graph_hops})
+        config = config.model_copy(update={"retrieval": retrieval})
     state = build_state(config)
     datasets, repos = Path(args.datasets).expanduser(), Path(args.repos).expanduser()
     previous = json.loads(Path(args.rescore).expanduser().read_text()) if args.rescore else {}
@@ -199,6 +202,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--only", default="", help="comma-separated project names")
     parser.add_argument("--index-dir", default="sweqa-index", help="data folder under --work-dir")
     parser.add_argument("--embed-tests", action="store_true", help="index with embed_tests on")
+    parser.add_argument("--graph-hops", type=int, default=None, help="graph_expansion_hops")
     parser.add_argument("--rescore", default="", help="score a saved run again, without search")
     parser.add_argument("--out", default="")
     args = parser.parse_args(argv)

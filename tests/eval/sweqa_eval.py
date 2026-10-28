@@ -35,8 +35,9 @@ import shutil
 import statistics
 import subprocess
 import time
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from tests.eval.answer_eval import _CITATION_RE, _llm_factory, _UsageTap
 
@@ -166,10 +167,39 @@ def parse_scores(text: str) -> dict[str, int] | None:
     return scores if all(1 <= v <= 20 for v in scores.values()) else None
 
 
+T = TypeVar("T")
+# A score still to come (``--no-judge``); ``--rescore FILE --missing-only`` fills it in.
+UNJUDGED: dict[str, Any] = {"total": None, "unjudged": True}
+
+# A provider's outage ("high demand", 503) is waited out rather than scored: a run takes an hour,
+# and one failed call would otherwise count as a wrong answer.
+PATIENCE_SECONDS = (20, 60, 120, 240)
+_PROVIDER_ERRORS = frozenset({"llm_error", "llm_model_unavailable"})
+
+
+async def patiently(call: Callable[[], Awaitable[T]]) -> T:
+    """``call()``, again after a wait while the provider is overloaded or unreachable."""
+    import openai
+
+    transient = (
+        openai.InternalServerError,
+        openai.RateLimitError,
+        openai.APIConnectionError,
+        openai.APITimeoutError,
+    )
+    for wait in PATIENCE_SECONDS:
+        try:
+            return await call()
+        except transient as exc:
+            print(f"  provider busy ({type(exc).__name__}), trying again in {wait}s", flush=True)
+            await asyncio.sleep(wait)
+    return await call()
+
+
 async def judge(client: Any, question: str, reference: str, candidate: str) -> dict[str, Any]:
     prompt = JUDGE_PROMPT.format(question=question, reference=reference, candidate=candidate)
     for _ in range(2):
-        reply = await client.complete([{"role": "user", "content": prompt}])
+        reply = await patiently(lambda: client.complete([{"role": "user", "content": prompt}]))
         scores = parse_scores(reply)
         if scores is not None:
             return {**scores, "total": sum(scores.values())}
@@ -263,20 +293,30 @@ async def run(args: argparse.Namespace) -> list[dict[str, Any]]:
             if (project, question) in done:
                 continue
             ours = await glowfin_answer(state, record, question, tap)
+            for wait in PATIENCE_SECONDS:
+                if ours["error"] not in _PROVIDER_ERRORS:
+                    break
+                print(f"  provider failed ({ours['error']}), trying again in {wait}s", flush=True)
+                await asyncio.sleep(wait)
+                ours = await glowfin_answer(state, record, question, tap)
             earlier = baseline.get((project, question))
             theirs = (
                 earlier["direct"]
                 if earlier
-                else await direct_answer(answerer, project, question, tap)
+                else await patiently(lambda: direct_answer(answerer, project, question, tap))
             )
             row = {
                 "project": project,
                 "question": question,
                 "glowfin": ours,
                 "direct": theirs,
-                "glowfin_score": await judge(grader, question, reference, ours["answer"]),
+                "glowfin_score": UNJUDGED
+                if args.no_judge
+                else await judge(grader, question, reference, ours["answer"]),
                 "direct_score": earlier["direct_score"]
                 if earlier
+                else UNJUDGED
+                if args.no_judge
                 else await judge(grader, question, reference, theirs["answer"]),
             }
             rows.append(row)
@@ -300,13 +340,19 @@ async def rescore(args: argparse.Namespace) -> list[dict[str, Any]]:
                 item = json.loads(line)
                 references[item["question"]] = item["answer"]
     grader = judge_client(args)
-    rows: list[dict[str, Any]] = json.loads(Path(args.rescore).expanduser().read_text())
+    source = Path(args.rescore).expanduser()
+    out = Path(args.out).expanduser() if args.out else None
+    rows: list[dict[str, Any]] = json.loads(source.read_text())
     for row in rows:
         reference = references[row["question"]]
         for side in ("glowfin", "direct"):
+            if args.missing_only and row[f"{side}_score"].get("total") is not None:
+                continue
             row[f"{side}_score"] = await judge(
                 grader, row["question"], reference, row[side]["answer"]
             )
+        if out is not None:  # a stopped rescore carries on with --missing-only
+            out.write_text(json.dumps(rows, indent=1), encoding="utf-8")
     return rows
 
 
@@ -339,6 +385,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--env-file", default=".env")
     parser.add_argument("--effort", default=None)
     parser.add_argument("--rescore", default="", help="judge the answers in this file again")
+    parser.add_argument(
+        "--missing-only", action="store_true", help="with --rescore: judge only unscored answers"
+    )
+    parser.add_argument(
+        "--no-judge", action="store_true", help="answer only; judge later with --rescore"
+    )
     parser.add_argument(
         "--reuse-direct", default="", help="take the direct answers and scores from this run"
     )
