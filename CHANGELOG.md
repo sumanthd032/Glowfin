@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0]
+
 **RepoLens is now Glowfin.** The package is published as `glowfin` (formerly `repolens-rag`)
 and the command is `glowfin`. Existing setups keep working: `repolens` remains as a deprecated
 alias, and `.repolens.toml`, `.repolensignore`, `~/.repolens` and `REPOLENS_*` variables are
@@ -451,7 +453,8 @@ still read when the new names are absent.
   Observatory web UI (streaming chat, grounding ring, drift report).
 - CI/CD workflows, multi-stage Docker build, documentation, and an evaluation harness.
 
-[Unreleased]: https://github.com/sumanthd032/Glowfin/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/sumanthd032/Glowfin/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/sumanthd032/Glowfin/compare/v0.1.2...v0.2.0
 [0.1.2]: https://github.com/sumanthd032/Glowfin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/sumanthd032/Glowfin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/sumanthd032/Glowfin/releases/tag/v0.1.0
