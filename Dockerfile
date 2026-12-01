@@ -12,7 +12,7 @@ COPY frontend/ ./
 RUN npm run build
 
 # --- Stage 2: build the Python wheel ---------------------------------------
-FROM python:3.12-slim AS builder
+FROM python:3.15-slim AS builder
 COPY --from=ghcr.io/astral-sh/uv:latest /uv /bin/uv
 WORKDIR /app
 COPY . .
@@ -21,7 +21,7 @@ COPY --from=frontend /app/frontend/dist ./src/repolens/static
 RUN uv build --wheel --out-dir /dist
 
 # --- Stage 3: slim runtime image -------------------------------------------
-FROM python:3.12-slim AS runtime
+FROM python:3.15-slim AS runtime
 RUN useradd --create-home --uid 1000 app
 WORKDIR /home/app
 
