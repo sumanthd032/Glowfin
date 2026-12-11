@@ -193,3 +193,25 @@ def test_tests_are_searchable_by_words_but_embedded_only_when_asked(
 
     store, _ = index(embed_tests=False)  # turned off again: its vectors go
     assert store.vector_count() == without
+
+
+def test_haskell_index_links_named_functions(pipeline: IndexingPipeline, tmp_path: Path) -> None:
+    repo = tmp_path / "haskell-demo"
+    repo.mkdir()
+    (repo / "Demo.hs").write_text(
+        "module Demo where\nimport Helper\nrender value = helper' value\n",
+        encoding="utf-8",
+    )
+    (repo / "Helper.hs").write_text(
+        "module Helper where\nhelper' value = negate value\n",
+        encoding="utf-8",
+    )
+
+    result = pipeline.index(repo, name="haskell-demo")
+    assert result.languages == ["haskell"]
+    table = SymbolStore(result.repo_id, pipeline.data_dir).load()
+    helper = next(d for d in table.defs if d.name == "helper'")
+    render = next(d for d in table.defs if d.name == "render")
+    assert helper.chunk_id is not None
+    assert render.chunk_id is not None
+    assert helper.chunk_id in table.callees(render.chunk_id)
